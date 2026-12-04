@@ -16,16 +16,63 @@ public enum LabelVerdict: String, Codable, Sendable, Equatable {
     case pass, fail, uncertain
 }
 
-/// One hand-labelled rep (time on the normalized timeline).
+/// Inclusive range of seconds (normalized timeline) in which the bottom of a rep is accepted.
+public struct FixtureBottomWindow: Codable, Sendable, Equatable {
+    public var from: Double
+    public var to: Double
+    public init(from: Double, to: Double) {
+        self.from = from
+        self.to = to
+    }
+}
+
+/// One hand-labelled rep (times on the normalized timeline). Exactly one of `bottomTime`
+/// (compared with +/-0.3 s) or `bottomWindow` (compared inclusively, no slack) is set.
 public struct FixtureRepLabel: Codable, Sendable, Equatable {
-    public var bottomTime: Double
+    public var bottomTime: Double?
+    public var bottomWindow: FixtureBottomWindow?
     public var verdict: LabelVerdict
     public var notes: String?
 
     public init(bottomTime: Double, verdict: LabelVerdict, notes: String? = nil) {
         self.bottomTime = bottomTime
+        self.bottomWindow = nil
         self.verdict = verdict
         self.notes = notes
+    }
+
+    public init(bottomWindow: FixtureBottomWindow, verdict: LabelVerdict, notes: String? = nil) {
+        self.bottomTime = nil
+        self.bottomWindow = bottomWindow
+        self.verdict = verdict
+        self.notes = notes
+    }
+
+    private enum CodingKeys: String, CodingKey { case bottomTime, bottomWindow, verdict, notes }
+
+    /// Validates that exactly one bottom field is present and finite/ordered. Errors carry the coding
+    /// path, from which `FixtureLabel.decode` derives the 1-based rep number.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let time = try c.decodeIfPresent(Double.self, forKey: .bottomTime)
+        let window = try c.decodeIfPresent(FixtureBottomWindow.self, forKey: .bottomWindow)
+        func fail(_ detail: String) -> DecodingError {
+            .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: detail))
+        }
+        switch (time, window) {
+        case (.some, .some): throw fail("has both bottomTime and bottomWindow; give exactly one")
+        case (nil, nil): throw fail("has neither bottomTime nor bottomWindow; give exactly one")
+        default: break
+        }
+        if let time, !time.isFinite { throw fail("bottomTime must be finite") }
+        if let window {
+            guard window.from.isFinite, window.to.isFinite else { throw fail("bottomWindow from/to must be finite") }
+            guard window.from <= window.to else { throw fail("bottomWindow from (\(window.from)) must not exceed to (\(window.to))") }
+        }
+        bottomTime = time
+        bottomWindow = window
+        verdict = try c.decode(LabelVerdict.self, forKey: .verdict)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes)
     }
 }
 
@@ -95,10 +142,16 @@ public struct FixtureLabel: Codable, Sendable, Equatable {
         func path(_ c: DecodingError.Context) -> String {
             c.codingPath.map(\.stringValue).joined(separator: ".")
         }
+        // A coding path like reps / Index 1 / ... means rep 2 (1-based, as a person counts).
+        func repPrefix(_ c: DecodingError.Context) -> String {
+            guard let i = c.codingPath.firstIndex(where: { $0.stringValue == "reps" }),
+                  i + 1 < c.codingPath.count, let n = c.codingPath[i + 1].intValue else { return "" }
+            return "rep \(n + 1): "
+        }
         switch e {
-        case .keyNotFound(let key, let c): return "missing field '\(key.stringValue)' at '\(path(c))'"
+        case .keyNotFound(let key, let c): return "\(repPrefix(c))missing field '\(key.stringValue)' at '\(path(c))'"
         case .typeMismatch(_, let c), .valueNotFound(_, let c), .dataCorrupted(let c):
-            return "\(c.debugDescription) (at '\(path(c))')"
+            return "\(repPrefix(c))\(c.debugDescription) (at '\(path(c))')"
         @unknown default: return "\(e)"
         }
     }
@@ -108,6 +161,8 @@ public struct FixtureLabel: Codable, Sendable, Equatable {
 public enum FixtureIssue: Sendable, Equatable {
     case repCountMismatch(expected: Int, actual: Int)
     case bottomTimeOutOfTolerance(rep: Int, expected: Double, actual: Double)
+    /// Label gave a bottom window and the detected bottom time lies outside it (no extra slack).
+    case bottomTimeOutsideWindow(rep: Int, from: Double, to: Double, actual: Double)
     case verdictMismatch(rep: Int, expected: LabelVerdict, actual: DepthVerdict)
     /// Result pass where label says fail. ALWAYS hard.
     case falsePass(rep: Int)
@@ -118,6 +173,21 @@ public enum FixtureIssue: Sendable, Equatable {
     case manifestSizeMismatch(expected: Int, actual: Int)
     case notInManifest(video: String)
     case analysisFailed(String)
+}
+
+extension FixtureIssue {
+    /// Human-readable one-line text for the bottom-time issues (reps shown 1-based); other cases fall
+    /// back to the default description (the CLI words those itself).
+    public var message: String {
+        switch self {
+        case .bottomTimeOutOfTolerance(let r, let e, let a):
+            return String(format: "rep %d bottom time: expected %.2fs, got %.2fs (tolerance 0.3s)", r + 1, e, a)
+        case .bottomTimeOutsideWindow(let r, let f, let t, let a):
+            return String(format: "rep %d bottom time: expected within %.2f-%.2fs, got %.2fs", r + 1, f, t, a)
+        default:
+            return "\(self)"
+        }
+    }
 }
 
 /// Result of comparing one analysis against its label.
@@ -150,8 +220,18 @@ public enum FixtureComparator {
         // Reps are matched strictly in order; extra reps on either side were reported above.
         for (i, (expected, actual)) in zip(label.reps, result.reps).enumerated() {
             // Epsilon so exactly-0.3 s passes despite binary floating point (0.8 - 0.5 > 0.3).
-            if abs(actual.bottomTime - expected.bottomTime) > bottomTimeTolerance + 1e-9 {
-                hard.append(.bottomTimeOutOfTolerance(rep: i, expected: expected.bottomTime, actual: actual.bottomTime))
+            // A window is exact (inclusive, same epsilon, no 0.3 s slack).
+            if let w = expected.bottomWindow {
+                if actual.bottomTime < w.from - 1e-9 || actual.bottomTime > w.to + 1e-9 {
+                    hard.append(.bottomTimeOutsideWindow(rep: i, from: w.from, to: w.to, actual: actual.bottomTime))
+                }
+            } else if let expectedTime = expected.bottomTime {
+                if abs(actual.bottomTime - expectedTime) > bottomTimeTolerance + 1e-9 {
+                    hard.append(.bottomTimeOutOfTolerance(rep: i, expected: expectedTime, actual: actual.bottomTime))
+                }
+            } else {
+                // Unreachable for decoded labels (validated); a hand-built label with neither is a miss.
+                hard.append(.bottomTimeOutOfTolerance(rep: i, expected: .nan, actual: actual.bottomTime))
             }
             switch (expected.verdict, actual.verdict) {
             case (.uncertain, _), (.pass, .pass), (.fail, .fail):

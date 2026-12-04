@@ -103,8 +103,7 @@ extension CLI {
     static func issueText(_ issue: FixtureIssue) -> String {
         switch issue {
         case .repCountMismatch(let e, let a): "rep count: expected \(e), got \(a)"
-        case .bottomTimeOutOfTolerance(let r, let e, let a):
-            String(format: "rep %d bottom time: expected %.2fs, got %.2fs (tolerance 0.3s)", r + 1, e, a)
+        case .bottomTimeOutOfTolerance, .bottomTimeOutsideWindow: issue.message
         case .verdictMismatch(let r, let e, let a): "rep \(r + 1) verdict: expected \(e.rawValue), got \(verdictName(a))"
         case .falsePass(let r): "rep \(r + 1): FALSE PASS (labelled fail, analyzer said pass)"
         case .uncertainResult(let r, let e): "rep \(r + 1): analyzer uncertain, label \(e.rawValue)"

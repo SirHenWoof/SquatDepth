@@ -19,7 +19,7 @@ If a labelled video is not present locally its fixture is SKIPPED (not failed). 
   "expectedWarnings": ["lowOverallConfidence"],
   "reps": [
     { "bottomTime": 2.4, "verdict": "pass", "notes": "optional" },
-    { "bottomTime": 6.1, "verdict": "fail" },
+    { "bottomWindow": { "from": 5.8, "to": 6.6 }, "verdict": "fail", "notes": "long plateau at the bottom" },
     { "bottomTime": 9.8, "verdict": "uncertain", "notes": "right at parallel" }
   ]
 }
@@ -27,10 +27,12 @@ If a labelled video is not present locally its fixture is SKIPPED (not failed). 
 
 - `schemaVersion`: must be `1`. Any other value is an error ("unsupported schemaVersion").
 - `video`: file name inside `Fixtures/videos/`. Name the label after it (`back-squat-side-01.json`).
-- `cameraAngle`: `"side"`, `"45"` or `"front"`.
+- `cameraAngle`: `"side"`, `"45"` or `"front"`. `"front"` means any head-on view, so it also covers a view from directly behind the lifter (depth cannot be measured from either).
 - `expectedWarnings`: names of `AnalysisWarning` cases: `frontViewSuspected`, `insufficientData`, `lowOverallConfidence`. Compared as a set; `[]` means no warnings expected.
 - `reps`: in chronological order.
-  - `bottomTime`: seconds on the NORMALIZED timeline (first processed frame = 0), i.e. the time you see in a player that starts at 0:00.
+  - Bottom, exactly ONE of these per rep (both or neither is a malformed label, reported with the rep number); times are seconds on the NORMALIZED timeline (first processed frame = 0), i.e. the time you see in a player that starts at 0:00:
+    - `bottomTime`: a single number; the detected bottom may differ by up to 0.3 s.
+    - `bottomWindow`: `{ "from": x, "to": y }`, finite, `from <= to` (equal is allowed); use it when the lifter pauses at the bottom and no single instant is right.
   - `verdict`: `pass` (hip crease below top of knee), `fail`, or `uncertain` (genuinely borderline; the analyzer may answer anything).
   - `notes`: optional.
 
@@ -38,7 +40,7 @@ If a labelled video is not present locally its fixture is SKIPPED (not failed). 
 
 1. Rep count must match exactly.
 2. Reps are matched in order (1st label rep vs 1st detected rep, ...).
-3. `bottomTime` must be within +/-0.3 s (inclusive).
+3. Bottom time: with `bottomTime`, the detected time must be within +/-0.3 s (inclusive). With `bottomWindow`, it must lie within `from`..`to` inclusive, with NO 0.3 s slack. Both use a 1e-9 s floating-point epsilon.
 4. Verdict must match exactly, except:
    - label `uncertain` accepts any result verdict;
    - result `uncertain` against a `pass`/`fail` label is a SOFT miss: reported, but not a failure unless strict mode (`SQUAT_STRICT_FIXTURES=1`).
