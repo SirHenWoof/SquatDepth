@@ -1,0 +1,279 @@
+import Foundation
+import SquatCore
+import SquatPipeline
+
+/// Command-line front end. All human output goes to stdout, progress/diagnostic noise to stderr,
+/// so `--json` stdout stays machine-parseable.
+enum CLI {
+    static let usage = """
+        usage: squat-cli [--json] [--] <video-or-directory>
+               squat-cli --fixtures [--strict] [--] [Fixtures-directory]
+
+        options:
+          --json       machine-readable output on stdout
+          --fixtures   run every labelled clip in Fixtures/ and print a table
+          --strict     (with --fixtures) treat 'uncertain' vs definite labels as failures
+                       (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
+          --           end of options (for paths starting with '-')
+          -h, --help   show this help
+        """
+
+    static let notice = """
+        Note: Vision's hip joint approximates the hip crease, and results on macOS are a \
+        provisional proxy for iPhone; verify on device.
+        """
+
+    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v", "hevc"]
+
+    /// Makes Ctrl-C cancel `task`. Deliberately a nonisolated function: a handler closure written in
+    /// main.swift would inherit main-actor isolation and trap when libdispatch runs it on another queue.
+    static func cancelOnSigint(_ task: Task<Int32, Never>) -> any DispatchSourceSignal {
+        signal(SIGINT, SIG_IGN)  // default action would kill the process before the source fires
+        let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+        source.setEventHandler { task.cancel() }
+        source.resume()
+        return source
+    }
+
+    /// Returns the process exit code: 0 ok, 1 error or fixture failure, 2 usage, 130 cancelled.
+    static func run(arguments: [String]) async -> Int32 {
+        var json = false, fixtures = false, strict = false
+        var positional: [String] = []
+        var optionsEnded = false
+        for a in arguments {
+            if optionsEnded { positional.append(a); continue }
+            switch a {
+            case "--": optionsEnded = true
+            case "--json": json = true
+            case "--fixtures": fixtures = true
+            case "--strict": strict = true
+            case "-h", "--help":
+                print(usage)
+                return 0
+            default:
+                if a.hasPrefix("-") && a.count > 1 {
+                    printError("unknown option '\(a)'\n\(usage)")
+                    return 2
+                }
+                positional.append(a)
+            }
+        }
+        if let env = ProcessInfo.processInfo.environment["SQUAT_STRICT_FIXTURES"],
+           ["1", "true", "yes"].contains(env.trimmingCharacters(in: .whitespaces).lowercased()) {
+            strict = true
+        }
+        if strict && !fixtures { printError("warning: --strict only applies with --fixtures; ignored") }
+
+        if fixtures {
+            guard positional.count <= 1 else { printError(usage); return 2 }
+            return await runFixtures(directory: positional.first, strict: strict, json: json)
+        }
+        guard positional.count == 1, let path = positional.first else { printError(usage); return 2 }
+        return await runAnalysis(path: path, json: json)
+    }
+
+    // MARK: - Analysis
+
+    private static func runAnalysis(path: String, json: Bool) async -> Int32 {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
+            printError("no such file or directory: \(path)")
+            return 1
+        }
+        let url = URL(fileURLWithPath: path)
+        let files: [URL]
+        if isDir.boolValue {
+            let contents = (try? FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])) ?? []
+            // Regular files only (symlinks to files count); a directory named *.mov is not a clip.
+            files = contents.filter {
+                videoExtensions.contains($0.pathExtension.lowercased())
+                    && (try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            guard !files.isEmpty else {
+                printError("no video files (\(videoExtensions.sorted().joined(separator: ", "))) in \(path)")
+                return 1
+            }
+        } else {
+            files = [url]
+        }
+
+        var failed = false
+        var jsonItems: [JSONReport] = []
+        for file in files {
+            if Task.isCancelled { printError("cancelled"); return 130 }
+            do {
+                let report = try await analyzeWithProgress(file)
+                if json {
+                    jsonItems.append(JSONReport(file: file.lastPathComponent, report: report, error: nil))
+                } else {
+                    printHuman(file: file, report: report, showName: files.count > 1)
+                }
+            } catch is CancellationError {
+                printError("\ncancelled")
+                return 130
+            } catch {
+                failed = true
+                let message = describe(error, file: file)
+                printError("\(file.lastPathComponent): \(message)")
+                if json { jsonItems.append(JSONReport(file: file.lastPathComponent, report: nil, error: message)) }
+            }
+        }
+        if json {
+            emitJSON(isDir.boolValue ? .array(jsonItems) : .single(jsonItems[0]))
+        } else {
+            print(notice)
+        }
+        return failed ? 1 : 0
+    }
+
+    /// Runs the pipeline while rendering progress on stderr.
+    private static func analyzeWithProgress(_ file: URL) async throws -> PipelineReport {
+        let (stream, continuation) = AsyncStream<Double>.makeStream()
+        let interactive = isatty(STDERR_FILENO) != 0
+        let renderer = Task {
+            var lastShown = -1
+            for await value in stream {
+                let pct = Int((min(max(value, 0), 1) * 100).rounded())
+                // TTY: redraw every percent. Piped/logged: a line every 10% to avoid spam.
+                guard pct != lastShown, interactive || pct % 10 == 0 else { continue }
+                lastShown = pct
+                if interactive {
+                    FileHandle.standardError.write(Data("\r\(file.lastPathComponent): \(pct)%".utf8))
+                } else {
+                    printError("\(file.lastPathComponent): \(pct)%")
+                }
+            }
+            if interactive { FileHandle.standardError.write(Data("\n".utf8)) }
+        }
+        do {
+            let report = try await PosePipeline.report(videoAt: file, progress: continuation)
+            await renderer.value
+            return report
+        } catch {
+            continuation.finish()
+            await renderer.value
+            throw error
+        }
+    }
+
+    private static func describe(_ error: Error, file: URL) -> String {
+        if let e = error as? VideoProcessorError {
+            switch e {
+            case .fileNotFound: return "file not found"
+            case .noVideoTrack: return "file has no video track"
+            case .unreadable: return "file could not be read as a video (corrupt or unsupported)"
+            }
+        }
+        return error.localizedDescription
+    }
+
+    // MARK: - Human output
+
+    private static func printHuman(file: URL, report: PipelineReport, showName: Bool) {
+        let a = report.analysis, d = report.diagnostics
+        print(showName ? "== \(file.lastPathComponent) ==" : "Video: \(file.lastPathComponent)")
+        if a.reps.isEmpty {
+            print("Reps: none detected")
+        } else {
+            print("Reps: \(a.reps.count)")
+            for (i, r) in a.reps.enumerated() {
+                let angle = r.minHipKneeAnkleAngleDegrees.map { String(format: "%.0f deg", $0) } ?? "n/a"
+                print(String(
+                    format: "  #%d  %-9@  min hip-knee-ankle %@  bottom %.2fs  duration %.2fs  confidence %.2f",
+                    i + 1, verdictName(r.verdict) as NSString, angle as NSString, r.bottomTime, r.duration, r.confidence))
+            }
+        }
+        if a.warnings.isEmpty {
+            print("Warnings: none")
+        } else {
+            print("Warnings: " + a.warnings.map(warningText).joined(separator: "; "))
+        }
+        print("Side used: \(a.sideUsed.map(sideName) ?? "none")")
+        print(String(
+            format: "Diagnostics: %d frames, %d with hip+knee+ankle (%.0f%%), source start %.3fs, processed in %.1fs",
+            d.frameCount, d.framesWithLegDetected, d.detectionRate * 100, d.originalStartTime, d.processingTime))
+    }
+
+    static func verdictName(_ v: DepthVerdict) -> String {
+        switch v {
+        case .pass: "pass"
+        case .fail: "fail"
+        case .uncertain: "uncertain"
+        }
+    }
+
+    static func sideName(_ s: Side) -> String { s == .left ? "left" : "right" }
+
+    static func warningText(_ w: AnalysisWarning) -> String {
+        switch w {
+        case .frontViewSuspected: "frontViewSuspected (camera looks head-on; depth unreliable)"
+        case .insufficientData: "insufficientData (too few frames with a detected leg)"
+        case .lowOverallConfidence: "lowOverallConfidence (keypoints were low confidence)"
+        }
+    }
+
+    // MARK: - JSON
+
+    private struct JSONReport: Encodable {
+        struct Rep: Encodable {
+            var verdict: String
+            var minHipKneeAnkleAngleDegrees: Double?
+            var bottomTime: Double
+            var duration: Double
+            var confidence: Double
+        }
+        struct Diagnostics: Encodable {
+            var frameCount: Int
+            var framesWithLegDetected: Int
+            var detectionRate: Double
+            var originalStartTime: Double
+            var processingTime: Double
+        }
+        var file: String
+        var reps: [Rep]?
+        var warnings: [String]?
+        var sideUsed: String?
+        var diagnostics: Diagnostics?
+        var error: String?
+        var notice: String = CLI.notice
+
+        init(file: String, report: PipelineReport?, error: String?) {
+            self.file = file
+            self.error = error
+            guard let report else { return }
+            reps = report.analysis.reps.map {
+                Rep(verdict: CLI.verdictName($0.verdict), minHipKneeAnkleAngleDegrees: $0.minHipKneeAnkleAngleDegrees,
+                    bottomTime: $0.bottomTime, duration: $0.duration, confidence: $0.confidence)
+            }
+            warnings = report.analysis.warnings.map(FixtureNames.warning)
+            sideUsed = report.analysis.sideUsed.map(CLI.sideName)
+            let d = report.diagnostics
+            diagnostics = Diagnostics(
+                frameCount: d.frameCount, framesWithLegDetected: d.framesWithLegDetected,
+                detectionRate: d.detectionRate, originalStartTime: d.originalStartTime, processingTime: d.processingTime)
+        }
+    }
+
+    private enum JSONPayload { case single(JSONReport), array([JSONReport]) }
+
+    private static func emitJSON(_ payload: JSONPayload) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            let data: Data
+            switch payload {
+            case .single(let r): data = try encoder.encode(r)
+            case .array(let rs): data = try encoder.encode(rs)
+            }
+            print(String(decoding: data, as: UTF8.self))
+        } catch {
+            printError("could not encode JSON: \(error.localizedDescription)")
+        }
+    }
+
+    static func printError(_ message: String) {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+    }
+}
