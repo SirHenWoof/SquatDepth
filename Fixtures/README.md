@@ -1,0 +1,50 @@
+# Fixtures
+
+Real squat clips used by the fixture harness (`FixtureRunTests`, `swift run squat-cli`).
+
+- `videos/` - the clips themselves. LOCAL ONLY and gitignored (`.mov .mp4 .m4v .hevc`). Create the directory yourself and drop clips in.
+- `labels/<clip-name>.json` - hand-written expected results, one per clip. Committed.
+- `manifest.json` - name, byte size and SHA-256 of every clip, so a re-exported or edited video is detected instead of silently mis-compared. Committed.
+
+If a labelled video is not present locally its fixture is SKIPPED (not failed). If it is present but its size/hash differs from `manifest.json` the fixture FAILS.
+
+## Label schema (version 1)
+
+```json
+{
+  "schemaVersion": 1,
+  "video": "back-squat-side-01.mov",
+  "notes": "free text: lighting, clothing, anything unusual",
+  "cameraAngle": "side",
+  "expectedWarnings": ["lowOverallConfidence"],
+  "reps": [
+    { "bottomTime": 2.4, "verdict": "pass", "notes": "optional" },
+    { "bottomTime": 6.1, "verdict": "fail" },
+    { "bottomTime": 9.8, "verdict": "uncertain", "notes": "right at parallel" }
+  ]
+}
+```
+
+- `schemaVersion`: must be `1`. Any other value is an error ("unsupported schemaVersion").
+- `video`: file name inside `Fixtures/videos/`. Name the label after it (`back-squat-side-01.json`).
+- `cameraAngle`: `"side"`, `"45"` or `"front"`.
+- `expectedWarnings`: names of `AnalysisWarning` cases: `frontViewSuspected`, `insufficientData`, `lowOverallConfidence`. Compared as a set; `[]` means no warnings expected.
+- `reps`: in chronological order.
+  - `bottomTime`: seconds on the NORMALIZED timeline (first processed frame = 0), i.e. the time you see in a player that starts at 0:00.
+  - `verdict`: `pass` (hip crease below top of knee), `fail`, or `uncertain` (genuinely borderline; the analyzer may answer anything).
+  - `notes`: optional.
+
+## Comparison rules
+
+1. Rep count must match exactly.
+2. Reps are matched in order (1st label rep vs 1st detected rep, ...).
+3. `bottomTime` must be within +/-0.3 s (inclusive).
+4. Verdict must match exactly, except:
+   - label `uncertain` accepts any result verdict;
+   - result `uncertain` against a `pass`/`fail` label is a SOFT miss: reported, but not a failure unless strict mode (`SQUAT_STRICT_FIXTURES=1`).
+5. A FALSE PASS (result `pass`, label `fail`) is always a hard failure, strict or not.
+6. Warnings are compared as sets.
+
+## Updating the manifest
+
+Run `shasum -a 256 videos/<clip>` and `stat -f %z videos/<clip>` and add `{ "name": "<clip>", "size": <bytes>, "sha256": "<hex>" }` to `manifest.json`.
