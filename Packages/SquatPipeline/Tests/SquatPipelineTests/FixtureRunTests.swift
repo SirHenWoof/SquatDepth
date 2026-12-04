@@ -232,7 +232,7 @@ private final class CallCounter: @unchecked Sendable {
     var count: Int { lock.withLock { n } }
 }
 
-@Suite("Fixture harness")
+@Suite("Fixture harness", .avExclusive)
 struct FixtureHarnessTests {
     private func setUp(writeVideo: Bool = true, bytes: String = "abc") throws -> (URL, FixtureManifest) {
         let dir = try makeTempDir()
@@ -331,7 +331,7 @@ private let fixtureLabels: [URL] = {
     return files.filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
 }()
 
-@Suite("Fixture videos through the pipeline", .timeLimit(.minutes(30)))
+@Suite("Fixture videos through the pipeline", .avExclusive, .timeLimit(.minutes(30)))
 struct FixtureRunTests {
     /// Runs every Fixtures/labels/*.json whose video is present locally. Set SQUAT_STRICT_FIXTURES=1 for strict mode.
     @Test(.enabled(if: !fixtureLabels.isEmpty,

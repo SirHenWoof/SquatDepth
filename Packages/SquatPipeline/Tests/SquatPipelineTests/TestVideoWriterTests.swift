@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// Self-tests for the on-the-fly video generator. These must pass even while the pipeline is unimplemented.
-@Suite("Test video generator", .timeLimit(.minutes(5)))
+@Suite("Test video generator", .avExclusive, .timeLimit(.minutes(5)))
 struct TestVideoWriterTests {
     /// Decoded (presentation-ordered) frames: (PTS seconds, width, height, quadrant pixels of the STORED buffer).
     private func readStored(_ url: URL) async throws -> [(pts: Double, w: Int, h: Int, quads: [UInt32])] {

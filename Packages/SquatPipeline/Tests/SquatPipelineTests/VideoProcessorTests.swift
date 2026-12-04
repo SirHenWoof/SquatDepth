@@ -44,7 +44,7 @@ private func remove(_ url: URL) { try? FileManager.default.removeItem(at: url) }
 
 // MARK: - Orientation
 
-@Suite("VideoProcessor orientation", .timeLimit(.minutes(2)))
+@Suite("VideoProcessor orientation", .avExclusive, .timeLimit(.minutes(2)))
 struct VideoProcessorOrientationTests {
     @Test func portraitVideoIsDeliveredPostRotationAndUpright() async throws {
         let url = try await TestVideoWriter.portrait()  // stored 640x360, rotated 90 degrees
@@ -102,7 +102,7 @@ struct VideoProcessorOrientationTests {
 
 // MARK: - Timing
 
-@Suite("VideoProcessor timing", .timeLimit(.minutes(2)))
+@Suite("VideoProcessor timing", .avExclusive, .timeLimit(.minutes(2)))
 struct VideoProcessorTimingTests {
     @Test func variableFrameRateTimesEqualNormalizedPTSAndAreMonotonic() async throws {
         // Every gap >= 0.04 s so the 30 fps cap keeps every frame.
@@ -184,7 +184,7 @@ struct VideoProcessorTimingTests {
 
 // MARK: - Size
 
-@Suite("VideoProcessor downsampling", .timeLimit(.minutes(2)))
+@Suite("VideoProcessor downsampling", .avExclusive, .timeLimit(.minutes(2)))
 struct VideoProcessorDownsampleTests {
     @Test func ultraHDLandscapeIsDownsampledToAtMost1280() async throws {
         let url = try await TestVideoWriter.ultraHD()
@@ -235,7 +235,7 @@ struct VideoProcessorDownsampleTests {
 
 // MARK: - Progress
 
-@Suite("VideoProcessor progress", .timeLimit(.minutes(2)))
+@Suite("VideoProcessor progress", .avExclusive, .timeLimit(.minutes(2)))
 struct VideoProcessorProgressTests {
     @Test func progressIsMonotonicWithinUnitIntervalEndsAtOneAndFinishes() async throws {
         let url = try await TestVideoWriter.constantFPS(fps: 30, frameCount: 90)
@@ -263,7 +263,7 @@ struct VideoProcessorProgressTests {
 
 // MARK: - Cancellation
 
-@Suite("VideoProcessor cancellation", .timeLimit(.minutes(2)))
+@Suite("VideoProcessor cancellation", .avExclusive, .timeLimit(.minutes(2)))
 struct VideoProcessorCancellationTests {
     @Test func cancellingStopsReadingPromptlyAndThrowsCancellationError() async throws {
         let totalFrames = 300
@@ -322,7 +322,7 @@ struct VideoProcessorCancellationTests {
 
 // MARK: - Errors
 
-@Suite("VideoProcessor errors", .timeLimit(.minutes(2)))
+@Suite("VideoProcessor errors", .avExclusive, .timeLimit(.minutes(2)))
 struct VideoProcessorErrorTests {
     @Test func audioOnlyFileThrowsNoVideoTrack() async throws {
         let url = try await TestVideoWriter.audioOnly()
@@ -379,7 +379,7 @@ private final class BufferTracker: @unchecked Sendable {
     var maxAlive: Int { lock.withLock { maxSeen } }
 }
 
-@Suite("VideoProcessor streaming", .timeLimit(.minutes(20)))
+@Suite("VideoProcessor streaming", .avExclusive, .timeLimit(.minutes(20)))
 struct VideoProcessorStreamingTests {
     @Test func liveDeliveredPixelBuffersStayBounded() async throws {
         let url = try await TestVideoWriter.longLowRes(durationSeconds: 10)  // 300 frames

@@ -207,7 +207,7 @@ struct SubjectSelectorTests {
 
 // MARK: - Integration
 
-@Suite("VisionPoseProvider integration", .timeLimit(.minutes(5)))
+@Suite("VisionPoseProvider integration", .avExclusive, .timeLimit(.minutes(5)))
 struct VisionPoseProviderIntegrationTests {
     @Test(.enabled(if: FixturePaths.firstVideo != nil,
                    "SKIPPED: no video in Fixtures/videos (fixtures are local-only; drop a squat clip there)"))

@@ -6,7 +6,7 @@ import Testing
 /// Regression: stale-file cleanup in DebugWriter.write must only remove REGULAR FILES whose names match
 /// the generated patterns exactly. It must never delete directories (recursively), names with a trailing
 /// newline (regex `$` matches before it), or follow symlinks to their targets.
-@Suite("DebugWriter stale cleanup safety")
+@Suite("DebugWriter stale cleanup safety", .avExclusive)
 struct DebugCleanupRegressionTests {
     private static let patterns: [(label: String, exact: String, newline: String)] = [
         ("sample", "sample_001_f0001.png", "sample_003_f0003.png\n"),

@@ -86,7 +86,11 @@ public struct SubjectSelector: Sendable {
             for person in people {
                 guard let hip = Self.hip(of: person) else { continue }
                 let d = ((hip.x - last.x) * (hip.x - last.x) + (hip.y - last.y) * (hip.y - last.y)).squareRoot()
-                if best == nil || d < best!.distance { best = (d, person) }
+                if let cur = best {
+                    if d < cur.distance { best = (d, person) }
+                } else {
+                    best = (d, person)
+                }
             }
             if let best, best.distance <= Self.maxHipJump { chosen = best.person }
         }
@@ -158,15 +162,28 @@ public final class VisionPoseProvider: PoseProvider, @unchecked Sendable {
     /// Forgets the tracked subject (use when reusing a provider for another video).
     public func resetSubject() { lock.withLock { selector = SubjectSelector() } }
 
+    /// Frame-by-frame subject choice (`SubjectSelector`). Superseded by `detectCandidates(in:)` plus
+    /// track-level selection (`SubjectSelection`), which `PosePipeline` now uses; kept (not deleted) as
+    /// the stateless-per-video fallback behind the unchanged `PoseProvider` protocol.
     public func detect(in frame: VideoFrame) async throws -> [SquatCore.Joint: Keypoint] {
+        let people = try await candidates(in: frame)
+        return lock.withLock { selector.select(from: people) }
+    }
+
+    /// Every candidate person in the frame (0.1 floor + mapping), order unspecified. Stateless: does not
+    /// touch the `detect(in:)` subject-continuity state.
+    public func detectCandidates(in frame: VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]] {
+        try await candidates(in: frame)
+    }
+
+    private func candidates(in frame: VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]] {
         try Task.checkCancellation()
         // Vision's perform() is synchronous and slow; run it off the cooperative thread pool.
-        let people: [[SquatCore.Joint: Keypoint]] = try await withCheckedThrowingContinuation { cont in
+        return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 do { cont.resume(returning: try Self.recognize(frame.pixelBuffer)) } catch { cont.resume(throwing: error) }
             }
         }
-        return lock.withLock { selector.select(from: people) }
     }
 
     private static func recognize(_ buffer: CVPixelBuffer) throws -> [[SquatCore.Joint: Keypoint]] {

@@ -49,7 +49,7 @@ struct DebugSamplingTests {
 
 /// Writer-level sampling tests. Poses are hand-built; video is a generated 640x360 clip rotated 90 degrees
 /// (upright 360x640).
-@Suite("DebugWriter sampling")
+@Suite("DebugWriter sampling", .avExclusive)
 struct DebugWriterSamplingTests {
     private let fps = 30.0
     private let frameCount = 60
@@ -201,7 +201,7 @@ struct DebugWriterSamplingTests {
 }
 
 /// CLI argument validation, run against the built squat-cli binary (usage errors exit before any video work).
-@Suite("squat-cli --sample")
+@Suite("squat-cli --sample", .avExclusive)
 struct CLISampleArgumentTests {
     private func cliBinary() -> URL? {
         var dir = Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent()

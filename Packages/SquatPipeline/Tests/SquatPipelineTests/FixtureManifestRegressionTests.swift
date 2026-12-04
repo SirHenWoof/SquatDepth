@@ -31,7 +31,7 @@ private func emptyLabel(video: String) -> FixtureLabel {
     FixtureLabel(video: video, notes: "", cameraAngle: .side, expectedWarnings: [], reps: [])
 }
 
-@Suite("Fixture manifest regressions")
+@Suite("Fixture manifest regressions", .avExclusive)
 struct FixtureManifestRegressionTests {
     /// 5 MiB + 3 bytes: spans several 1 MiB chunks with a ragged tail. Digest computed independently over Data.
     @Test func sha256OfMultiChunkFileMatchesIndependentDigest() throws {

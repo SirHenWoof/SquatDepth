@@ -45,9 +45,13 @@ public struct DebugReport: Sendable, Equatable {
     public var poseFrames: [PoseFrame]
     public var imageAspectRatio: Double
     public var configuration: SquatAnalyzer.Configuration
+    /// Subject tracks, scores and status behind `poseFrames` (additive; `.empty` when not computed).
+    public var selection: SubjectSelection
 
     public init(report: PipelineReport, trace: AnalysisTrace, poseFrames: [PoseFrame],
-                imageAspectRatio: Double, configuration: SquatAnalyzer.Configuration) {
+                imageAspectRatio: Double, configuration: SquatAnalyzer.Configuration,
+                selection: SubjectSelection = .empty) {
+        self.selection = selection
         self.report = report
         self.trace = trace
         self.poseFrames = poseFrames
@@ -55,6 +59,9 @@ public struct DebugReport: Sendable, Equatable {
         self.configuration = configuration
     }
 }
+
+/// Per-frame candidate source (Vision by default; scripted in tests). Order of the people is unspecified.
+public typealias CandidateSource = @Sendable (VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]]
 
 /// End-to-end: video file -> VideoProcessor + VisionPoseProvider -> SquatAnalyzer.
 public enum PosePipeline {
@@ -69,71 +76,124 @@ public enum PosePipeline {
 
     /// Runs the full pipeline and returns the analysis with diagnostics.
     ///
-    /// Throws `VideoProcessorError` for missing/unreadable files and `CancellationError` when the
-    /// calling task is cancelled.
+    /// Stages: `detectCandidates` (Vision, every person per frame) -> `SubjectSelection` (link, score,
+    /// choose `.automatic`) -> `report(from:)`. Throws `VideoProcessorError` for missing/unreadable files
+    /// and `CancellationError` when the calling task is cancelled; source errors propagate unchanged.
     /// - Parameters:
     ///   - url: Video file.
     ///   - processor: Frame reader configuration (downsampling, frame-rate cap).
     ///   - analyzer: Analyzer (and thresholds) to apply to the keypoint series.
     ///   - progress: Optional progress stream (0...1); always finished.
+    ///   - candidateSource: Per-frame people source; Vision when nil (tests inject scripted detections).
     public static func report(
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
-        progress: AsyncStream<Double>.Continuation? = nil
+        progress: AsyncStream<Double>.Continuation? = nil,
+        candidateSource: CandidateSource? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
-        let processed = try await detectPoses(videoAt: url, processor: processor, progress: progress)
-        let analysis = analyzer.analyze(frames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio)
-        return PipelineReport(
-            analysis: analysis,
-            diagnostics: diagnostics(processed, analyzer: analyzer, started: started))
+        let set = try await detectCandidates(
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
+        return report(from: set, choice: .automatic, analyzer: analyzer, started: started)
     }
 
-    /// Like `report`, but also keeps the per-frame `AnalysisTrace` and the raw pose frames so a debug
-    /// writer can inspect them. `debug.report.analysis` equals what `report` returns (one shared
-    /// analyzer implementation). Holds all PoseFrames (small) but never video frames.
+    /// Like `report`, but also keeps the per-frame `AnalysisTrace`, the chosen pose frames and the
+    /// `SubjectSelection` so a debug writer can inspect them. `debug.report.analysis` equals what
+    /// `report` returns (one shared analyzer implementation). Never holds video frames.
     public static func debugReport(
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
-        progress: AsyncStream<Double>.Continuation? = nil
+        progress: AsyncStream<Double>.Continuation? = nil,
+        candidateSource: CandidateSource? = nil
     ) async throws -> DebugReport {
         let started = ContinuousClock.now
-        let processed = try await detectPoses(videoAt: url, processor: processor, progress: progress)
-        let (analysis, trace) = analyzer.analyzeWithTrace(
-            frames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio)
+        let set = try await detectCandidates(
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
+        let selection = SubjectSelection.select(from: set)
+        let frames = selection.poseFrames(for: .automatic, in: set)
+        let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        let diag = diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started)
         return DebugReport(
-            report: PipelineReport(analysis: analysis, diagnostics: diagnostics(processed, analyzer: analyzer, started: started)),
-            trace: trace, poseFrames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio,
-            configuration: analyzer.configuration)
+            report: PipelineReport(analysis: analysis, diagnostics: diag),
+            trace: trace, poseFrames: frames, imageAspectRatio: set.imageAspectRatio,
+            configuration: analyzer.configuration, selection: selection)
     }
 
-    private static func detectPoses(
-        videoAt url: URL, processor: VideoProcessor, progress: AsyncStream<Double>.Continuation?
-    ) async throws -> VideoProcessingResult {
-        // One provider per video: it holds subject-continuity state.
-        let provider = VisionPoseProvider()
+    /// Stage 1: runs the video through `candidateSource` (default Vision) and keeps every candidate per
+    /// frame, keyed by frame index. The handler returns no keypoints (selection happens afterwards, once
+    /// whole tracks can be judged); no pixel buffers are retained, only joint dictionaries.
+    public static func detectCandidates(
+        videoAt url: URL,
+        processor: VideoProcessor = VideoProcessor(),
+        progress: AsyncStream<Double>.Continuation? = nil,
+        candidateSource: CandidateSource? = nil
+    ) async throws -> CandidateSet {
+        let source: CandidateSource
+        if let candidateSource {
+            source = candidateSource
+        } else {
+            let provider = VisionPoseProvider()  // stateless for candidates; one per video anyway
+            source = { frame in try await provider.detectCandidates(in: frame) }
+        }
+        let accumulator = CandidateAccumulator()
         let processed = try await processor.process(url: url, progress: progress) { frame in
-            try await provider.detect(in: frame)
+            accumulator.store(try await source(frame), at: frame.index)
+            return [:]
         }
         try Task.checkCancellation()
-        return processed
+        let byFrame = accumulator.snapshot()
+        let count = processed.poseFrames.count
+        return CandidateSet(
+            times: processed.poseFrames.map(\.time),
+            candidates: (0..<count).map { (byFrame[$0] ?? []).map(PersonDetection.init) },
+            imageAspectRatio: processed.imageAspectRatio,
+            originalStartTime: processed.originalStartTime)
+    }
+
+    /// Stage 3: select the subject (per `choice`) and analyze, without a video. `.automatic` never
+    /// guesses: an ambiguous scene yields empty keypoints and an `insufficientData` analysis.
+    public static func report(
+        from set: CandidateSet,
+        choice: SubjectChoice = .automatic,
+        analyzer: SquatAnalyzer = SquatAnalyzer()
+    ) -> PipelineReport {
+        report(from: set, choice: choice, analyzer: analyzer, started: ContinuousClock.now)
+    }
+
+    private static func report(
+        from set: CandidateSet, choice: SubjectChoice, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
+    ) -> PipelineReport {
+        let selection = SubjectSelection.select(from: set)
+        let frames = selection.poseFrames(for: choice, in: set)
+        let analysis = analyzer.analyze(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        return PipelineReport(
+            analysis: analysis,
+            diagnostics: diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started))
+    }
+
+    /// Lock-protected per-frame store for the pass-1 handler (frames may be handled concurrently).
+    private final class CandidateAccumulator: @unchecked Sendable {
+        private let lock = NSLock()
+        private var byFrame: [Int: [[SquatCore.Joint: Keypoint]]] = [:]
+        func store(_ people: [[SquatCore.Joint: Keypoint]], at index: Int) { lock.withLock { byFrame[index] = people } }
+        func snapshot() -> [Int: [[SquatCore.Joint: Keypoint]]] { lock.withLock { byFrame } }
     }
 
     private static func diagnostics(
-        _ processed: VideoProcessingResult, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
+        frames: [PoseFrame], originalStartTime: TimeInterval, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
     ) -> PipelineDiagnostics {
         let floor = analyzer.configuration.validConfidence
-        let detected = processed.poseFrames.filter { hasWholeLeg($0, minConfidence: floor) }.count
-        let total = processed.poseFrames.count
+        let detected = frames.filter { hasWholeLeg($0, minConfidence: floor) }.count
+        let total = frames.count
         let elapsed = started.duration(to: .now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         return PipelineDiagnostics(
             frameCount: total,
             framesWithLegDetected: detected,
             detectionRate: total > 0 ? Double(detected) / Double(total) : 0,
-            originalStartTime: processed.originalStartTime,
+            originalStartTime: originalStartTime,
             processingTime: seconds)
     }
 
