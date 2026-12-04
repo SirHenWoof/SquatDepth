@@ -63,6 +63,13 @@ public struct VideoProcessingResult: Sendable, Equatable {
 /// - Orientation (preferredTransform) and downscaling are applied together in one Core Image render
 ///   into a pooled buffer, BEFORE the handler/Vision sees the frame. When the transform is identity and
 ///   no downscale is needed, the reader's buffer is passed through untouched.
+/// - Colour: SDR tracks are read as plain BGRA with no colour properties and rendered with an
+///   unmanaged (nil) colour space, which keeps their pixels byte-stable (known quirk: the nil render
+///   shifts saturated SDR colours vs pass-through; left as is to keep pinned values). Tracks tagged
+///   HLG/PQ or BT.2020 (iPhone HDR) request BT.709 primaries/transfer/matrix from the reader via
+///   `AVVideoColorPropertiesKey`, so AVFoundation tone-maps to SDR before either path sees the
+///   pixels, and the Core Image path additionally renders into sRGB. Limitation: Dolby Vision
+///   metadata is ignored (the HLG base layer is used) and tone-mapping is the system default.
 /// - Everything is pull-based: one frame is decoded, converted, handed to the handler, and released
 ///   before the next is read, so memory stays flat regardless of video length.
 public struct VideoProcessor: Sendable {
@@ -129,9 +136,21 @@ public struct VideoProcessor: Sendable {
 
         let reader: AVAssetReader
         do { reader = try AVAssetReader(asset: asset) } catch { throw VideoProcessorError.unreadable }
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        var settings: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        ])
+        ]
+        let isHDR = await Self.isWideGamutOrHDR(track)
+        if isHDR {
+            // Ask the reader to convert (tone-map HLG/PQ, gamut-map BT.2020) to BT.709 so BOTH the
+            // pass-through and the Core Image paths receive SDR-correct BGRA. Without this the raw
+            // HLG code values are read as SDR (crushed shadows, blown highlights).
+            settings[AVVideoColorPropertiesKey] = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ]
+        }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
         // false: avoid a copy per frame. We never keep buffers past the handler call.
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw VideoProcessorError.unreadable }
@@ -145,11 +164,28 @@ public struct VideoProcessor: Sendable {
 
         let box = ReaderBox(reader)
         return try await withTaskCancellationHandler {
-            try await run(reader: reader, output: output, transform: preferredTransform,
+            try await run(reader: reader, output: output, transform: preferredTransform, isHDR: isHDR,
                           trackRange: trackRange, progress: progress, handler: handler)
         } onCancel: {
             box.reader.cancelReading()  // unblocks a pending copyNextSampleBuffer immediately
         }
+    }
+
+    /// True when the track is tagged HLG/PQ transfer or BT.2020 primaries. SDR tracks are left
+    /// untouched so their pixels stay byte-stable.
+    private static func isWideGamutOrHDR(_ track: AVAssetTrack) async -> Bool {
+        guard let descriptions = try? await track.load(.formatDescriptions) else { return false }
+        for fd in descriptions {
+            let ext = CMFormatDescriptionGetExtensions(fd) as? [String: Any] ?? [:]
+            let transfer = ext[kCVImageBufferTransferFunctionKey as String] as? String
+            let primaries = ext[kCVImageBufferColorPrimariesKey as String] as? String
+            if transfer == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
+                || transfer == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
+                || primaries == (kCVImageBufferColorPrimaries_ITU_R_2020 as String) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Frame loop
@@ -158,11 +194,13 @@ public struct VideoProcessor: Sendable {
         reader: AVAssetReader,
         output: AVAssetReaderTrackOutput,
         transform: CGAffineTransform,
+        isHDR: Bool,
         trackRange: CMTimeRange,
         progress: AsyncStream<Double>.Continuation?,
         handler: FrameHandler
     ) async throws -> VideoProcessingResult {
-        var converter = FrameConverter(transform: transform, maxLongestSide: max(maxLongestSide, 16))
+        var converter = FrameConverter(transform: transform, maxLongestSide: max(maxLongestSide, 16),
+                                   renderColorSpace: isHDR ? CGColorSpace(name: CGColorSpace.sRGB) : nil)
         let fps = maxFrameRate > 0 ? maxFrameRate : 1  // properties are mutable: re-validate
         let minGap = (1.0 / fps) * 0.95  // 5% tolerance for jittery gaps just under 1/fps
         let trackStart = trackRange.start.seconds
@@ -250,13 +288,16 @@ private final class ReaderBox: @unchecked Sendable {
 private struct FrameConverter {
     let transform: CGAffineTransform
     let maxLongestSide: Int
+    /// nil keeps the legacy (unmanaged) render used for SDR sources; sRGB is used for HDR sources.
+    let renderColorSpace: CGColorSpace?
     private let context = CIContext(options: [.cacheIntermediates: false])
     private var pool: CVPixelBufferPool?
     private var matrix = CGAffineTransform.identity
     private var passThrough = false
     private(set) var outputSize: (width: Int, height: Int)?
 
-    init(transform: CGAffineTransform, maxLongestSide: Int) {
+    init(transform: CGAffineTransform, maxLongestSide: Int, renderColorSpace: CGColorSpace?) {
+        self.renderColorSpace = renderColorSpace
         self.transform = transform
         self.maxLongestSide = maxLongestSide
     }
@@ -310,7 +351,7 @@ private struct FrameConverter {
         // clampedToExtent: bilinear sampling at the border must not blend with transparent pixels.
         let image = CIImage(cvPixelBuffer: source).clampedToExtent().transformed(by: matrix)
         context.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: size.width, height: size.height),
-                       colorSpace: nil)
+                       colorSpace: renderColorSpace)
         return out
     }
 }
