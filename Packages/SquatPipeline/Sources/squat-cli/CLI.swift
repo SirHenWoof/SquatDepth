@@ -8,7 +8,7 @@ enum CLI {
     static let usage = """
         usage: squat-cli [--json] [--] <video-or-directory>
                squat-cli --fixtures [--strict] [--] [Fixtures-directory]
-               squat-cli --debug [--out <dir>] [--] <video>
+               squat-cli --debug [--sample <N>] [--out <dir>] [--] <video>
 
         options:
           --json       machine-readable output on stdout
@@ -17,8 +17,10 @@ enum CLI {
                        (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
           --debug      write frames.csv, summary.txt, annotated key-frame PNGs and index.html for ONE clip
                        (default folder: <repo>/Fixtures/debug/<clip>/, gitignored: contains images of people)
+          --sample <N> (with --debug) also write N evenly spaced skeleton-annotated frames (1...60) as
+                       sample_NNN_fNNNN.png, even when no reps are detected
           --out <dir>  (with --debug) output folder; generated files in it (frames.csv, summary.txt,
-                       index.html, keyframe_NNN_fNNNN_<reason>.png) are replaced
+                       index.html, keyframe_NNN_fNNNN_<reason>.png, sample_NNN_fNNNN.png) are replaced
           --           end of options (for paths starting with '-')
           -h, --help   show this help
         """
@@ -44,6 +46,7 @@ enum CLI {
     static func run(arguments: [String]) async -> Int32 {
         var json = false, fixtures = false, strict = false, debug = false
         var outDir: String?
+        var sampleCount: Int?
         var positional: [String] = []
         var optionsEnded = false
         var args = arguments[...]
@@ -54,6 +57,11 @@ enum CLI {
             case "--out":
                 guard let value = args.popFirst() else { printError("--out needs a directory\n\(usage)"); return 2 }
                 outDir = value
+            case "--sample":
+                guard let value = args.popFirst(), let n = Int(value), (1...60).contains(n) else {
+                    printError("--sample needs an integer from 1 to 60\n\(usage)"); return 2
+                }
+                sampleCount = n
             case "--": optionsEnded = true
             case "--json": json = true
             case "--fixtures": fixtures = true
@@ -76,9 +84,10 @@ enum CLI {
         if strict && !fixtures { printError("warning: --strict only applies with --fixtures; ignored") }
 
         if outDir != nil && !debug { printError("--out only applies with --debug\n\(usage)"); return 2 }
+        if sampleCount != nil && !debug { printError("--sample only applies with --debug\n\(usage)"); return 2 }
         if debug {
             guard !fixtures, !json, positional.count == 1, let path = positional.first else { printError(usage); return 2 }
-            return await runDebug(path: path, out: outDir)
+            return await runDebug(path: path, out: outDir, sampleCount: sampleCount ?? 0)
         }
         if fixtures {
             guard positional.count <= 1 else { printError(usage); return 2 }
@@ -146,7 +155,7 @@ enum CLI {
 
     // MARK: - Debug bundle
 
-    private static func runDebug(path: String, out: String?) async -> Int32 {
+    private static func runDebug(path: String, out: String?, sampleCount: Int) async -> Int32 {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
             printError("no such file: \(path)")
@@ -168,12 +177,18 @@ enum CLI {
             let debug = try await withProgress(file) { continuation in
                 try await PosePipeline.debugReport(videoAt: file, progress: continuation)
             }
-            let output = try await DebugWriter.write(debug, clipName: clip, videoURL: file, outputDirectory: outURL)
+            let output = try await DebugWriter.write(debug, clipName: clip, videoURL: file, outputDirectory: outURL, sampleCount: sampleCount)
             printHuman(file: file, report: debug.report, showName: false)
+            if sampleCount > 0 {
+                print("Wrote \(output.samplePNGs.count) sample PNGs.")
+                if output.samplePNGs.count < sampleCount {
+                    printError("warning: requested \(sampleCount) sample PNGs but only \(output.samplePNGs.count) were written")
+                }
+            }
             if output.keyFrames.isEmpty {
-                print("No reps detected (no key frames): wrote frames.csv, summary.txt and index.html, no PNGs.")
+                print("No reps detected (no key frames): wrote frames.csv, summary.txt and index.html, no key-frame PNGs.")
             } else {
-                print("Wrote \(output.pngs.count) key-frame PNGs (of \(output.keyFrames.count)) plus index.html.")
+                print("Wrote \(output.keyFramePNGs.count) key-frame PNGs (of \(output.keyFrames.count)) plus index.html.")
             }
             print("Debug output: \(outURL.path)")
             return 0

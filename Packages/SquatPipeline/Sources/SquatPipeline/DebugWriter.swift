@@ -20,21 +20,30 @@ public enum DebugWriter {
         public var csv: URL
         public var summary: URL
         public var index: URL
-        /// PNGs actually written, in time order.
-        public var pngs: [URL]
+        /// Key-frame PNGs actually written, in time order.
+        public var keyFramePNGs: [URL]
+        /// Sample PNGs actually written, in time order.
+        public var samplePNGs: [URL]
+        /// Key frames then samples (compatibility).
+        public var pngs: [URL] { keyFramePNGs + samplePNGs }
         public var keyFrames: [KeyFrame]
     }
 
-    /// Writes everything under `outputDirectory` (created if needed; existing files are overwritten; stale generated keyframe_*.png files are removed).
+    /// Writes everything under `outputDirectory` (created if needed; existing files are overwritten; stale generated keyframe_*.png and sample_*.png files are removed).
     public static func write(
         _ debug: DebugReport, clipName: String, videoURL: URL, outputDirectory: URL,
-        processor: VideoProcessor = VideoProcessor()
+        sampleCount: Int = 0, processor: VideoProcessor = VideoProcessor()
     ) async throws -> Output {
         let fm = FileManager.default
         try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         // Remove stale key-frame images from a previous run so the folder matches this run.
-        for old in (try? fm.contentsOfDirectory(at: outputDirectory, includingPropertiesForKeys: nil)) ?? []
-        where isGeneratedKeyFrameName(old.lastPathComponent) {
+        // Only plain regular files with generated names are deleted: symlinks (removing the link would be
+        // fine, but we leave it) and directories are skipped, and nothing is ever recursed into.
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
+        for old in (try? fm.contentsOfDirectory(at: outputDirectory, includingPropertiesForKeys: Array(keys))) ?? []
+        where isGeneratedKeyFrameName(old.lastPathComponent) || isGeneratedSampleName(old.lastPathComponent) {
+            guard let v = try? old.resourceValues(forKeys: keys),
+                  v.isSymbolicLink != true, v.isDirectory != true, v.isRegularFile == true else { continue }
             try? fm.removeItem(at: old)
         }
 
@@ -47,16 +56,23 @@ public enum DebugWriter {
         let items = keyFrames.enumerated().map { annotation(for: $1, number: $0, debug: debug) }
         try summary(debug, clipName: clipName, keyFrames: keyFrames).write(to: summaryURL, atomically: true, encoding: .utf8)
 
+        let sampleItems = DebugSampling.indices(frameCount: debug.trace.frames.count, samples: sampleCount)
+            .enumerated().map { sampleItem(frameIndex: $1, number: $0, debug: debug) }
+
         var written: [Item] = []
-        if !items.isEmpty {
-            try await renderKeyFrames(items, videoURL: videoURL, directory: outputDirectory, processor: processor)
+        var writtenSamples: [SampleItem] = []
+        if !items.isEmpty || !sampleItems.isEmpty {
+            try await renderFrames(items, sampleItems, videoURL: videoURL, directory: outputDirectory, processor: processor)
             written = items.filter { fm.fileExists(atPath: outputDirectory.appendingPathComponent($0.fileName).path) }
+            writtenSamples = sampleItems.filter { fm.fileExists(atPath: outputDirectory.appendingPathComponent($0.fileName).path) }
         }
-        try indexHTML(clipName: clipName, items: written, debug: debug)
+        try indexHTML(clipName: clipName, items: written, samples: writtenSamples, showSamples: sampleCount > 0, debug: debug)
             .write(to: indexURL, atomically: true, encoding: .utf8)
         return Output(
             directory: outputDirectory, csv: csvURL, summary: summaryURL, index: indexURL,
-            pngs: written.map { outputDirectory.appendingPathComponent($0.fileName) }, keyFrames: keyFrames)
+            keyFramePNGs: written.map { outputDirectory.appendingPathComponent($0.fileName) },
+            samplePNGs: writtenSamples.map { outputDirectory.appendingPathComponent($0.fileName) },
+            keyFrames: keyFrames)
     }
 
     // MARK: - frames.csv
@@ -170,18 +186,23 @@ public enum DebugWriter {
 
     private struct StopPass: Error {}
 
-    private static func renderKeyFrames(
-        _ items: [Item], videoURL: URL, directory: URL, processor: VideoProcessor
+    private static func renderFrames(
+        _ items: [Item], _ samples: [SampleItem], videoURL: URL, directory: URL, processor: VideoProcessor
     ) async throws {
-        let byIndex = Dictionary(uniqueKeysWithValues: items.map { ($0.keyFrame.frameIndex, $0) })
-        let last = items.map(\.keyFrame.frameIndex).max() ?? 0
+        // A frame may be both a key frame and a sample: it is rendered once per wanted file.
+        let keyByIndex = Dictionary(uniqueKeysWithValues: items.map { ($0.keyFrame.frameIndex, $0) })
+        let sampleByIndex = Dictionary(uniqueKeysWithValues: samples.map { ($0.frameIndex, $0) })
+        let last = max(keyByIndex.keys.max() ?? 0, sampleByIndex.keys.max() ?? 0)
         do {
             // The handler returns no keypoints (Vision is not re-run); it renders wanted frames and
             // stops the pass after the last one. Frame index i here is the same i as in the first pass:
             // the kept-frame choice depends only on timestamps.
             _ = try await processor.process(url: videoURL) { frame in
-                if let item = byIndex[frame.index] {
+                if let item = keyByIndex[frame.index] {
                     try render(item, pixelBuffer: frame.pixelBuffer, to: directory.appendingPathComponent(item.fileName))
+                }
+                if let sample = sampleByIndex[frame.index] {
+                    try renderSample(sample, pixelBuffer: frame.pixelBuffer, to: directory.appendingPathComponent(sample.fileName))
                 }
                 if frame.index >= last { throw StopPass() }
                 return [:]
@@ -189,17 +210,54 @@ public enum DebugWriter {
         } catch is StopPass {}
     }
 
+    /// Exact generated sample names: `sample_NNN_fNNNN.png`.
+    static func isGeneratedSampleName(_ name: String) -> Bool {
+        name.range(of: "^sample_[0-9]{3}_f[0-9]{4,}\\.png\\z", options: .regularExpression) != nil
+    }
+
+    struct SampleItem: Sendable {
+        var frameIndex: Int
+        var fileName: String
+        var time: Double
+        /// Raw detections for this frame; nil when the frame has no PoseFrame (treated as nobody detected).
+        var keypoints: [Joint: Keypoint]?
+        var side: Side?
+        var validConfidence: Double
+        var jointCount: Int { keypoints?.count ?? 0 }
+    }
+
+    static func sampleItem(frameIndex: Int, number: Int, debug: DebugReport) -> SampleItem {
+        let fr = debug.trace.frames[frameIndex]
+        var kps: [Joint: Keypoint]?
+        if debug.poseFrames.count == debug.trace.frames.count, abs(debug.poseFrames[frameIndex].time - fr.time) < 1e-6 {
+            kps = debug.poseFrames[frameIndex].keypoints
+        }
+        return SampleItem(
+            frameIndex: frameIndex, fileName: String(format: "sample_%03d_f%04d.png", number + 1, frameIndex), time: fr.time,
+            keypoints: kps, side: debug.trace.sideUsed, validConfidence: debug.configuration.validConfidence)
+    }
+
     /// True only for names this writer generates: `keyframe_NNN_fNNNN_<reason>.png` (3 digits, 4+ digits,
     /// known reason). Anything else the user put in the folder is left alone.
     static func isGeneratedKeyFrameName(_ name: String) -> Bool {
         let reasons = ["standing", "descentStart", "bottom", "ascentEnd", "hole"].joined(separator: "|")
-        return name.range(of: "^keyframe_[0-9]{3}_f[0-9]{4,}_(\(reasons))\\.png$", options: .regularExpression) != nil
+        return name.range(of: "^keyframe_[0-9]{3}_f[0-9]{4,}_(\(reasons))\\.png\\z", options: .regularExpression) != nil
     }
 
     /// Draws on a private copy of the frame. A bitmap CGContext already has a bottom-left, y-up
     /// user space (row 0 of memory is the TOP of the image), exactly SquatCore's convention, so keypoints
     /// are drawn at (x * width, y * height) with no flip.
     static func render(_ item: Item, pixelBuffer: CVPixelBuffer, to url: URL) throws {
+        try renderImage(pixelBuffer: pixelBuffer, to: url) { ctx, w, h in draw(item, in: ctx, width: w, height: h) }
+    }
+
+    static func renderSample(_ sample: SampleItem, pixelBuffer: CVPixelBuffer, to url: URL) throws {
+        try renderImage(pixelBuffer: pixelBuffer, to: url) { ctx, w, h in drawSample(sample, in: ctx, width: w, height: h) }
+    }
+
+    private static func renderImage(
+        pixelBuffer: CVPixelBuffer, to url: URL, draw: (CGContext, Double, Double) -> Void
+    ) throws {
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         let w = CVPixelBufferGetWidth(pixelBuffer), h = CVPixelBufferGetHeight(pixelBuffer)
@@ -211,7 +269,7 @@ public enum DebugWriter {
         let srcStride = CVPixelBufferGetBytesPerRow(pixelBuffer)
         for row in 0..<h { memcpy(dst + row * ctx.bytesPerRow, src + row * srcStride, min(srcStride, ctx.bytesPerRow, w * 4)) }
 
-        draw(item, in: ctx, width: Double(w), height: Double(h))
+        draw(ctx, Double(w), Double(h))
 
         guard let image = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
@@ -240,21 +298,8 @@ public enum DebugWriter {
         if let y = item.hipLineY { hline(y, CGColor(red: 1, green: 0.3, blue: 0.9, alpha: 1), dashed: false, label: "hip y") }
 
         // Skeleton of the used side (raw detections), joints colored by confidence.
-        let chain: [Keypoint?] = [item.shoulder, item.frame.hip, item.frame.knee, item.frame.ankle]
-        ctx.setLineWidth(3 * unit)
-        for (a, b) in zip(chain, chain.dropFirst()) {
-            guard let a, let b else { continue }
-            ctx.setStrokeColor(color(min(a.confidence, b.confidence)))
-            ctx.move(to: px(a)); ctx.addLine(to: px(b)); ctx.strokePath()
-        }
-        for case let k? in chain {
-            let r = 6 * unit
-            let p = px(k)
-            ctx.setFillColor(color(k.confidence))
-            ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
-            ctx.setStrokeColor(CGColor(gray: 0, alpha: 1)); ctx.setLineWidth(1 * unit)
-            ctx.strokeEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
-        }
+        drawChains([[item.shoulder, item.frame.hip, item.frame.knee, item.frame.ankle]], in: ctx, width: w, height: h,
+                   validConfidence: item.validConfidence)
 
         // Text block, top-left (y-up: top is h).
         var y = h - 6 * unit - 14 * unit
@@ -265,6 +310,65 @@ public enum DebugWriter {
         if let hole = item.holeLine {
             text(ctx, hole, x: 6 * unit, y: y, size: 14 * unit, color: CGColor(red: 1, green: 0.15, blue: 0.15, alpha: 1), align: .left, background: true)
         }
+    }
+
+    private static func confidenceColor(_ conf: Double, valid: Double) -> CGColor {
+        conf >= 0.7 ? CGColor(red: 0.1, green: 0.9, blue: 0.2, alpha: 1)
+            : (conf >= valid ? CGColor(red: 1, green: 0.85, blue: 0, alpha: 1) : CGColor(red: 1, green: 0.1, blue: 0.1, alpha: 1))
+    }
+
+    /// Segment width and joint radius scale with image height (about 6 px / 6 px radius at 1280 high), so
+    /// thigh lines stay visible on 720x1280 frames.
+    private static func drawChains(_ chains: [[Keypoint?]], in ctx: CGContext, width w: Double, height h: Double,
+                                   validConfidence: Double) {
+        func px(_ k: Keypoint) -> CGPoint { CGPoint(x: k.x * w, y: k.y * h) }
+        let segment = max(3, h / 200), radius = max(5, h / 200), outline = max(1, h / 900)
+        ctx.setLineWidth(segment)
+        ctx.setLineCap(.round)
+        for chain in chains {
+            for (a, b) in zip(chain, chain.dropFirst()) {
+                guard let a, let b else { continue }
+                ctx.setStrokeColor(confidenceColor(min(a.confidence, b.confidence), valid: validConfidence))
+                ctx.move(to: px(a)); ctx.addLine(to: px(b)); ctx.strokePath()
+            }
+        }
+        for case let k? in chains.flatMap({ $0 }) {
+            let p = px(k)
+            let rect = CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius)
+            ctx.setFillColor(confidenceColor(k.confidence, valid: validConfidence))
+            ctx.fillEllipse(in: rect)
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 1)); ctx.setLineWidth(outline)
+            ctx.strokeEllipse(in: rect)
+        }
+    }
+
+    static func sampleLines(_ s: SampleItem) -> (text: String, detected: Bool) {
+        let head = String(format: "t=%.3fs  frame %d", s.time, s.frameIndex)
+        if s.jointCount == 0 { return (head + "  no person detected", false) }
+        return (head + "  joints: \(s.jointCount)", true)
+    }
+
+    private static func drawSample(_ s: SampleItem, in ctx: CGContext, width w: Double, height h: Double) {
+        let unit = max(0.6, h / 900)
+        // Chosen side if any, otherwise every available joint of both sides.
+        var chains: [[Keypoint?]] = []
+        if let kps = s.keypoints {
+            let sides: [Side] = s.side.map { [$0] } ?? [.left, .right]
+            for side in sides {
+                let l = side == .left
+                chains.append([kps[l ? .leftShoulder : .rightShoulder], kps[l ? .leftHip : .rightHip],
+                               kps[l ? .leftKnee : .rightKnee], kps[l ? .leftAnkle : .rightAnkle]])
+            }
+            if s.side == nil {
+                // Joints outside the four chains (nose, neck) are still drawn as points.
+                chains.append([kps[.nose]]); chains.append([kps[.neck]])
+            }
+        }
+        drawChains(chains, in: ctx, width: w, height: h, validConfidence: s.validConfidence)
+        let (line, detected) = sampleLines(s)
+        text(ctx, line, x: 6 * unit, y: h - 6 * unit - 14 * unit, size: 14 * unit,
+             color: detected ? CGColor(gray: 1, alpha: 1) : CGColor(red: 1, green: 0.15, blue: 0.15, alpha: 1),
+             align: .left, background: true)
     }
 
     private enum Align { case left, right }
@@ -289,7 +393,7 @@ public enum DebugWriter {
 
     // MARK: - index.html
 
-    static func indexHTML(clipName: String, items: [Item], debug: DebugReport) -> String {
+    static func indexHTML(clipName: String, items: [Item], samples: [SampleItem] = [], showSamples: Bool = false, debug: DebugReport) -> String {
         func esc(_ s: String) -> String {
             s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: ">", with: "&gt;")
@@ -307,6 +411,14 @@ public enum DebugWriter {
             h += esc(item.detail.replacingOccurrences(of: "HOLE: no usable measurement on this frame", with: ""))
             if f.isHole { h += "<br><span class=\"hole\">HOLE (no usable measurement)</span>" }
             h += "</figcaption></figure>\n"
+        }
+        if showSamples {
+            h += "<h2>Samples</h2>"
+            if samples.isEmpty { h += "<p>No sample frames could be rendered.</p>" }
+            for s in samples.sorted(by: { $0.frameIndex < $1.frameIndex }) {
+                h += "<figure><a href=\"\(s.fileName)\"><img src=\"\(s.fileName)\" loading=\"lazy\"></a><figcaption>"
+                h += esc(sampleLines(s).text) + "</figcaption></figure>\n"
+            }
         }
         return h + "</body></html>\n"
     }

@@ -55,3 +55,4 @@ Run `shasum -a 256 videos/<clip>` and `stat -f %z videos/<clip>` and add `{ "nam
 `squat-cli <dir>` analyzes every video in a directory (hidden files and non-regular files are skipped). `label.video` must be a bare file name; paths are rejected.
 
 `squat-cli --debug [--out <dir>] <clip>` writes `frames.csv` (every frame), `summary.txt`, annotated PNGs of the key frames only (standing, descent start, bottom, ascent end, first hole frame per rep) and `index.html` to `Fixtures/debug/<clip>/` (gitignored: it contains images of people).
+`--sample N` (with `--debug`, N in 1...60) also writes N evenly spaced skeleton-annotated frames as `sample_NNN_fNNNN.png` (and a Samples section in `index.html`), even when no reps or side are found.
