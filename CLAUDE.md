@@ -9,10 +9,12 @@ Bundle ID: `com.fradin.SquatDepth` (confirm before signing). Camera angle assume
   - `PoseProvider` protocol (frame in, keypoints + confidence out) so models are swappable.
   - `SquatAnalyzer`: keypoint time series in, reps + metrics out. Smooths hip-Y, segments descent/bottom/ascent, depth = hip below top of knee, hip-knee-ankle angle at bottom, confidence score; low confidence/occlusion => `uncertain`, never a guess. Camera-angle check.
   - `RepResult`: depth pass/fail/uncertain, min hip-knee angle, bottom timestamp, duration, confidence.
-- App target `SquatDepth`:
-  - `VisionPoseProvider` (VNDetectHumanBodyPoseRequest).
-  - `VideoProcessor` (AVAssetReader, orientation normalized, downsampled, streaming, progress, cancellation).
-  - SwiftUI: record/import, progress, results list, playback overlay.
+- `Packages/SquatPipeline` (depends on SquatCore; iOS 18 + macOS 15, so it builds and tests with `swift test` without a simulator):
+  - `VisionPoseProvider` (VNDetectHumanBodyPoseRequest; Vision coords are already bottom-left, y-up).
+  - `VideoProcessor` (AVAssetReader, orientation normalized, downsampled to ~1280px, ~30 fps cap by timestamp, streaming, progress, cancellation).
+  - Fixture harness library and the `squat-cli` macOS executable (`swift run squat-cli <video>`).
+  - Fixtures: videos are local-only and gitignored (`Fixtures/videos/`); labels (`Fixtures/labels/*.json`) and `Fixtures/manifest.json` (name, size, SHA-256) are committed.
+- App target `SquatDepth`: SwiftUI only (record/import, progress, results list, playback overlay); depends on SquatCore and SquatPipeline.
 - Vision's hip approximates the hip crease; document in UI.
 
 ## Commands
@@ -21,6 +23,9 @@ Bundle ID: `com.fradin.SquatDepth` (confirm before signing). Camera angle assume
 xcodegen generate
 # Fast logic tests
 swift test --package-path Packages/SquatCore
+swift test --package-path Packages/SquatPipeline
+# Run the pipeline on a video from the console
+swift run --package-path Packages/SquatPipeline squat-cli Fixtures/videos/<clip>.mov
 # Build / test the app
 xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'
 xcodebuild test  -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'
