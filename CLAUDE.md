@@ -26,6 +26,9 @@ swift test --package-path Packages/SquatCore
 swift test --package-path Packages/SquatPipeline
 # Run the pipeline on a video from the console
 swift run --package-path Packages/SquatPipeline squat-cli Fixtures/videos/<clip>.mov
+# Also: a directory of clips as input; --json for machine-readable stdout
+# Fixture regression table: --fixtures [dir]; --strict (or SQUAT_STRICT_FIXTURES=1/true/yes) fails on 'uncertain' vs definite labels
+swift run --package-path Packages/SquatPipeline squat-cli --fixtures --strict
 # Build / test the app
 xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'
 xcodebuild test  -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'

@@ -48,3 +48,8 @@ If a labelled video is not present locally its fixture is SKIPPED (not failed). 
 ## Updating the manifest
 
 Run `shasum -a 256 videos/<clip>` and `stat -f %z videos/<clip>` and add `{ "name": "<clip>", "size": <bytes>, "sha256": "<hex>" }` to `manifest.json`.
+
+## Running from the CLI
+
+`squat-cli --fixtures [dir]` runs every labelled clip and prints a table (add `--json` for machine-readable output). `--strict`, or `SQUAT_STRICT_FIXTURES=1`/`true`/`yes`, turns soft `uncertain` misses into failures.
+`squat-cli <dir>` analyzes every video in a directory (hidden files and non-regular files are skipped). `label.video` must be a bare file name; paths are rejected.
