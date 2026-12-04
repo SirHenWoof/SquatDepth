@@ -144,6 +144,7 @@ public enum DebugWriter {
         case .none:
             s = "selection: none (\(m) tracks, no usable subject)\n"
         }
+        if sel.loneEligibleOfMany { s += "selection note: only 1 of \(m) tracks eligible\n" }
         if sel.tracks.isEmpty { return s + "tracks: none\n" }
         s += "tracks:\n  id  frames  validCoverage  squatMotion  score  eligible  chosen\n"
         for track in sel.tracks.sorted(by: { $0.id < $1.id }) {

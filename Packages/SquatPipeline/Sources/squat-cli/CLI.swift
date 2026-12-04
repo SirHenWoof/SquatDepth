@@ -280,18 +280,26 @@ enum CLI {
 
     /// Subject-selection summary for --debug (the plain report/--json shapes do not carry the selection).
     private static func printSelection(_ sel: SubjectSelection) {
+        print(selectionText(sel))
+    }
+
+    /// Pure formatter behind `printSelection` (no trailing newline).
+    static func selectionText(_ sel: SubjectSelection) -> String {
         let n = sel.tracks.count
+        var lines: [String] = []
         switch sel.status {
-        case .chosen: print("Subject: chosen track \(sel.autoChoice.map(String.init) ?? "?") of \(n) tracks")
-        case .ambiguous: print("Subject: ambiguous (\(n) tracks, none chosen automatically)")
-        case .none: print("Subject: none (\(n) tracks)")
+        case .chosen: lines.append("Subject: chosen track \(sel.autoChoice.map(String.init) ?? "?") of \(n) tracks")
+        case .ambiguous: lines.append("Subject: ambiguous (\(n) tracks, none chosen automatically)")
+        case .none: lines.append("Subject: none (\(n) tracks)")
         }
+        if sel.loneEligibleOfMany { lines.append("selection note: only 1 of \(n) tracks eligible") }
         for t in sel.tracks.sorted(by: { $0.id < $1.id }) {
             guard let sc = sel.scores[t.id] else { continue }
-            print(String(format: "  track %d%@  frames %d  validCoverage %.2f  squatMotion %.3f  score %.3f  eligible %@",
-                         t.id, (t.id == sel.autoChoice ? " *" : "") as NSString, sc.frames, sc.validCoverage, sc.squatMotion,
-                         sc.score, (sc.eligible ? "yes" : "no") as NSString))
+            lines.append(String(format: "  track %d%@  frames %d  validCoverage %.2f  squatMotion %.3f  score %.3f  eligible %@",
+                                t.id, (t.id == sel.autoChoice ? " *" : "") as NSString, sc.frames, sc.validCoverage, sc.squatMotion,
+                                sc.score, (sc.eligible ? "yes" : "no") as NSString))
         }
+        return lines.joined(separator: "\n")
     }
 
     static func verdictName(_ v: DepthVerdict) -> String {

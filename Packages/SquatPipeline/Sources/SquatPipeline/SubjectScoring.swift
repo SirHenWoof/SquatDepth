@@ -48,6 +48,12 @@ public struct SubjectSelection: Sendable, Equatable {
         /// Winner needs at least this squatMotion (thigh lengths; the analyzer's minExcursion) ...
         public var minSquatMotion = 0.25
         /// ... and at least this multiple of the runner-up's.
+        ///
+        /// The same two constants drive the lone-eligible guard: when exactly one track is eligible but some
+        /// INELIGIBLE track has squatMotion >= minSquatMotion and >= dominanceRatio * the eligible track's
+        /// squatMotion (both inclusive), the result is `.ambiguous` instead of choosing the lone track.
+        /// Rationale: a lifter seen too briefly to be eligible must not lose to an eligible bystander.
+        /// `.track` / `.point` overrides still resolve.
         public var dominanceRatio = 1.5
         /// Robust excursion = percentile(hi) - percentile(lo) of the hip-knee separation series.
         public var lowPercentile = 0.05
@@ -79,6 +85,12 @@ public struct SubjectSelection: Sendable, Equatable {
         self.imageAspectRatio = imageAspectRatio
     }
 
+    /// True iff the status is `.chosen`, exactly one track is eligible and there is more than one track in
+    /// total, i.e. the choice was made from a lone eligible track while others existed.
+    public var loneEligibleOfMany: Bool {
+        status == .chosen && tracks.count > 1 && tracks.filter { scores[$0.id]?.eligible == true }.count == 1
+    }
+
     /// No tracks, status `.none`.
     public static let empty = SubjectSelection(
         tracks: [], scores: [:], autoChoice: nil, status: .none, imageAspectRatio: 1)
@@ -106,8 +118,14 @@ public struct SubjectSelection: Sendable, Equatable {
         case 0:
             return status(.none)
         case 1:
-            // A lone usable track is the subject whether or not it squats (single-person clips must work).
-            return status(.chosen, eligible[0].id)
+            // A lone usable track is the subject whether or not it squats (single-person clips must work),
+            // unless an ineligible track squats clearly more (see Config.dominanceRatio): then don't guess.
+            let loneMotion = scores[eligible[0].id]?.squatMotion ?? 0
+            let overshadowed = tracks.contains { t in
+                guard t.id != eligible[0].id, let m = scores[t.id]?.squatMotion else { return false }
+                return m >= config.minSquatMotion && m >= config.dominanceRatio * loneMotion
+            }
+            return overshadowed ? status(.ambiguous) : status(.chosen, eligible[0].id)
         default:
             // Rank: squatMotion, then valid coverage, then size/centrality (tie-breaks only), then id.
             // Pair each eligible track with its score up front (eligible implies a score exists).

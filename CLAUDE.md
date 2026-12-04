@@ -31,6 +31,7 @@ swift run --package-path Packages/SquatPipeline squat-cli Fixtures/videos/<clip>
 swift run --package-path Packages/SquatPipeline squat-cli --fixtures --strict
 # Debug one clip: frames.csv (every frame), summary.txt, annotated PNGs of key frames only, index.html (default Fixtures/debug/<clip>/, gitignored; --out <dir> to override)
 # frames.csv ends with chosen_track; summary.txt has a selection line and a per-track table; PNGs draw every candidate track in its own colour (chosen = thick white, id label above the head)
+# summary.txt/CLI add a `selection note: only 1 of N tracks eligible` line when a lone eligible track was chosen among several; guard: a lone eligible track loses to .ambiguous if an ineligible track squats >= minSquatMotion and >= 1.5x as much
 swift run --package-path Packages/SquatPipeline squat-cli --debug Fixtures/videos/<clip>.mov
 # Add --sample N (1...60) for N evenly spaced skeleton-annotated frames (sample_NNN_fNNNN.png), even with no reps
 # Build / test the app
