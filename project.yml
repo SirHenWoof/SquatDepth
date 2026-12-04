@@ -1,0 +1,38 @@
+name: SquatDepth
+options:
+  bundleIdPrefix: com.fradin   # confirm before signing
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  SquatCore:
+    path: Packages/SquatCore
+targets:
+  SquatDepth:
+    type: application
+    platform: iOS
+    sources: [SquatDepth]
+    dependencies:
+      - package: SquatCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fradin.SquatDepth
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: "Used to record your squat set for on-device analysis."
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        CODE_SIGN_STYLE: Automatic
+  SquatDepthTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [SquatDepthTests]
+    dependencies:
+      - target: SquatDepth
+schemes:
+  SquatDepth:
+    build:
+      targets:
+        SquatDepth: all
+    test:
+      targets: [SquatDepthTests]

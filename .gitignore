@@ -1,0 +1,7 @@
+.DS_Store
+.build/
+xcuserdata/
+DerivedData/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+Fixtures/**/*.mov
+Fixtures/**/*.mp4

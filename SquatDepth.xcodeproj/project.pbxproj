@@ -1,0 +1,435 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0E858C181792D2412042ACA1 /* SquatCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3FEEBEC2BF4FBE2181C6524A /* SquatCore */; };
+		3DA8F104FE44BB20E9E14174 /* SmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAD3D4B63DEE14314DE5A18F /* SmokeTests.swift */; };
+		62ED46450A88F4C4FD57FDA8 /* SquatDepthApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF4407ECBB21F8116C973E4 /* SquatDepthApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		68C36CFB76F5B17C4B7772AB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E0D2CFC95040980834F6D7C8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D24D89DE21B0B3EDC2C2E92F;
+			remoteInfo = SquatDepth;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		40814430A3D7A8A7C593B6C7 /* SquatDepth.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SquatDepth.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		97350D3947A7D5A347805397 /* SquatDepthTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SquatDepthTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		ACF4407ECBB21F8116C973E4 /* SquatDepthApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SquatDepthApp.swift; sourceTree = "<group>"; };
+		BAD3D4B63DEE14314DE5A18F /* SmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmokeTests.swift; sourceTree = "<group>"; };
+		F6435B1CCD531C25D26B0B13 /* SquatCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SquatCore; path = Packages/SquatCore; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		47C17A3FAAE0822E33DDD5A0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0E858C181792D2412042ACA1 /* SquatCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		038B78834E545E5DE721855E /* SquatDepth */ = {
+			isa = PBXGroup;
+			children = (
+				ACF4407ECBB21F8116C973E4 /* SquatDepthApp.swift */,
+			);
+			path = SquatDepth;
+			sourceTree = "<group>";
+		};
+		1F848514E96F4CD515CB0C0A = {
+			isa = PBXGroup;
+			children = (
+				E92F4AF9DAA5A29D1118629C /* Packages */,
+				038B78834E545E5DE721855E /* SquatDepth */,
+				EDE26E3B5AF3FEB18E3EBCCF /* SquatDepthTests */,
+				70DFE71C95755DEF6F3E63E3 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		70DFE71C95755DEF6F3E63E3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				40814430A3D7A8A7C593B6C7 /* SquatDepth.app */,
+				97350D3947A7D5A347805397 /* SquatDepthTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E92F4AF9DAA5A29D1118629C /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				F6435B1CCD531C25D26B0B13 /* SquatCore */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		EDE26E3B5AF3FEB18E3EBCCF /* SquatDepthTests */ = {
+			isa = PBXGroup;
+			children = (
+				BAD3D4B63DEE14314DE5A18F /* SmokeTests.swift */,
+			);
+			path = SquatDepthTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		87F95BB4713485AD62DB6F7F /* SquatDepthTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 354A990FA618991BF55082B5 /* Build configuration list for PBXNativeTarget "SquatDepthTests" */;
+			buildPhases = (
+				B4D6CA2041B335790B049A1F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B42BA173F3A3846D7F9504C2 /* PBXTargetDependency */,
+			);
+			name = SquatDepthTests;
+			packageProductDependencies = (
+			);
+			productName = SquatDepthTests;
+			productReference = 97350D3947A7D5A347805397 /* SquatDepthTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		D24D89DE21B0B3EDC2C2E92F /* SquatDepth */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C24687527EAC0982BAF4FBEE /* Build configuration list for PBXNativeTarget "SquatDepth" */;
+			buildPhases = (
+				155E0527C793EE3B5052B2D6 /* Sources */,
+				47C17A3FAAE0822E33DDD5A0 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SquatDepth;
+			packageProductDependencies = (
+				3FEEBEC2BF4FBE2181C6524A /* SquatCore */,
+			);
+			productName = SquatDepth;
+			productReference = 40814430A3D7A8A7C593B6C7 /* SquatDepth.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E0D2CFC95040980834F6D7C8 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					D24D89DE21B0B3EDC2C2E92F = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 362E12592FF9A5313EC67427 /* Build configuration list for PBXProject "SquatDepth" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 1F848514E96F4CD515CB0C0A;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				1125F7A6942D1BC42A0B3352 /* XCLocalSwiftPackageReference "Packages/SquatCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 70DFE71C95755DEF6F3E63E3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D24D89DE21B0B3EDC2C2E92F /* SquatDepth */,
+				87F95BB4713485AD62DB6F7F /* SquatDepthTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		155E0527C793EE3B5052B2D6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				62ED46450A88F4C4FD57FDA8 /* SquatDepthApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B4D6CA2041B335790B049A1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3DA8F104FE44BB20E9E14174 /* SmokeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B42BA173F3A3846D7F9504C2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D24D89DE21B0B3EDC2C2E92F /* SquatDepth */;
+			targetProxy = 68C36CFB76F5B17C4B7772AB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1B896C731E320E24FD7298C8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Used to record your squat set for on-device analysis.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fradin.SquatDepth;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		7A9E3F6BEBC994521EDA75C2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		966EA72A0AB1ADBC5A0B1883 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A35CC0A0ED09D8B2ECA3EB48 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fradin.SquatDepthTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SquatDepth.app/SquatDepth";
+			};
+			name = Release;
+		};
+		C9A718E0084944585175AEB6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Used to record your squat set for on-device analysis.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fradin.SquatDepth;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D975017D14A01CC40361188D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fradin.SquatDepthTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SquatDepth.app/SquatDepth";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		354A990FA618991BF55082B5 /* Build configuration list for PBXNativeTarget "SquatDepthTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D975017D14A01CC40361188D /* Debug */,
+				A35CC0A0ED09D8B2ECA3EB48 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		362E12592FF9A5313EC67427 /* Build configuration list for PBXProject "SquatDepth" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A9E3F6BEBC994521EDA75C2 /* Debug */,
+				966EA72A0AB1ADBC5A0B1883 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C24687527EAC0982BAF4FBEE /* Build configuration list for PBXNativeTarget "SquatDepth" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C9A718E0084944585175AEB6 /* Debug */,
+				1B896C731E320E24FD7298C8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		1125F7A6942D1BC42A0B3352 /* XCLocalSwiftPackageReference "Packages/SquatCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SquatCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		3FEEBEC2BF4FBE2181C6524A /* SquatCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SquatCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = E0D2CFC95040980834F6D7C8 /* Project object */;
+}
