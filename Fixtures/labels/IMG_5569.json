@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "video": "IMG_5569.mov",
+  "notes": "Verdict from the lifter: depth met. Bottom window and camera angle are Claude's reading of raw frames, adjusted after the lifter said the window ends looked higher. Filmed from BEHIND (rear view, slightly off-axis), outdoors, back squat with belt. One rep, 5.1 s clip. Lowest at about 2.0 s, rising by 3.3 s. Depth cannot be MEASURED from a rear view, so the analyzer should warn that the camera looks head-on; this clip tests the warning and the rep detection, not depth accuracy.",
+  "cameraAngle": "front",
+  "expectedWarnings": ["frontViewSuspected"],
+  "reps": [
+    { "bottomWindow": { "from": 1.9, "to": 2.7 }, "verdict": "pass", "notes": "lifter says depth met; unmeasurable from behind" }
+  ]
+}

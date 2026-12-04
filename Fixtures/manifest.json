@@ -1,4 +1,25 @@
 {
   "schemaVersion": 1,
-  "videos": []
+  "videos": [
+    {
+      "name": "IMG_5569.mov",
+      "size": 9342059,
+      "sha256": "6c74dc942d0ed7d6bb82712db36c8172e06c888c9d16eb50adae4d761754784a"
+    },
+    {
+      "name": "IMG_5643.mov",
+      "size": 35417223,
+      "sha256": "03726524509d0ea86d6c58f1aed744fcc47b4418135f6df2eb90eee28805d826"
+    },
+    {
+      "name": "IMG_7330.mov",
+      "size": 29354511,
+      "sha256": "7bcad1c0f6a882e185a038da943c954fe11ffdd91c7c9b6e5e5d8a2e8e4c37cd"
+    },
+    {
+      "name": "IMG_7510.mov",
+      "size": 32718956,
+      "sha256": "bdda1a30c74746404e51fac2e3e8147b34dd2f3e166dcc385b4688137214e56f"
+    }
+  ]
 }

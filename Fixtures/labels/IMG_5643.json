@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "video": "IMG_5643.mov",
+  "notes": "Verdict from the lifter: depth met. Bottom window and camera angle are Claude's reading of raw frames. Filmed from directly BEHIND (rear view), outdoors, back squat with belt, wide stance. One rep, 11.2 s clip. Descends from about 2.1 s, equally low from about 2.6 to 3.5 s, stays low through about 6.3 s without locking out (a hold or a small bounce, treated as one rep), then stands by about 7.2 s. Depth cannot be MEASURED from behind, so the analyzer should warn that the camera looks head-on; this clip tests the warning and the rep detection, not depth accuracy.",
+  "cameraAngle": "front",
+  "expectedWarnings": ["frontViewSuspected"],
+  "reps": [
+    { "bottomWindow": { "from": 2.6, "to": 3.5 }, "verdict": "pass", "notes": "lifter says depth met; unmeasurable from behind; long hold at depth until about 6.3 s" }
+  ]
+}
