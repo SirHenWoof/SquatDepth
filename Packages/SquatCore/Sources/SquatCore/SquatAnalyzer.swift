@@ -69,8 +69,19 @@ public struct SquatAnalyzer: Sendable {
     ///   - imageAspectRatio: Image width / height; x is scaled by this in all angle/length math.
     /// - Returns: Reps, warnings and side used. Low-confidence or missing data yields `uncertain`, never a guess.
     public func analyze(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double) -> AnalysisResult {
+        analyzeCore(frames: inputFrames, imageAspectRatio: aspect, recordTrace: false).result
+    }
+
+    /// Single implementation behind `analyze` and `analyzeWithTrace`, so the trace can never
+    /// change a result. Trace work is skipped entirely unless `recordTrace` is set.
+    func analyzeCore(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double, recordTrace: Bool)
+        -> (result: AnalysisResult, trace: AnalysisTrace?) {
         let c = configuration
-        let insufficient = AnalysisResult(reps: [], warnings: [.insufficientData], sideUsed: nil)
+        let insufficientResult = AnalysisResult(reps: [], warnings: [.insufficientData], sideUsed: nil)
+        // Bail-out result; its trace still has one (standing, empty) entry per sorted frame.
+        var insufficient: (result: AnalysisResult, trace: AnalysisTrace?) {
+            (insufficientResult, recordTrace ? AnalysisTrace.empty(frames: Self.sortedUnique(inputFrames)) : nil)
+        }
         guard aspect.isFinite, aspect > 0 else { return insufficient }
         let frames = Self.sortedUnique(inputFrames)
         guard frames.count >= c.minFrames else { return insufficient }
@@ -127,7 +138,8 @@ public struct SquatAnalyzer: Sendable {
         }
 
         if meanConfidence(t) < c.minOverallConfidence { warnings.append(.lowOverallConfidence) }
-        if isFrontViewSuspected(frames: frames, aspect: aspect, thigh: thigh) { warnings.append(.frontViewSuspected) }
+        let front = frontViewStats(frames: frames, aspect: aspect, thigh: thigh, collectRatios: recordTrace)
+        if front.suspected { warnings.append(.frontViewSuspected) }
 
         let segments = Segmentation.segment(
             times: usable.map { times[$0] }, hipY: usable.map { hipY[$0] },
@@ -196,7 +208,13 @@ public struct SquatAnalyzer: Sendable {
                 verdict: verdict, minHipKneeAnkleAngleDegrees: angle, bottomTime: bt,
                 duration: max(0, seg.endTime - seg.startTime), confidence: confidence))
         }
-        return AnalysisResult(reps: reps, warnings: warnings, sideUsed: side)
+        let result = AnalysisResult(reps: reps, warnings: warnings, sideUsed: side)
+        guard recordTrace else { return (result, nil) }
+        let trace = AnalysisTrace.build(
+            frames: frames, side: side, configuration: c, thigh: thigh, baseline: baseline,
+            hipY: hipY, kneeY: kneeY, ankleY: ankleY, hipX: hipX, kneeX: kneeX, ankleX: ankleX,
+            usable: usable, segments: segments, front: front)
+        return (result, trace)
     }
 
     /// Sorts by time, drops non-finite times, and collapses duplicate timestamps (keeping the
@@ -216,11 +234,14 @@ public struct SquatAnalyzer: Sendable {
         return out
     }
 
-    /// Advisory: left/right shoulder (and hip) separation, aspect-corrected and in thigh lengths,
-    /// above `frontViewRatio` in more than `frontViewFrameFraction` of measurable frames.
-    private func isFrontViewSuspected(frames: [PoseFrame], aspect: Double, thigh: Double) -> Bool {
+    /// Front-view statistics. Advisory: left/right shoulder (and hip) separation, aspect-corrected and in
+    /// thigh lengths, above `frontViewRatio` in more than `frontViewFrameFraction` of measurable frames.
+    /// `ratios` (per-frame separation, for the debug trace) is only collected on request.
+    func frontViewStats(frames: [PoseFrame], aspect: Double, thigh: Double, collectRatios: Bool)
+        -> (suspected: Bool, overFraction: Double?, medianRatio: Double?) {
         let c = configuration
         var measurable = 0, front = 0
+        var ratios: [Double] = []
         for f in frames {
             var seps: [Double] = []
             for (l, r) in [(Joint.leftShoulder, Joint.rightShoulder), (.leftHip, .rightHip)] {
@@ -232,8 +253,11 @@ public struct SquatAnalyzer: Sendable {
             }
             guard !seps.isEmpty else { continue }
             measurable += 1
-            if seps.reduce(0, +) / Double(seps.count) > c.frontViewRatio { front += 1 }
+            let ratio = seps.reduce(0, +) / Double(seps.count)
+            if collectRatios { ratios.append(ratio) }
+            if ratio > c.frontViewRatio { front += 1 }
         }
-        return measurable >= c.minFrames && Double(front) / Double(measurable) > c.frontViewFrameFraction
+        let suspected = measurable >= c.minFrames && Double(front) / Double(measurable) > c.frontViewFrameFraction
+        return (suspected, measurable > 0 ? Double(front) / Double(measurable) : nil, Geometry.median(ratios))
     }
 }
