@@ -37,6 +37,25 @@ public struct PipelineReport: Sendable, Equatable {
     }
 }
 
+/// Everything the debug writer needs about one processed clip.
+public struct DebugReport: Sendable, Equatable {
+    public var report: PipelineReport
+    public var trace: AnalysisTrace
+    /// The pose frames as produced by the video processor (index i == video frame index i).
+    public var poseFrames: [PoseFrame]
+    public var imageAspectRatio: Double
+    public var configuration: SquatAnalyzer.Configuration
+
+    public init(report: PipelineReport, trace: AnalysisTrace, poseFrames: [PoseFrame],
+                imageAspectRatio: Double, configuration: SquatAnalyzer.Configuration) {
+        self.report = report
+        self.trace = trace
+        self.poseFrames = poseFrames
+        self.imageAspectRatio = imageAspectRatio
+        self.configuration = configuration
+    }
+}
+
 /// End-to-end: video file -> VideoProcessor + VisionPoseProvider -> SquatAnalyzer.
 public enum PosePipeline {
     /// Convenience over `report(videoAt:...)` that returns only the analysis.
@@ -64,27 +83,58 @@ public enum PosePipeline {
         progress: AsyncStream<Double>.Continuation? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
+        let processed = try await detectPoses(videoAt: url, processor: processor, progress: progress)
+        let analysis = analyzer.analyze(frames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio)
+        return PipelineReport(
+            analysis: analysis,
+            diagnostics: diagnostics(processed, analyzer: analyzer, started: started))
+    }
+
+    /// Like `report`, but also keeps the per-frame `AnalysisTrace` and the raw pose frames so a debug
+    /// writer can inspect them. `debug.report.analysis` equals what `report` returns (one shared
+    /// analyzer implementation). Holds all PoseFrames (small) but never video frames.
+    public static func debugReport(
+        videoAt url: URL,
+        processor: VideoProcessor = VideoProcessor(),
+        analyzer: SquatAnalyzer = SquatAnalyzer(),
+        progress: AsyncStream<Double>.Continuation? = nil
+    ) async throws -> DebugReport {
+        let started = ContinuousClock.now
+        let processed = try await detectPoses(videoAt: url, processor: processor, progress: progress)
+        let (analysis, trace) = analyzer.analyzeWithTrace(
+            frames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio)
+        return DebugReport(
+            report: PipelineReport(analysis: analysis, diagnostics: diagnostics(processed, analyzer: analyzer, started: started)),
+            trace: trace, poseFrames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio,
+            configuration: analyzer.configuration)
+    }
+
+    private static func detectPoses(
+        videoAt url: URL, processor: VideoProcessor, progress: AsyncStream<Double>.Continuation?
+    ) async throws -> VideoProcessingResult {
         // One provider per video: it holds subject-continuity state.
         let provider = VisionPoseProvider()
         let processed = try await processor.process(url: url, progress: progress) { frame in
             try await provider.detect(in: frame)
         }
         try Task.checkCancellation()
+        return processed
+    }
 
-        let analysis = analyzer.analyze(frames: processed.poseFrames, imageAspectRatio: processed.imageAspectRatio)
-
+    private static func diagnostics(
+        _ processed: VideoProcessingResult, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
+    ) -> PipelineDiagnostics {
         let floor = analyzer.configuration.validConfidence
         let detected = processed.poseFrames.filter { hasWholeLeg($0, minConfidence: floor) }.count
         let total = processed.poseFrames.count
         let elapsed = started.duration(to: .now)
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-        let diagnostics = PipelineDiagnostics(
+        return PipelineDiagnostics(
             frameCount: total,
             framesWithLegDetected: detected,
             detectionRate: total > 0 ? Double(detected) / Double(total) : 0,
             originalStartTime: processed.originalStartTime,
             processingTime: seconds)
-        return PipelineReport(analysis: analysis, diagnostics: diagnostics)
     }
 
     /// True when one side has hip, knee and ankle all at or above `minConfidence`.

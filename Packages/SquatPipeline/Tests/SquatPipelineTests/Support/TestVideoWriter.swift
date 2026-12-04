@@ -171,8 +171,19 @@ enum TestVideoWriter {
                 try await Task.sleep(for: .milliseconds(1))
             }
             guard let pool = adaptor.pixelBufferPool else { throw WriterError.failed("no pixel buffer pool") }
+            // The pool can be momentarily exhausted (e.g. under parallel video-writing tests) while the
+            // encoder drains earlier buffers; that is transient, so retry before giving up.
             var pb: CVPixelBuffer?
-            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let buffer = pb else {
+            var status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+            var attempts = 1
+            while status != kCVReturnSuccess, attempts < 50 {
+                if writer.status == .failed { throw WriterError.failed("writer failed: \(String(describing: writer.error))") }
+                try await Task.sleep(for: .milliseconds(1))
+                pb = nil
+                status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+                attempts += 1
+            }
+            guard status == kCVReturnSuccess, let buffer = pb else {
                 throw WriterError.failed("pixel buffer allocation")
             }
             fill(buffer, quadrants: quads)

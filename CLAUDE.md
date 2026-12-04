@@ -29,6 +29,8 @@ swift run --package-path Packages/SquatPipeline squat-cli Fixtures/videos/<clip>
 # Also: a directory of clips as input; --json for machine-readable stdout
 # Fixture regression table: --fixtures [dir]; --strict (or SQUAT_STRICT_FIXTURES=1/true/yes) fails on 'uncertain' vs definite labels
 swift run --package-path Packages/SquatPipeline squat-cli --fixtures --strict
+# Debug one clip: frames.csv (every frame), summary.txt, annotated PNGs of key frames only, index.html (default Fixtures/debug/<clip>/, gitignored; --out <dir> to override)
+swift run --package-path Packages/SquatPipeline squat-cli --debug Fixtures/videos/<clip>.mov
 # Build / test the app
 xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'
 xcodebuild test  -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'

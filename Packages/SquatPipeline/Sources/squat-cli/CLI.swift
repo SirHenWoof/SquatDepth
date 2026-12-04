@@ -8,12 +8,17 @@ enum CLI {
     static let usage = """
         usage: squat-cli [--json] [--] <video-or-directory>
                squat-cli --fixtures [--strict] [--] [Fixtures-directory]
+               squat-cli --debug [--out <dir>] [--] <video>
 
         options:
           --json       machine-readable output on stdout
           --fixtures   run every labelled clip in Fixtures/ and print a table
           --strict     (with --fixtures) treat 'uncertain' vs definite labels as failures
                        (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
+          --debug      write frames.csv, summary.txt, annotated key-frame PNGs and index.html for ONE clip
+                       (default folder: <repo>/Fixtures/debug/<clip>/, gitignored: contains images of people)
+          --out <dir>  (with --debug) output folder; generated files in it (frames.csv, summary.txt,
+                       index.html, keyframe_NNN_fNNNN_<reason>.png) are replaced
           --           end of options (for paths starting with '-')
           -h, --help   show this help
         """
@@ -37,12 +42,18 @@ enum CLI {
 
     /// Returns the process exit code: 0 ok, 1 error or fixture failure, 2 usage, 130 cancelled.
     static func run(arguments: [String]) async -> Int32 {
-        var json = false, fixtures = false, strict = false
+        var json = false, fixtures = false, strict = false, debug = false
+        var outDir: String?
         var positional: [String] = []
         var optionsEnded = false
-        for a in arguments {
+        var args = arguments[...]
+        while let a = args.popFirst() {
             if optionsEnded { positional.append(a); continue }
             switch a {
+            case "--debug": debug = true
+            case "--out":
+                guard let value = args.popFirst() else { printError("--out needs a directory\n\(usage)"); return 2 }
+                outDir = value
             case "--": optionsEnded = true
             case "--json": json = true
             case "--fixtures": fixtures = true
@@ -64,6 +75,11 @@ enum CLI {
         }
         if strict && !fixtures { printError("warning: --strict only applies with --fixtures; ignored") }
 
+        if outDir != nil && !debug { printError("--out only applies with --debug\n\(usage)"); return 2 }
+        if debug {
+            guard !fixtures, !json, positional.count == 1, let path = positional.first else { printError(usage); return 2 }
+            return await runDebug(path: path, out: outDir)
+        }
         if fixtures {
             guard positional.count <= 1 else { printError(usage); return 2 }
             return await runFixtures(directory: positional.first, strict: strict, json: json)
@@ -128,8 +144,58 @@ enum CLI {
         return failed ? 1 : 0
     }
 
+    // MARK: - Debug bundle
+
+    private static func runDebug(path: String, out: String?) async -> Int32 {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
+            printError("no such file: \(path)")
+            return 1
+        }
+        guard !isDir.boolValue else { printError("--debug takes a single video file, not a directory"); return 2 }
+        let file = URL(fileURLWithPath: path)
+        let clip = file.deletingPathExtension().lastPathComponent
+        let outURL: URL
+        if let out {
+            outURL = URL(fileURLWithPath: out, isDirectory: true).standardizedFileURL
+        } else if let fixtures = locateFixtures() {
+            outURL = fixtures.appendingPathComponent("debug/\(clip)", isDirectory: true).standardizedFileURL
+        } else {
+            printError("warning: Fixtures/ not found; default output folder is relative to the current directory and may not be gitignored")
+            outURL = URL(fileURLWithPath: "Fixtures/debug/\(clip)", isDirectory: true).standardizedFileURL
+        }
+        do {
+            let debug = try await withProgress(file) { continuation in
+                try await PosePipeline.debugReport(videoAt: file, progress: continuation)
+            }
+            let output = try await DebugWriter.write(debug, clipName: clip, videoURL: file, outputDirectory: outURL)
+            printHuman(file: file, report: debug.report, showName: false)
+            if output.keyFrames.isEmpty {
+                print("No reps detected (no key frames): wrote frames.csv, summary.txt and index.html, no PNGs.")
+            } else {
+                print("Wrote \(output.pngs.count) key-frame PNGs (of \(output.keyFrames.count)) plus index.html.")
+            }
+            print("Debug output: \(outURL.path)")
+            return 0
+        } catch is CancellationError {
+            printError("\ncancelled")
+            return 130
+        } catch {
+            printError("\(file.lastPathComponent): \(describe(error, file: file))")
+            return 1
+        }
+    }
+
     /// Runs the pipeline while rendering progress on stderr.
     private static func analyzeWithProgress(_ file: URL) async throws -> PipelineReport {
+        try await withProgress(file) { continuation in
+            try await PosePipeline.report(videoAt: file, progress: continuation)
+        }
+    }
+
+    private static func withProgress<T: Sendable>(
+        _ file: URL, _ body: (AsyncStream<Double>.Continuation) async throws -> T
+    ) async throws -> T {
         let (stream, continuation) = AsyncStream<Double>.makeStream()
         let interactive = isatty(STDERR_FILENO) != 0
         let renderer = Task {
@@ -148,9 +214,9 @@ enum CLI {
             if interactive { FileHandle.standardError.write(Data("\n".utf8)) }
         }
         do {
-            let report = try await PosePipeline.report(videoAt: file, progress: continuation)
+            let value = try await body(continuation)
             await renderer.value
-            return report
+            return value
         } catch {
             continuation.finish()
             await renderer.value

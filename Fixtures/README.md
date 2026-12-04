@@ -53,3 +53,5 @@ Run `shasum -a 256 videos/<clip>` and `stat -f %z videos/<clip>` and add `{ "nam
 
 `squat-cli --fixtures [dir]` runs every labelled clip and prints a table (add `--json` for machine-readable output). `--strict`, or `SQUAT_STRICT_FIXTURES=1`/`true`/`yes`, turns soft `uncertain` misses into failures.
 `squat-cli <dir>` analyzes every video in a directory (hidden files and non-regular files are skipped). `label.video` must be a bare file name; paths are rejected.
+
+`squat-cli --debug [--out <dir>] <clip>` writes `frames.csv` (every frame), `summary.txt`, annotated PNGs of the key frames only (standing, descent start, bottom, ascent end, first hole frame per rep) and `index.html` to `Fixtures/debug/<clip>/` (gitignored: it contains images of people).

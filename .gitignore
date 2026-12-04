@@ -7,3 +7,4 @@ Fixtures/**/*.mov
 Fixtures/**/*.mp4
 Fixtures/**/*.m4v
 Fixtures/**/*.hevc
+Fixtures/debug/
