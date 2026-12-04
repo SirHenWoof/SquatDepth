@@ -1,9 +1,13 @@
+import AVFoundation
+import CoreImage
 import CoreVideo
 import Foundation
 import SquatCore
+import os
 
-// STUB (tester): declarations only, so the tests compile. The cv-engineer implements the behavior
-// described in the doc comments; the signatures are the contract the tests are written against.
+// Subsystem is derived from the module's bundle identifier when available; logs carry only error text.
+private let logger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "SquatPipeline", category: "VideoProcessor")
 
 /// One decoded, orientation-normalized, downsampled frame handed to the per-frame closure.
 ///
@@ -11,6 +15,8 @@ import SquatCore
 /// track's preferredTransform already applied), and its longest side is <= `maxLongestSide`.
 /// `time` is the normalized presentation time (first kept frame = 0). The processor must not retain
 /// frames beyond the call (streaming).
+// @unchecked Sendable: CVPixelBuffer is an immutable-by-contract CF reference here (written once before
+// delivery, only read afterwards), and the other fields are value types.
 public struct VideoFrame: @unchecked Sendable {
     public let pixelBuffer: CVPixelBuffer
     public let time: TimeInterval
@@ -49,26 +55,262 @@ public struct VideoProcessingResult: Sendable, Equatable {
 }
 
 /// Streams a video through a per-frame closure (Vision in production, a stub in tests).
+///
+/// Design notes:
+/// - Frames come from `AVAssetReaderTrackOutput` (BGRA, original PTS preserved). We deliberately do NOT
+///   use `AVAssetReaderVideoCompositionOutput`: a video composition resamples to a constant
+///   `frameDuration`, which would destroy variable-frame-rate timing.
+/// - Orientation (preferredTransform) and downscaling are applied together in one Core Image render
+///   into a pooled buffer, BEFORE the handler/Vision sees the frame. When the transform is identity and
+///   no downscale is needed, the reader's buffer is passed through untouched.
+/// - Everything is pull-based: one frame is decoded, converted, handed to the handler, and released
+///   before the next is read, so memory stays flat regardless of video length.
 public struct VideoProcessor: Sendable {
     public typealias FrameHandler = @Sendable (VideoFrame) async throws -> [Joint: Keypoint]
 
+    /// Longest side (pixels) of delivered frames; larger sources are downscaled, smaller are never
+    /// upscaled. Values below 16 are clamped to 16.
     public var maxLongestSide: Int
+
+    /// Upper bound on kept frames per second, enforced by timestamp gaps (with 5% tolerance), so VFR
+    /// sources are thinned correctly. Because frames are dropped, not resampled, the effective rate is
+    /// quantized to source_fps / n: a 50 fps source with the default 30 yields 25 fps (every 2nd frame),
+    /// i.e. the floor is 25 fps there. Values <= 0 (or NaN) are clamped to 1 fps.
     public var maxFrameRate: Double
 
     public init(maxLongestSide: Int = 1280, maxFrameRate: Double = 30) {
-        self.maxLongestSide = maxLongestSide
-        self.maxFrameRate = maxFrameRate
+        self.maxLongestSide = max(maxLongestSide, 16)
+        self.maxFrameRate = maxFrameRate > 0 ? maxFrameRate : 1  // NaN compares false -> 1
     }
 
     /// Reads `url`, calls `handler` once per kept frame (in order, one at a time), and returns the
     /// PoseFrames. `progress` receives non-decreasing values in 0...1, ends with 1.0 on success, and
     /// is ALWAYS finished (success, error, or cancellation). Throws `CancellationError` promptly when
     /// the calling task is cancelled, even if the handler ignores cancellation.
+    ///
+    /// Failure policy: if the reader fails (`unreadable`) after N good frames, the partial result is
+    /// intentionally discarded rather than analyzed, since a truncated set could yield a wrong verdict.
+    /// The underlying AVFoundation error is logged (os.Logger) but not part of `VideoProcessorError`.
+    ///
+    /// Leading-frame policy (measured): for a clip whose first sample is at 1.5 s, AVAssetReader emits
+    /// the first image at PTS 0.0 (covering the empty leading edit; track timeRange.start is also 0.0)
+    /// and again at 1.5 s. We KEEP it: it is the frame a player actually shows during 0..1.5 s, so
+    /// overlays stay in sync, the timeline is the container's (originalStartTime = first reader PTS = 0.0),
+    /// and the times stay strictly increasing (no duplicate time is ever emitted). The two entries are
+    /// not merged because the analyzer sees a stationary pose, which is harmless.
     public func process(
         url: URL,
         progress: AsyncStream<Double>.Continuation? = nil,
         handler: FrameHandler
     ) async throws -> VideoProcessingResult {
-        throw PipelineStubError.notImplemented
+        defer { progress?.finish() }  // always, on every exit path
+        try Task.checkCancellation()
+
+        guard FileManager.default.fileExists(atPath: url.path) else { throw VideoProcessorError.fileNotFound }
+
+        let asset = AVURLAsset(url: url)
+        let track: AVAssetTrack
+        let preferredTransform: CGAffineTransform
+        let trackRange: CMTimeRange
+        do {
+            guard try await asset.load(.isReadable) else { throw VideoProcessorError.unreadable }
+            guard let first = try await asset.loadTracks(withMediaType: .video).first else {
+                throw VideoProcessorError.noVideoTrack
+            }
+            track = first
+            (preferredTransform, trackRange) = try await first.load(.preferredTransform, .timeRange)
+        } catch let error as VideoProcessorError {
+            throw error
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            logger.error("asset load failed: \(String(describing: error), privacy: .public)")
+            throw VideoProcessorError.unreadable  // AVFoundation could not open/parse it
+        }
+
+        let reader: AVAssetReader
+        do { reader = try AVAssetReader(asset: asset) } catch { throw VideoProcessorError.unreadable }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        ])
+        // false: avoid a copy per frame. We never keep buffers past the handler call.
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw VideoProcessorError.unreadable }
+        reader.add(output)
+        guard reader.startReading() else {
+            logger.error("startReading failed: \(String(describing: reader.error), privacy: .public)")
+            throw VideoProcessorError.unreadable
+        }
+        // Every exit (handler/converter throws, cancellation, success) deterministically stops the reader.
+        defer { reader.cancelReading() }
+
+        let box = ReaderBox(reader)
+        return try await withTaskCancellationHandler {
+            try await run(reader: reader, output: output, transform: preferredTransform,
+                          trackRange: trackRange, progress: progress, handler: handler)
+        } onCancel: {
+            box.reader.cancelReading()  // unblocks a pending copyNextSampleBuffer immediately
+        }
+    }
+
+    // MARK: - Frame loop
+
+    private func run(
+        reader: AVAssetReader,
+        output: AVAssetReaderTrackOutput,
+        transform: CGAffineTransform,
+        trackRange: CMTimeRange,
+        progress: AsyncStream<Double>.Continuation?,
+        handler: FrameHandler
+    ) async throws -> VideoProcessingResult {
+        var converter = FrameConverter(transform: transform, maxLongestSide: max(maxLongestSide, 16))
+        let fps = maxFrameRate > 0 ? maxFrameRate : 1  // properties are mutable: re-validate
+        let minGap = (1.0 / fps) * 0.95  // 5% tolerance for jittery gaps just under 1/fps
+        let trackStart = trackRange.start.seconds
+        let trackDuration = trackRange.duration.seconds
+
+        var poseFrames: [PoseFrame] = []
+        var originalStart: TimeInterval?
+        var lastKeptPTS: TimeInterval?
+        var lastProgress = 0.0
+        var index = 0
+
+        func report(_ pts: TimeInterval) {
+            guard let progress, trackDuration > 0 else { return }
+            // Capped below 1 while reading; the final 1.0 is only sent on success.
+            let p = min(max((pts - trackStart) / trackDuration, 0), 0.999)
+            if p > lastProgress {
+                lastProgress = p
+                progress.yield(p)
+            }
+        }
+
+        while true {
+            try Task.checkCancellation()
+
+            struct Step { var pts: TimeInterval; var buffer: CVPixelBuffer? }
+            // autoreleasepool: CoreMedia/ObjC objects created here are released per frame instead of
+            // piling up until the (long-lived) async task unwinds.
+            let step: Step? = try autoreleasepool {
+                guard let sample = output.copyNextSampleBuffer() else { return nil }
+                let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                guard let image = CMSampleBufferGetImageBuffer(sample), pts.isFinite else {
+                    return Step(pts: pts, buffer: nil)
+                }
+                if let last = lastKeptPTS {
+                    // Cap by timestamp (not a fixed stride) so VFR sources are thinned correctly.
+                    if pts - last < minGap { return Step(pts: pts, buffer: nil) }
+                }
+                return Step(pts: pts, buffer: try converter.convert(image))
+            }
+
+            guard let step else { break }
+            report(step.pts)
+            guard let buffer = step.buffer else { continue }
+
+            let start = originalStart ?? step.pts
+            originalStart = start
+            lastKeptPTS = step.pts
+            let time = step.pts - start
+            let keypoints = try await handler(VideoFrame(pixelBuffer: buffer, time: time, index: index))
+            poseFrames.append(PoseFrame(time: time, keypoints: keypoints))
+            index += 1
+            // The handler may ignore cancellation; stop here rather than decode another frame.
+            try Task.checkCancellation()
+        }
+
+        switch reader.status {
+        case .cancelled: throw CancellationError()
+        case .failed:
+            logger.error("reader failed after \(index) frames: \(String(describing: reader.error), privacy: .public)")
+            throw VideoProcessorError.unreadable
+        default: break
+        }
+        try Task.checkCancellation()
+        guard let originalStart, let size = converter.outputSize else {
+            throw VideoProcessorError.unreadable  // zero decodable frames
+        }
+        progress?.yield(1.0)
+        return VideoProcessingResult(
+            poseFrames: poseFrames,
+            imageAspectRatio: Double(size.width) / Double(size.height),
+            originalStartTime: originalStart)
+    }
+}
+
+// @unchecked Sendable: only used to call cancelReading(), which AVAssetReader documents as thread-safe.
+private final class ReaderBox: @unchecked Sendable {
+    let reader: AVAssetReader
+    init(_ reader: AVAssetReader) { self.reader = reader }
+}
+
+// MARK: - Orientation + downscale
+
+/// Applies preferredTransform and downscales in a single Core Image render into pooled buffers.
+/// Single-owner (used from one task), hence a plain struct with mutating lazy setup.
+private struct FrameConverter {
+    let transform: CGAffineTransform
+    let maxLongestSide: Int
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private var pool: CVPixelBufferPool?
+    private var matrix = CGAffineTransform.identity
+    private var passThrough = false
+    private(set) var outputSize: (width: Int, height: Int)?
+
+    init(transform: CGAffineTransform, maxLongestSide: Int) {
+        self.transform = transform
+        self.maxLongestSide = maxLongestSide
+    }
+
+    /// Sizes are derived from the first real buffer, so aspect ratio always matches delivered frames.
+    private mutating func prepare(width: Int, height: Int) throws {
+        // Display size = bounds of the stored frame after the preferredTransform (top-left coordinates).
+        let rect = CGRect(x: 0, y: 0, width: width, height: height).applying(transform)
+        let dispW = rect.width, dispH = rect.height
+        guard dispW >= 1, dispH >= 1 else { throw VideoProcessorError.unreadable }
+        let longest = max(dispW, dispH)
+        let scale = min(1.0, Double(maxLongestSide) / longest)  // never upscale
+        let outW = max(1, Int((dispW * scale).rounded()))
+        let outH = max(1, Int((dispH * scale).rounded()))
+        outputSize = (outW, outH)
+        passThrough = transform.isIdentity && outW == width && outH == height
+        guard !passThrough else { return }
+
+        // Core Image is bottom-left/y-up while preferredTransform is top-left/y-down: flip into
+        // top-left space, apply the transform, move the result to the origin, flip back, then scale.
+        func flip(_ h: CGFloat) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h) }
+        matrix = flip(CGFloat(height))
+            .concatenating(transform)
+            .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .concatenating(flip(dispH))
+            .concatenating(CGAffineTransform(scaleX: CGFloat(outW) / dispW, y: CGFloat(outH) / dispH))
+
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: outW,
+            kCVPixelBufferHeightKey: outH,
+            kCVPixelBufferIOSurfacePropertiesKey: [String: Any](),
+        ]
+        var newPool: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &newPool) == kCVReturnSuccess else {
+            throw VideoProcessorError.unreadable
+        }
+        pool = newPool
+    }
+
+    mutating func convert(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
+        if outputSize == nil {
+            try prepare(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source))
+        }
+        if passThrough { return source }
+        guard let pool, let size = outputSize else { throw VideoProcessorError.unreadable }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
+            throw VideoProcessorError.unreadable
+        }
+        // clampedToExtent: bilinear sampling at the border must not blend with transparent pixels.
+        let image = CIImage(cvPixelBuffer: source).clampedToExtent().transformed(by: matrix)
+        context.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: size.width, height: size.height),
+                       colorSpace: nil)
+        return out
     }
 }
