@@ -4,7 +4,7 @@ import Testing
 @testable import SquatPipeline
 
 /// Smoke tests for the debug bundle. Poses are hand-built (no Vision); the video is a generated clip.
-@Suite("DebugWriter")
+@Suite("DebugWriter", .avExclusive)
 struct DebugWriterTests {
     private let fps = 30.0
     private let frameCount = 60
@@ -53,7 +53,7 @@ struct DebugWriterTests {
         let rows = csv.split(separator: "\n", omittingEmptySubsequences: true)
         #expect(rows.count == frameCount + 1)  // header + every frame
         #expect(rows[0].hasPrefix("index,time,hip_x"))
-        #expect(rows.dropFirst().allSatisfy { $0.split(separator: ",", omittingEmptySubsequences: false).count == 18 })
+        #expect(rows.dropFirst().allSatisfy { $0.split(separator: ",", omittingEmptySubsequences: false).count == 19 })  // was 18; plan decision 7 appends chosen_track
 
         let summary = try String(contentsOf: result.summary, encoding: .utf8)
         for needle in ["side: left", "thighLength:", "baselineY:", "minExcursion:", "depthBand:", "reps: 1", "warnings:"] {
@@ -94,7 +94,7 @@ struct DebugWriterTests {
         #expect(result.pngs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
     }
 
-    @Test func csvLeavesNilKeypointsEmptyWithEighteenColumns() async throws {
+    @Test func csvLeavesNilKeypointsEmptyWithNineteenColumns() async throws {
         let video = try await TestVideoWriter.constantFPS(fps: fps, frameCount: 20)
         defer { try? FileManager.default.removeItem(at: video) }
         let out = tempDir()
@@ -108,7 +108,7 @@ struct DebugWriterTests {
         #expect(rows.count == 20)
         for row in rows {
             let cols = row.split(separator: ",", omittingEmptySubsequences: false)
-            #expect(cols.count == 18)
+            #expect(cols.count == 19)  // was 18; plan decision 7 appends chosen_track
             // index and time are present; hip_x (column 2) onward is empty for a frame with no keypoints.
             #expect(!cols[0].isEmpty && !cols[1].isEmpty)
             #expect(cols[2].isEmpty, "hip_x should be an empty field, got \(cols[2])")

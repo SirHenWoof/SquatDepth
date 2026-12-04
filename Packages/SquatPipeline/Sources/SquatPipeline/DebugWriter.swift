@@ -81,11 +81,13 @@ public enum DebugWriter {
         func f(_ v: Double?, _ digits: Int = 5) -> String { v.map { String(format: "%.\(digits)f", $0) } ?? "" }
         func k(_ p: Keypoint?) -> String { "\(f(p?.x)),\(f(p?.y)),\(f(p?.confidence, 3))" }
         var s = "index,time,hip_x,hip_y,hip_conf,knee_x,knee_y,knee_conf,ankle_x,ankle_y,ankle_conf,"
-            + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex\n"
+            + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex,chosen_track\n"
+        let chosen = debug.selection.autoChoice.flatMap { id in debug.selection.tracks.first { $0.id == id } }
         for (i, fr) in debug.trace.frames.enumerated() {
             s += "\(i),\(f(fr.time, 4)),\(k(fr.hip)),\(k(fr.knee)),\(k(fr.ankle)),"
             s += "\(f(fr.smoothedHipY)),\(f(fr.smoothedKneeY)),\(f(fr.smoothedAnkleY)),\(f(fr.depthD)),"
-            s += "\(fr.isHole),\(phaseName(fr.phase)),\(fr.repIndex.map(String.init) ?? "")\n"
+            s += "\(fr.isHole),\(phaseName(fr.phase)),\(fr.repIndex.map(String.init) ?? ""),"
+            s += (chosen.flatMap { $0.detections[i] != nil ? String($0.id) : nil } ?? "") + "\n"
         }
         return s
     }
@@ -98,6 +100,7 @@ public enum DebugWriter {
         s += "frames: \(t.frames.count) (\(d.framesWithLegDetected) with whole leg, detection rate \(String(format: "%.0f%%", d.detectionRate * 100)))\n"
         s += "aspect ratio (w/h): \(String(format: "%.4f", debug.imageAspectRatio))\n"
         s += "side: \(a.sideUsed.map { $0 == .left ? "left" : "right" } ?? "none")\n"
+        s += selectionSummary(debug.selection)
         s += String(format: "thighLength: %.5f (aspect-corrected hip-knee, image-height units)\n", t.thighLength)
         s += String(format: "baselineY: %.5f (standing hip y, y-up)\n", t.baselineY)
         s += String(format: "minExcursion: %.5f (= %.2f thigh lengths)\n", t.minExcursion, c.minExcursion)
@@ -130,6 +133,44 @@ public enum DebugWriter {
         return s
     }
 
+    static func selectionSummary(_ sel: SubjectSelection) -> String {
+        let m = sel.tracks.count
+        var s: String
+        switch sel.status {
+        case .chosen:
+            s = "selection: chosen (track \(sel.autoChoice.map(String.init) ?? "?") of \(m) tracks)\n"
+        case .ambiguous:
+            s = "selection: ambiguous (\(m) tracks, no clear lifter; none chosen automatically)\n"
+        case .none:
+            s = "selection: none (\(m) tracks, no usable subject)\n"
+        }
+        if sel.tracks.isEmpty { return s + "tracks: none\n" }
+        s += "tracks:\n  id  frames  validCoverage  squatMotion  score  eligible  chosen\n"
+        for track in sel.tracks.sorted(by: { $0.id < $1.id }) {
+            guard let sc = sel.scores[track.id] else {
+                s += "  \(track.id)  \(track.detections.count)  n/a  n/a  n/a  n/a  \(track.id == sel.autoChoice ? "*" : "-")\n"
+                continue
+            }
+            s += String(format: "  %d  %d  %.2f  %.3f  %.3f  %@  %@\n", track.id, sc.frames, sc.validCoverage, sc.squatMotion,
+                        sc.score, (sc.eligible ? "yes" : "no") as NSString, (track.id == sel.autoChoice ? "*" : "-") as NSString)
+        }
+        return s
+    }
+
+    /// One track's raw detection on one frame, with how to draw it.
+    struct DrawnTrack: Sendable {
+        var id: TrackID
+        var chosen: Bool
+        var joints: [Joint: Keypoint]
+    }
+
+    static func drawnTracks(frameIndex: Int, selection: SubjectSelection) -> [DrawnTrack] {
+        // Non-chosen first so the chosen skeleton is drawn on top.
+        selection.tracks.compactMap { t in
+            t.detections[frameIndex].map { DrawnTrack(id: t.id, chosen: t.id == selection.autoChoice, joints: $0.joints) }
+        }.sorted { ($0.chosen ? 1 : 0, $0.id) < ($1.chosen ? 1 : 0, $1.id) }
+    }
+
     // MARK: - Annotation model
 
     struct Item: Sendable {
@@ -143,6 +184,9 @@ public enum DebugWriter {
         var kneeLineY: Double?
         var hipLineY: Double?
         var validConfidence: Double
+        /// Every subject track detected on this frame (empty selection: the old poseFrames drawing is used).
+        var tracks: [DrawnTrack] = []
+        var hasSelection = false
         /// Rows for index.html.
         var detail: String
     }
@@ -179,7 +223,9 @@ public enum DebugWriter {
             baselineY: t.baselineY,
             kneeLineY: fr.smoothedKneeY.map { $0 + c.topOfKneeOffset * t.thighLength } ?? fr.knee?.y,
             hipLineY: fr.smoothedHipY ?? fr.hip?.y,
-            validConfidence: c.validConfidence, detail: detail)
+            validConfidence: c.validConfidence,
+            tracks: drawnTracks(frameIndex: k.frameIndex, selection: debug.selection),
+            hasSelection: !debug.selection.tracks.isEmpty, detail: detail)
     }
 
     // MARK: - Second pass + drawing
@@ -223,7 +269,11 @@ public enum DebugWriter {
         var keypoints: [Joint: Keypoint]?
         var side: Side?
         var validConfidence: Double
-        var jointCount: Int { keypoints?.count ?? 0 }
+        var tracks: [DrawnTrack] = []
+        var hasSelection = false
+        var jointCount: Int {
+            hasSelection ? (tracks.first { $0.chosen } ?? tracks.first)?.joints.count ?? 0 : keypoints?.count ?? 0
+        }
     }
 
     static func sampleItem(frameIndex: Int, number: Int, debug: DebugReport) -> SampleItem {
@@ -234,7 +284,9 @@ public enum DebugWriter {
         }
         return SampleItem(
             frameIndex: frameIndex, fileName: String(format: "sample_%03d_f%04d.png", number + 1, frameIndex), time: fr.time,
-            keypoints: kps, side: debug.trace.sideUsed, validConfidence: debug.configuration.validConfidence)
+            keypoints: kps, side: debug.trace.sideUsed, validConfidence: debug.configuration.validConfidence,
+            tracks: drawnTracks(frameIndex: frameIndex, selection: debug.selection),
+            hasSelection: !debug.selection.tracks.isEmpty)
     }
 
     /// True only for names this writer generates: `keyframe_NNN_fNNNN_<reason>.png` (3 digits, 4+ digits,
@@ -297,10 +349,6 @@ public enum DebugWriter {
         if let y = item.kneeLineY { hline(y, CGColor(red: 0, green: 0.9, blue: 1, alpha: 1), dashed: false, label: "knee y (depth ref)") }
         if let y = item.hipLineY { hline(y, CGColor(red: 1, green: 0.3, blue: 0.9, alpha: 1), dashed: false, label: "hip y") }
 
-        // Skeleton of the used side (raw detections), joints colored by confidence.
-        drawChains([[item.shoulder, item.frame.hip, item.frame.knee, item.frame.ankle]], in: ctx, width: w, height: h,
-                   validConfidence: item.validConfidence)
-
         // Text block, top-left (y-up: top is h).
         var y = h - 6 * unit - 14 * unit
         for line in item.lines {
@@ -309,6 +357,57 @@ public enum DebugWriter {
         }
         if let hole = item.holeLine {
             text(ctx, hole, x: 6 * unit, y: y, size: 14 * unit, color: CGColor(red: 1, green: 0.15, blue: 0.15, alpha: 1), align: .left, background: true)
+        }
+        // Skeletons last (after the reference lines and text) so joint markers are never covered.
+        if item.hasSelection {
+            drawTracks(item.tracks, in: ctx, width: w, height: h)
+        } else {
+            // Skeleton of the used side (raw detections), joints colored by confidence.
+            drawChains([[item.shoulder, item.frame.hip, item.frame.knee, item.frame.ankle]], in: ctx, width: w, height: h,
+                       validConfidence: item.validConfidence)
+        }
+    }
+
+    /// Every candidate track in its palette colour (chosen: white, thicker, "id *" label). The id label sits
+    /// above the person's highest joint, so it never covers hip/knee/ankle.
+    private static func drawTracks(_ tracks: [DrawnTrack], in ctx: CGContext, width w: Double, height h: Double) {
+        func px(_ k: Keypoint) -> CGPoint { CGPoint(x: k.x * w, y: k.y * h) }
+        let outline = max(1, h / 900), unit = max(0.6, h / 900)
+        for t in tracks {
+            let col = DebugPalette.color(forTrack: t.id, chosen: t.chosen)
+            // Explicit sRGB (CGColor(red:...) is generic RGB and would be converted, shifting the colour).
+            let cg = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                             components: [col.r, col.g, col.b, 1]) ?? CGColor(red: col.r, green: col.g, blue: col.b, alpha: 1)
+            let width = DebugPalette.lineWidth(chosen: t.chosen, imageHeight: h)
+            let radius = max(4, h / 200) * (t.chosen ? 1.4 : 1)
+            ctx.setLineCap(.round)
+            for side in [Side.left, .right] {
+                let l = side == .left
+                let chain = [t.joints[l ? .leftShoulder : .rightShoulder], t.joints[l ? .leftHip : .rightHip],
+                             t.joints[l ? .leftKnee : .rightKnee], t.joints[l ? .leftAnkle : .rightAnkle]]
+                for (a, b) in zip(chain, chain.dropFirst()) {
+                    guard let a, let b else { continue }
+                    if t.chosen {  // dark underlay keeps the white line visible on light backgrounds
+                        ctx.setStrokeColor(CGColor(gray: 0, alpha: 1)); ctx.setLineWidth(width + 2 * outline)
+                        ctx.move(to: px(a)); ctx.addLine(to: px(b)); ctx.strokePath()
+                    }
+                    ctx.setStrokeColor(cg); ctx.setLineWidth(width)
+                    ctx.move(to: px(a)); ctx.addLine(to: px(b)); ctx.strokePath()
+                }
+            }
+            for k in t.joints.values {
+                let p = px(k)
+                let rect = CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius)
+                ctx.setFillColor(cg); ctx.fillEllipse(in: rect)
+                ctx.setStrokeColor(CGColor(gray: 0, alpha: 1)); ctx.setLineWidth(outline); ctx.strokeEllipse(in: rect)
+            }
+            if let top = t.joints.values.map(\.y).max() {
+                let xs = t.joints.values.map(\.x)
+                let cx = ((xs.min() ?? 0) + (xs.max() ?? 0)) / 2 * w
+                let size = 13 * unit
+                let y = min(top * h + radius + 4 * unit, h - size * 1.2)
+                text(ctx, t.chosen ? "\(t.id) *" : "\(t.id)", x: cx, y: y, size: size, color: cg, align: .center, background: true)
+            }
         }
     }
 
@@ -352,7 +451,9 @@ public enum DebugWriter {
         let unit = max(0.6, h / 900)
         // Chosen side if any, otherwise every available joint of both sides.
         var chains: [[Keypoint?]] = []
-        if let kps = s.keypoints {
+        if s.hasSelection {
+            drawTracks(s.tracks, in: ctx, width: w, height: h)
+        } else if let kps = s.keypoints {
             let sides: [Side] = s.side.map { [$0] } ?? [.left, .right]
             for side in sides {
                 let l = side == .left
@@ -364,14 +465,14 @@ public enum DebugWriter {
                 chains.append([kps[.nose]]); chains.append([kps[.neck]])
             }
         }
-        drawChains(chains, in: ctx, width: w, height: h, validConfidence: s.validConfidence)
+        if !s.hasSelection { drawChains(chains, in: ctx, width: w, height: h, validConfidence: s.validConfidence) }
         let (line, detected) = sampleLines(s)
         text(ctx, line, x: 6 * unit, y: h - 6 * unit - 14 * unit, size: 14 * unit,
              color: detected ? CGColor(gray: 1, alpha: 1) : CGColor(red: 1, green: 0.15, blue: 0.15, alpha: 1),
              align: .left, background: true)
     }
 
-    private enum Align { case left, right }
+    private enum Align { case left, right, center }
 
     private static func text(_ ctx: CGContext, _ string: String, x: Double, y: Double, size: Double,
                              color: CGColor, align: Align, background: Bool) {
@@ -382,7 +483,7 @@ public enum DebugWriter {
         ]
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attrs))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-        let originX = align == .left ? x : x - width
+        let originX = align == .left ? x : (align == .center ? x - width / 2 : x - width)
         if background {
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.6))
             ctx.fill(CGRect(x: originX - 3, y: y - size * 0.3, width: width + 6, height: size * 1.4))

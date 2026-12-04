@@ -30,6 +30,7 @@ swift run --package-path Packages/SquatPipeline squat-cli Fixtures/videos/<clip>
 # Fixture regression table: --fixtures [dir]; --strict (or SQUAT_STRICT_FIXTURES=1/true/yes) fails on 'uncertain' vs definite labels
 swift run --package-path Packages/SquatPipeline squat-cli --fixtures --strict
 # Debug one clip: frames.csv (every frame), summary.txt, annotated PNGs of key frames only, index.html (default Fixtures/debug/<clip>/, gitignored; --out <dir> to override)
+# frames.csv ends with chosen_track; summary.txt has a selection line and a per-track table; PNGs draw every candidate track in its own colour (chosen = thick white, id label above the head)
 swift run --package-path Packages/SquatPipeline squat-cli --debug Fixtures/videos/<clip>.mov
 # Add --sample N (1...60) for N evenly spaced skeleton-annotated frames (sample_NNN_fNNNN.png), even with no reps
 # Build / test the app

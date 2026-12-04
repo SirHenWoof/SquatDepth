@@ -15,7 +15,7 @@ enum CLI {
           --fixtures   run every labelled clip in Fixtures/ and print a table
           --strict     (with --fixtures) treat 'uncertain' vs definite labels as failures
                        (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
-          --debug      write frames.csv, summary.txt, annotated key-frame PNGs and index.html for ONE clip
+          --debug      write frames.csv (last column chosen_track), summary.txt (selection + track table), annotated key-frame PNGs (every track drawn in its own colour, chosen = thick white) and index.html for ONE clip
                        (default folder: <repo>/Fixtures/debug/<clip>/, gitignored: contains images of people)
           --sample <N> (with --debug) also write N evenly spaced skeleton-annotated frames (1...60) as
                        sample_NNN_fNNNN.png, even when no reps are detected
@@ -179,6 +179,7 @@ enum CLI {
             }
             let output = try await DebugWriter.write(debug, clipName: clip, videoURL: file, outputDirectory: outURL, sampleCount: sampleCount)
             printHuman(file: file, report: debug.report, showName: false)
+            printSelection(debug.selection)
             if sampleCount > 0 {
                 print("Wrote \(output.samplePNGs.count) sample PNGs.")
                 if output.samplePNGs.count < sampleCount {
@@ -275,6 +276,22 @@ enum CLI {
         print(String(
             format: "Diagnostics: %d frames, %d with hip+knee+ankle (%.0f%%), source start %.3fs, processed in %.1fs",
             d.frameCount, d.framesWithLegDetected, d.detectionRate * 100, d.originalStartTime, d.processingTime))
+    }
+
+    /// Subject-selection summary for --debug (the plain report/--json shapes do not carry the selection).
+    private static func printSelection(_ sel: SubjectSelection) {
+        let n = sel.tracks.count
+        switch sel.status {
+        case .chosen: print("Subject: chosen track \(sel.autoChoice.map(String.init) ?? "?") of \(n) tracks")
+        case .ambiguous: print("Subject: ambiguous (\(n) tracks, none chosen automatically)")
+        case .none: print("Subject: none (\(n) tracks)")
+        }
+        for t in sel.tracks.sorted(by: { $0.id < $1.id }) {
+            guard let sc = sel.scores[t.id] else { continue }
+            print(String(format: "  track %d%@  frames %d  validCoverage %.2f  squatMotion %.3f  score %.3f  eligible %@",
+                         t.id, (t.id == sel.autoChoice ? " *" : "") as NSString, sc.frames, sc.validCoverage, sc.squatMotion,
+                         sc.score, (sc.eligible ? "yes" : "no") as NSString))
+        }
     }
 
     static func verdictName(_ v: DepthVerdict) -> String {
