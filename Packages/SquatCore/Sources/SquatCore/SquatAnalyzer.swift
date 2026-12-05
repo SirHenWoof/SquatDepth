@@ -50,6 +50,13 @@ public struct SquatAnalyzer: Sendable {
         /// Mean joint confidence (missing counts as 0) below which `lowOverallConfidence` is raised. Default 0.5.
         public var minOverallConfidence: Double = 0.5
 
+        /// A rep whose measured minimum hip-knee-ankle angle (the reported `minHipKneeAnkleAngleDegrees`,
+        /// at the bottom frame of the smoothed series) is strictly greater than this is not reported:
+        /// legs-straight bobs such as walking the bar back are not squats. Real side-view squats measured
+        /// 62-64 degrees; false reps 175-176. An unmeasurable (nil) angle is kept (never guess), as is an
+        /// angle exactly at the cut-off. Default 120.
+        public var maxRepKneeAngleDegrees: Double = 120
+
         public init() {}
     }
 
@@ -171,6 +178,9 @@ public struct SquatAnalyzer: Sendable {
         let holeReach = max(c.bottomWindow, c.smoothingWindow) + 1e-9
 
         var reps: [RepResult] = []
+        // Segments that survive the knee-bend rule; only these reach the trace, so dropped reps
+        // leave their frames `.standing` and the survivors are numbered 0..<n contiguously.
+        var keptSegments: [RepSegment] = []
         for seg in segments {
             let b = usable[seg.bottom]
             let bt = times[b]
@@ -201,9 +211,11 @@ public struct SquatAnalyzer: Sendable {
                 let d = (kneeY[b] + c.topOfKneeOffset * thigh - hipY[b]) / thigh
                 if d >= c.depthBand { verdict = .pass } else if d <= -c.depthBand { verdict = .fail }
             }
+            if let a = angle, a > c.maxRepKneeAngleDegrees { continue }
             if !measurable || nearHole || seg.truncated || validFraction < c.minValidFraction || confidence < c.minRepConfidence {
                 verdict = .uncertain
             }
+            keptSegments.append(seg)
             reps.append(RepResult(
                 verdict: verdict, minHipKneeAnkleAngleDegrees: angle, bottomTime: bt,
                 duration: max(0, seg.endTime - seg.startTime), confidence: confidence))
@@ -213,7 +225,7 @@ public struct SquatAnalyzer: Sendable {
         let trace = AnalysisTrace.build(
             frames: frames, side: side, configuration: c, thigh: thigh, baseline: baseline,
             hipY: hipY, kneeY: kneeY, ankleY: ankleY, hipX: hipX, kneeX: kneeX, ankleX: ankleX,
-            usable: usable, segments: segments, front: front)
+            usable: usable, segments: keptSegments, front: front)
         return (result, trace)
     }
 

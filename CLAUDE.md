@@ -7,7 +7,7 @@ Bundle ID: `com.fradin.SquatDepth` (confirm before signing). Camera angle assume
 ## Architecture
 - `Packages/SquatCore` (pure Swift, no UIKit/AVFoundation/Vision, unit-testable with `swift test`):
   - `PoseProvider` protocol (frame in, keypoints + confidence out) so models are swappable.
-  - `SquatAnalyzer`: keypoint time series in, reps + metrics out. Smooths hip-Y, segments descent/bottom/ascent, depth = hip below top of knee, hip-knee-ankle angle at bottom, confidence score; low confidence/occlusion => `uncertain`, never a guess. Camera-angle check.
+  - `SquatAnalyzer`: keypoint time series in, reps + metrics out. Smooths hip-Y, segments descent/bottom/ascent, depth = hip below top of knee, hip-knee-ankle angle at bottom, confidence score; low confidence/occlusion => `uncertain`, never a guess. Camera-angle check. Knee-bend rule: reps whose min hip-knee-ankle angle is > `maxRepKneeAngleDegrees` (120, legs-straight bobs) are not reported.
   - `RepResult`: depth pass/fail/uncertain, min hip-knee angle, bottom timestamp, duration, confidence.
 - `Packages/SquatPipeline` (depends on SquatCore; iOS 18 + macOS 15, so it builds and tests with `swift test` without a simulator):
   - `VisionPoseProvider` (VNDetectHumanBodyPoseRequest; Vision coords are already bottom-left, y-up).

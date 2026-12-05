@@ -35,6 +35,7 @@ If a labelled video is not present locally its fixture is SKIPPED (not failed). 
     - `bottomWindow`: `{ "from": x, "to": y }`, finite, `from <= to` (equal is allowed); use it when the lifter pauses at the bottom and no single instant is right.
   - `verdict`: `pass` (hip crease below top of knee), `fail`, or `uncertain` (genuinely borderline; the analyzer may answer anything).
   - `notes`: optional.
+  - Knee-bend rule: the analyzer does not report reps whose minimum hip-knee-ankle angle exceeds 120 degrees (legs-straight bobs, e.g. walking the bar back), so do not label those.
 
 ## Comparison rules
 

@@ -91,6 +91,11 @@ struct SyntheticSquat: Sendable {
     var swayAmplitude: Double = 0
     /// Keep only frames whose time lies in this range (to build truncated series).
     var window: ClosedRange<TimeInterval>? = nil
+    /// Straight-leg "bob" (walking the bar out/back): for rep index i with an entry here, the leg stays
+    /// nearly straight (hip-knee-ankle angle stays at its standing value, about 175 degrees) while hip and
+    /// shoulder drop by `bobs[i]` thigh lengths (as if foreshortened) following the usual cosine profile.
+    /// The `depths` entry of such a rep is ignored. Empty (default) leaves every rep a normal squat.
+    var bobs: [Int: Double] = [:]
 
     // MARK: Skeleton constants (physical units)
     static let thigh = 0.24
@@ -136,30 +141,31 @@ struct SyntheticSquat: Sendable {
     }
 
     /// Squat phase in [0,1] and the active rep's depth at time t.
-    private func phase(at t: TimeInterval) -> (p: Double, depth: Double) {
+    private func phase(at t: TimeInterval) -> (p: Double, depth: Double, bob: Double) {
         let starts = repStarts
         for i in depths.indices {
             let d = duration(ofRep: i)
             if t >= starts[i] && t <= starts[i] + d {
                 let u = (t - starts[i]) / d
-                return (0.5 * (1 - cos(2 * .pi * u)), effectiveDepths[i])
+                return (0.5 * (1 - cos(2 * .pi * u)), effectiveDepths[i], bobs[i] ?? 0)
             }
         }
-        return (0, 0)
+        return (0, 0, 0)
     }
 
     private struct Physical { var ankle, knee, hip, shoulder: (x: Double, y: Double) }
 
-    private func skeleton(p: Double, depth: Double) -> Physical {
+    private func skeleton(p: Double, depth: Double, bob: Double = 0) -> Physical {
         let rad = Double.pi / 180
         let standing = Self.standingThighDegrees * rad
         let bottom = asin(-depth)                       // d = -sin(theta)
-        let theta = standing + (bottom - standing) * p
-        let phi = (3 + 25 * p) * rad                    // shin lean from vertical
-        let psi = (3 + 32 * p) * rad                    // torso lean from vertical
+        let theta = bob > 0 ? standing : standing + (bottom - standing) * p
+        let phi = (3 + (bob > 0 ? 0 : 25 * p)) * rad    // shin lean from vertical
+        let psi = (3 + (bob > 0 ? 0 : 32 * p)) * rad    // torso lean from vertical
         let ankle = (x: 0.0, y: Self.ankleY)
         let knee = (x: ankle.x + Self.shin * sin(phi), y: ankle.y + Self.shin * cos(phi))
-        let hip = (x: knee.x - Self.thigh * cos(theta), y: knee.y + Self.thigh * sin(theta))
+        let drop = bob * p * Self.thigh
+        let hip = (x: knee.x - Self.thigh * cos(theta), y: knee.y + Self.thigh * sin(theta) - drop)
         let shoulder = (x: hip.x + Self.torso * sin(psi), y: hip.y + Self.torso * cos(psi))
         return Physical(ankle: ankle, knee: knee, hip: hip, shoulder: shoulder)
     }
@@ -179,8 +185,9 @@ struct SyntheticSquat: Sendable {
         return depths.indices.map { i in
             let d = duration(ofRep: i)
             let depth = effectiveDepths[i]
-            let top = skeleton(p: 0, depth: depth).hip.y
-            let bottomSk = skeleton(p: 1, depth: depth)
+            let bob = bobs[i] ?? 0
+            let top = skeleton(p: 0, depth: depth, bob: bob).hip.y
+            let bottomSk = skeleton(p: 1, depth: depth, bob: bob)
             let excursion = top - bottomSk.hip.y
             let threshold = top - Self.phaseFraction * excursion
             var first: TimeInterval?
@@ -188,8 +195,8 @@ struct SyntheticSquat: Sendable {
             let steps = 4000
             for k in 0...steps {
                 let t = starts[i] + d * Double(k) / Double(steps)
-                let (p, dep) = phase(at: t)
-                if skeleton(p: p, depth: dep).hip.y <= threshold {
+                let (p, dep, bb) = phase(at: t)
+                if skeleton(p: p, depth: dep, bob: bb).hip.y <= threshold {
                     if first == nil { first = t }
                     last = t
                 }
@@ -222,8 +229,8 @@ struct SyntheticSquat: Sendable {
 
     /// Noise-free normalized joint positions at time t (before dropouts).
     func joints(at t: TimeInterval) -> [Joint: (x: Double, y: Double)] {
-        let (p, depth) = phase(at: t)
-        let sk = skeleton(p: p, depth: depth)
+        let (p, depth, bob) = phase(at: t)
+        let sk = skeleton(p: p, depth: depth, bob: bob)
         let cx = aspectRatio / 2
         let swayX = swayAmplitude * Self.thigh * sin(2 * .pi * 0.4 * t)
         let swayY = swayAmplitude * Self.thigh * sin(2 * .pi * 0.28 * t + 1)
