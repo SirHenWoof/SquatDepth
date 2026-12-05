@@ -99,12 +99,14 @@ public struct VideoProcessor: Sendable {
     /// intentionally discarded rather than analyzed, since a truncated set could yield a wrong verdict.
     /// The underlying AVFoundation error is logged (os.Logger) but not part of `VideoProcessorError`.
     ///
-    /// Leading-frame policy (measured): for a clip whose first sample is at 1.5 s, AVAssetReader emits
-    /// the first image at PTS 0.0 (covering the empty leading edit; track timeRange.start is also 0.0)
-    /// and again at 1.5 s. We KEEP it: it is the frame a player actually shows during 0..1.5 s, so
-    /// overlays stay in sync, the timeline is the container's (originalStartTime = first reader PTS = 0.0),
-    /// and the times stay strictly increasing (no duplicate time is ever emitted). The two entries are
-    /// not merged because the analyzer sees a stationary pose, which is harmless.
+    /// Leading-frame policy (measured on macOS): for a clip whose first sample is at 1.5 s (an empty
+    /// leading edit 0..1.5 s; track timeRange.start is 0.0), AVAssetReader emits an extra ALL-BLACK frame
+    /// at PTS 0.0 covering the empty edit, then the real first image at 1.5 s. We KEEP the black frame:
+    /// the timeline stays the container's (originalStartTime = first reader PTS = 0.0, so analysed times
+    /// equal player times) and the times stay strictly increasing (no duplicate time is ever emitted).
+    /// It is not what a player shows: AVPlayer and AVAssetImageGenerator produce no image inside the
+    /// empty edit. No pose is detected on the black frame, so the analyzer just sees one frame with no
+    /// keypoints, which is harmless, and an overlay has nothing to draw there.
     public func process(
         url: URL,
         progress: AsyncStream<Double>.Continuation? = nil,
