@@ -231,7 +231,11 @@ public struct SquatAnalyzer: Sendable {
             if let a = angle, a > c.maxRepKneeAngleDegrees { continue }
             let depth = depthBasis(rLo..<rHi, times: times, medianInterval: medianInterval, depthAt: qualifyingDepth)
             var verdict = depth.verdict
-            if !measurable || nearHole || seg.truncated || validFraction < c.minValidFraction || confidence < c.minRepConfidence {
+            // A cut-off clip may have missed the deepest part, so it cannot support a fail or an
+            // uncertain basis. A sustained hip-below-knee dip that WAS seen is depth however the clip
+            // starts or ends, so truncation does not block a pass (the other gates still do).
+            let cutOff = seg.truncated && depth.verdict != .pass
+            if !measurable || nearHole || cutOff || validFraction < c.minValidFraction || confidence < c.minRepConfidence {
                 verdict = .uncertain
             }
             keptSegments.append(seg)

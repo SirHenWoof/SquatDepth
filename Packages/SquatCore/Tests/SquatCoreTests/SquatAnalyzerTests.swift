@@ -498,12 +498,35 @@ struct SideTests {
 
 @Suite("12 Truncated reps")
 struct TruncationTests {
-    @Test func seriesStartingAndEndingMidRepIsUncertainForCutReps() {
-        // Reps scheduled at 1.0, 4.6, 8.2 (3 s each). Start mid-descent of rep 1, end mid-ascent of rep 3.
+    /// Changed (truncation rule): reps scheduled at 1.0, 4.6, 8.2 (3 s each). Start mid-descent of rep 1,
+    /// end mid-ascent of rep 3. Both cut reps still show a sustained below-knee bottom, so they pass
+    /// (was [uncertain, pass, uncertain]).
+    @Test func cutRepsWithSustainedDepthPass() {
         let s = squat(depths: [0.25, 0.25, 0.25]) { $0.window = 1.9...10.3 }
-        let r = run(s)
-        #expect(r.reps.count == 3)
-        #expect(r.reps.map(\.verdict) == [.uncertain, .pass, .uncertain])
+        let r = SegmentationReplay.analyze(s.frames(), aspect: s.aspectRatio)
+        #expect(r.result.reps.count == 3)
+        #expect(r.truncated == [true, false, true], "fixture: first and last reps truncated")
+        #expect(r.result.reps.map(\.verdict) == [.pass, .pass, .pass])
+        #expect(r.result == run(s), "analyze agrees with analyzeWithTrace")
+    }
+
+    /// Kept: start after rep 1's bottom (3.1 s), end before rep 3's (9.0 s). The cut reps never show depth,
+    /// so "fail" would be a guess: uncertain.
+    @Test func cutRepsWithoutTheirBottomStayUncertain() {
+        let s = squat(depths: [0.25, 0.25, 0.25]) { $0.window = 3.1...9.0 }
+        let r = SegmentationReplay.analyze(s.frames(), aspect: s.aspectRatio)
+        #expect(r.result.reps.count == 3)
+        #expect(r.truncated == [true, false, true], "fixture: first and last reps truncated")
+        #expect(r.result.reps.map(\.verdict) == [.uncertain, .pass, .uncertain])
+    }
+
+    /// Kept: shallow cut reps (fail basis) stay uncertain; the uncut middle rep fails.
+    @Test func shallowCutRepsStayUncertain() {
+        let s = squat(depths: [-0.2, -0.2, -0.2]) { $0.window = 1.9...10.3 }
+        let r = SegmentationReplay.analyze(s.frames(), aspect: s.aspectRatio)
+        #expect(r.result.reps.count == 3)
+        #expect(r.truncated == [true, false, true], "fixture: first and last reps truncated")
+        #expect(r.result.reps.map(\.verdict) == [.uncertain, .fail, .uncertain])
     }
 }
 

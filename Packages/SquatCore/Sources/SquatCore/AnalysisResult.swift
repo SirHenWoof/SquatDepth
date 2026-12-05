@@ -26,7 +26,7 @@ public struct RepResult: Sendable, Equatable {
     ///   `minDepthHoldFrames` and `minDepthHoldSeconds`): the FIRST frame of the earliest such run;
     /// - otherwise: the qualifying frame with the largest d (earliest on ties);
     /// - nil when no frame of the rep qualifies (not a hole, raw hip and knee valid: finite and confidence >= `validConfidence`).
-    /// Still set when a gate (confidence, holes near the bottom, truncation...) forces `uncertain`.
+    /// Still set when a gate (confidence, holes near the bottom, truncation of a non-pass rep...) forces `uncertain`.
     /// May differ from `bottomTime` (the lowest-hip frame).
     public var depthTime: TimeInterval?
 

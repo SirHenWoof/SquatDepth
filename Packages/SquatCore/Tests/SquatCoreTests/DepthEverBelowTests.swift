@@ -15,8 +15,8 @@ import Testing
 //   whole clip (3 frames at 30 fps = 0.1 s). Else FAIL iff max qualifying d <= -depthBand. Else UNCERTAIN
 //   (brief 1-2 frame dips, best depth inside the band, no qualifying frame).
 // - Every existing uncertainty gate still forces uncertain (rep confidence, valid fraction, hole within the
-//   reach of the LOWEST-HIP bottom (kept even when the decisive frames are elsewhere), truncation,
-//   unmeasurable bottom).
+//   reach of the LOWEST-HIP bottom (kept even when the decisive frames are elsewhere), unmeasurable
+//   bottom). Truncation forces uncertain only when the basis is not pass (see TruncatedDepthTests).
 // - depthTime (from the depth basis, BEFORE gates): basis pass -> time of the FIRST frame of the earliest
 //   run that meets both thresholds; otherwise -> time of the max-d qualifying frame (earliest on ties);
 //   nil iff no frame qualifies.
@@ -444,12 +444,30 @@ struct DepthUncertaintyRulesTests {
         #expect(rep.depthTime.map { OffBottom.belowKnee.contains($0) && $0 > 1.45 } == true, "\(String(describing: rep.depthTime))")
     }
 
-    @Test func truncatedRepStaysUncertain() throws {
-        // Reps scheduled at 1.0, 4.6, 8.2; window cuts the first and last.
+    /// Changed (truncation rule): reps scheduled at 1.0, 4.6, 8.2; the window cuts the first and last, but
+    /// both cut reps keep their bottoms in the clip (basis pass), so they now pass (was uncertain).
+    @Test func truncatedRepWithPassBasisPasses() throws {
         var s = SyntheticSquat()
         s.depths = [0.25, 0.25, 0.25]
         s.window = 1.9...10.3
         let run = analyze(s)
+        let truncated = SegmentationReplay.truncatedFlags(run.result, run.trace, run.configuration)
+        #expect(truncated == [true, false, true], "fixture: first and last reps truncated")
+        #expect((0..<3).map { expected(run, rep: $0).verdict } == [.pass, .pass, .pass], "fixture: all bases pass")
+        #expect(run.result.reps.map(\.verdict) == [.pass, .pass, .pass])
+        #expect(run.result.reps.allSatisfy { $0.depthTime != nil })
+    }
+
+    /// Kept: the window starts after rep 1's bottom and ends before rep 3's, so what was seen of the cut
+    /// reps is a fail basis; truncation still forces uncertain.
+    @Test func truncatedRepWithoutPassBasisStaysUncertain() throws {
+        var s = SyntheticSquat()
+        s.depths = [0.25, 0.25, 0.25]
+        s.window = 3.1...9.0
+        let run = analyze(s)
+        let truncated = SegmentationReplay.truncatedFlags(run.result, run.trace, run.configuration)
+        #expect(truncated == [true, false, true], "fixture: first and last reps truncated")
+        #expect(expected(run, rep: 0).verdict == .fail && expected(run, rep: 2).verdict == .fail, "fixture: cut reps fail basis")
         #expect(run.result.reps.map(\.verdict) == [.uncertain, .pass, .uncertain])
         #expect(run.result.reps.allSatisfy { $0.depthTime != nil })
     }
@@ -739,5 +757,279 @@ struct DepthSustainedDipTests {
         let rep = try #require(run.result.reps.first)
         #expect(sustainedRuns(run, rep: 0).contains { $0.count >= 10 }, "depth \(depth)")
         #expect(rep.verdict == .pass)
+    }
+}
+
+// MARK: - Truncated reps: sustained depth counts however the clip starts or ends
+
+// Rule under test (user-approved): "if the hip was clearly seen below the knee, that is depth, however the
+// clip starts or ends". `RepSegment.truncated` forces uncertain ONLY when the depth basis is NOT pass.
+// - truncated + basis pass: pass, provided every other gate clears (measurable bottom, no hole near the
+//   bottom, validFraction >= minValidFraction, confidence >= minRepConfidence).
+// - truncated + basis fail or uncertain: uncertain (the clip may have missed the deepest part).
+// - Unchanged: depthTime, bottomTime, angle, duration, the knee-bend rule, the trace, Segmentation spans.
+// Every test asserts the rep really is truncated via `SegmentationReplay` (the analyzer's own inputs).
+
+/// Analyzes with a trace and returns the run plus the per-rep `truncated` flags.
+private func analyzeCut(_ frames: [PoseFrame], aspect: Double = 1, _ c: SquatAnalyzer.Configuration = .init(),
+                        sourceLocation: SourceLocation = #_sourceLocation) -> (run: Run, truncated: [Bool?]) {
+    let run = analyze(frames, aspect: aspect, c, sourceLocation: sourceLocation)
+    return (run, SegmentationReplay.truncatedFlags(run.result, run.trace, c, sourceLocation: sourceLocation))
+}
+
+private func analyzeCut(_ s: SyntheticSquat, _ c: SquatAnalyzer.Configuration = .init(),
+                        sourceLocation: SourceLocation = #_sourceLocation) -> (run: Run, truncated: [Bool?]) {
+    analyzeCut(s.frames(), aspect: s.aspectRatio, c, sourceLocation: sourceLocation)
+}
+
+/// Fraction of rep `r`'s trace frames with raw hip, knee and ankle all valid (the validFraction gate).
+private func validFraction(_ run: Run, rep r: Int) -> Double {
+    let c = run.configuration
+    let inRep = run.trace.frames.filter { $0.repIndex == r }
+    guard !inRep.isEmpty else { return 0 }
+    return Double(inRep.filter { isValid($0.hip, c) && isValid($0.knee, c) && isValid($0.ankle, c) }.count) / Double(inRep.count)
+}
+
+/// Clip fixtures for truncated reps.
+private enum Cut {
+    /// One synthetic rep scheduled 1.0...4.0 s (bottom 2.5 s), standing to 6.0 s, clipped to `window`.
+    /// - 1.9...6.0: starts mid-descent (hip still well above the knee), the bottom is in the clip.
+    /// - 0...3.0: ends mid-ascent, after the bottom.
+    /// - 3.1...6.0: starts mid-ascent, AFTER the bottom (the deep part was missed).
+    /// - 0...2.0: ends mid-descent, BEFORE the bottom (the deep part was missed).
+    static func synthetic(depth: Double, window: ClosedRange<TimeInterval>) -> SyntheticSquat {
+        var s = SyntheticSquat()
+        s.depths = [depth]
+        s.holdAfter = 2.0
+        s.window = window
+        return s
+    }
+
+    /// OffBottom with the first 1.3 s dropped: the clip starts mid-descent (hip 0.625, below the 0.676 phase
+    /// boundary), so the start cannot be found and the rep is truncated. The sustained stretch is kept.
+    static let startTime = 1.3
+    static func offBottom(gap: Double, rate: Double = fps,
+                          edit: (_ index: Int, _ time: Double, _ kps: inout [Joint: Keypoint]) -> Void = { _, _, _ in }) -> [PoseFrame] {
+        OffBottom.frames(gap: gap, rate: rate, edit: edit).filter { $0.time >= startTime - 1e-9 }
+    }
+
+    /// Dip frames (see `Dip`) with the first 1.3 s dropped.
+    static func dip(count: Int, rate: Double = fps) -> [PoseFrame] {
+        Dip.frames(count: count, rate: rate).filter { $0.time >= startTime - 1e-9 }
+    }
+}
+
+@Suite("Truncated reps: sustained depth counts at the clip edge")
+struct TruncatedDepthTests {
+    // MARK: Basis pass -> pass
+
+    @Test func truncatedStartWithSustainedDeepDipPasses() throws {
+        let (run, truncated) = analyzeCut(Cut.synthetic(depth: 0.25, window: 1.9...6.0))
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: the rep must be truncated (start cut off)")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(sustainedRuns(run, rep: 0).contains { $0.count >= 10 }, "fixture: long sustained run")
+        let rep = run.result.reps[0]
+        #expect(rep.confidence >= run.configuration.minRepConfidence)
+        #expect(rep.verdict == .pass)
+        #expect(rep.depthTime == expected(run, rep: 0).depthTime, "depthTime unchanged: first frame of the run")
+    }
+
+    @Test func truncatedEndWithSustainedDeepDipPasses() throws {
+        let (run, truncated) = analyzeCut(Cut.synthetic(depth: 0.25, window: 0...3.0))
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: the rep must be truncated (end cut off)")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        let rep = run.result.reps[0]
+        #expect(rep.verdict == .pass)
+        #expect(rep.depthTime == expected(run, rep: 0).depthTime)
+    }
+
+    /// Hand-built control for the gate tests below: OffBottom (deep stretch 1.6-2.2 s) with the start cut off.
+    @Test func truncatedHandBuiltDeepStretchPasses() throws {
+        let (run, truncated) = analyzeCut(Cut.offBottom(gap: 0.05))
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        let rep = run.result.reps[0]
+        #expect(rep.confidence >= run.configuration.minRepConfidence)
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction)
+        #expect(rep.verdict == .pass)
+        #expect(rep.depthTime.map { OffBottom.belowKnee.contains($0) } == true)
+        #expect(OffBottom.bottom.contains(rep.bottomTime), "bottomTime unchanged: lowest hip")
+    }
+
+    /// Only the gate changes: bottomTime, angle, duration and depthTime equal those of a twin analyzer run
+    /// where nothing forces uncertain (gates relaxed), and the trace is identical.
+    @Test func onlyTheVerdictChanges() throws {
+        let s = Cut.synthetic(depth: 0.25, window: 1.9...6.0)
+        let (run, truncated) = analyzeCut(s)
+        #expect(truncated == [true], "fixture: truncated")
+        var relaxed = SquatAnalyzer.Configuration()
+        relaxed.minRepConfidence = 0
+        relaxed.minValidFraction = 0
+        let other = analyze(s, relaxed)
+        try #require(run.result.reps.count == 1 && other.result.reps.count == 1)
+        let a = run.result.reps[0], b = other.result.reps[0]
+        #expect(a.bottomTime == b.bottomTime)
+        #expect(a.minHipKneeAnkleAngleDegrees == b.minHipKneeAnkleAngleDegrees)
+        #expect(a.duration == b.duration)
+        #expect(a.depthTime == b.depthTime)
+        #expect(a.confidence == b.confidence)
+        #expect(run.trace.frames == other.trace.frames, "trace unchanged by the gate")
+    }
+
+    // MARK: Basis fail or uncertain -> uncertain
+
+    @Test(arguments: [(1.9...6.0, "start cut"), (0...3.0, "end cut")] as [(ClosedRange<TimeInterval>, String)])
+    func truncatedShallowRepStaysUncertain(window: ClosedRange<TimeInterval>, name: String) throws {
+        let (run, truncated) = analyzeCut(Cut.synthetic(depth: -0.2, window: window))
+        try #require(run.result.reps.count == 1, "\(name)")
+        #expect(truncated == [true], "fixture: truncated (\(name))")
+        #expect(expected(run, rep: 0).verdict == .fail, "fixture: depth basis is fail (\(name))")
+        #expect(run.result.reps[0].verdict == .uncertain, "\(name): not deep enough would be a guess")
+        #expect(run.result.reps[0].depthTime == expected(run, rep: 0).depthTime, "\(name)")
+    }
+
+    /// A deep squat whose deepest part lies outside the clip: what was seen is a fail basis.
+    @Test(arguments: [(3.1...6.0, "starts after the bottom"), (0...2.0, "ends before the bottom")] as [(ClosedRange<TimeInterval>, String)])
+    func deepRepWithBottomOutsideTheClipStaysUncertain(window: ClosedRange<TimeInterval>, name: String) throws {
+        let (run, truncated) = analyzeCut(Cut.synthetic(depth: 0.25, window: window))
+        try #require(run.result.reps.count == 1, "\(name)")
+        #expect(truncated == [true], "fixture: truncated (\(name))")
+        #expect(expected(run, rep: 0).verdict == .fail, "fixture: what the clip saw is a fail basis (\(name))")
+        #expect(run.result.reps[0].verdict == .uncertain, "\(name)")
+    }
+
+    /// Best depth inside the band (straddling the knee): basis uncertain, stays uncertain.
+    @Test(arguments: [0.0, 0.01, -0.01])
+    func truncatedBandStraddlingRepStaysUncertain(depth: Double) throws {
+        let (run, truncated) = analyzeCut(Cut.synthetic(depth: depth, window: 1.9...6.0))
+        try #require(run.result.reps.count == 1, "depth \(depth)")
+        #expect(truncated == [true], "fixture: truncated (depth \(depth))")
+        #expect(expected(run, rep: 0).verdict == .uncertain, "fixture: depth basis is uncertain (depth \(depth))")
+        #expect(run.result.reps[0].verdict == .uncertain, "depth \(depth)")
+    }
+
+    /// No qualifying frame at all (hip and knee alternate gap-filled): basis uncertain with nil depthTime.
+    @Test func truncatedRepWithNoQualifyingFrameStaysUncertain() throws {
+        let c = config { $0.minValidFraction = 0; $0.minRepConfidence = 0 }
+        let frames = OffBottom.frames(gap: 0.05, end: 8) { i, t, kps in
+            guard (0.9...3.6).contains(t) else { return }
+            if i % 2 == 0 { kps[.leftKnee]!.confidence = 0.1 } else { kps[.leftHip]!.confidence = 0.1 }
+        }.filter { $0.time >= Cut.startTime - 1e-9 }
+        let (run, truncated) = analyzeCut(frames, c)
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(reference(run, rep: 0) == nil, "fixture: no frame qualifies")
+        #expect(run.result.reps[0].verdict == .uncertain)
+        #expect(run.result.reps[0].depthTime == nil)
+    }
+
+    // MARK: Sustained-dip thresholds still apply
+
+    /// Too short (2 frames at 30 fps; 5 frames = 0.083 s at 60 fps): basis uncertain, stays uncertain.
+    /// Controls: 3 frames at 30 fps and 6 frames at 60 fps (both 0.1 s) pass even though truncated.
+    @Test(arguments: [(2, 30.0, DepthVerdict.uncertain), (1, 30.0, .uncertain), (5, 60.0, .uncertain),
+                      (3, 30.0, .pass), (6, 60.0, .pass)])
+    func truncatedDipNeedsTheSustainedHold(count: Int, rate: Double, verdict: DepthVerdict) throws {
+        let (run, truncated) = analyzeCut(Cut.dip(count: count, rate: rate), Dip.unsmoothed)
+        try #require(run.result.reps.count == 1, "\(count) frames at \(rate) fps")
+        #expect(truncated == [true], "fixture: truncated (\(count) at \(rate))")
+        let deep = run.trace.frames.filter { $0.repIndex == 0 && ($0.depthD ?? -1) >= Dip.unsmoothed.depthBand }
+        #expect(deep.count == count, "fixture: \(deep.count) deep frames, wanted \(count)")
+        #expect(run.result.reps[0].confidence >= Dip.unsmoothed.minRepConfidence, "fixture: no confidence gate")
+        #expect(expected(run, rep: 0).verdict == verdict, "fixture: basis (\(count) at \(rate))")
+        #expect(run.result.reps[0].verdict == verdict, "\(count) frames at \(rate) fps")
+    }
+
+    // MARK: Other gates still force uncertain on a truncated pass-basis rep
+
+    /// Bottom window dimmed to 0.35 (valid, but rep confidence < minRepConfidence).
+    @Test func truncatedDeepRepWithLowConfidenceStaysUncertain() throws {
+        let frames = Cut.offBottom(gap: 0.05) { _, t, kps in
+            guard (2.4...2.8).contains(t) else { return }
+            for j in kps.keys { kps[j]!.confidence = 0.35 }
+        }
+        let (run, truncated) = analyzeCut(frames)
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(run.result.reps[0].confidence < run.configuration.minRepConfidence, "fixture: confidence gate bites")
+        #expect(run.result.reps[0].verdict == .uncertain)
+    }
+
+    /// Only the ankle is weak (0.1) on every third rep frame: interpolated (no holes), hip and knee
+    /// still qualify, rep confidence stays >= 0.5, but validFraction is about 2/3 < 0.7.
+    @Test func truncatedDeepRepWithLowValidFractionStaysUncertain() throws {
+        let frames = Cut.offBottom(gap: 0.05) { i, t, kps in
+            // From 1.35 s: a weak ankle on the clip's first frame could not be interpolated (a hole).
+            guard (1.35...3.5).contains(t), i % 3 == 0 else { return }
+            kps[.leftAnkle]!.confidence = 0.1
+        }
+        let (run, truncated) = analyzeCut(frames)
+        try #require(run.result.reps.count == 1)
+        let rep = run.result.reps[0]
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: no holes")
+        #expect(rep.confidence >= run.configuration.minRepConfidence, "fixture: only the valid-fraction gate (\(rep.confidence))")
+        #expect(validFraction(run, rep: 0) < run.configuration.minValidFraction, "fixture: valid fraction \(validFraction(run, rep: 0))")
+        #expect(rep.verdict == .uncertain)
+    }
+
+    /// All joints missing 2.7-3.0 s (real holes, 0.1 s after the lowest hip); the stretch is far away.
+    @Test func truncatedDeepRepWithHoleNearBottomStaysUncertain() throws {
+        let frames = Cut.offBottom(gap: 0.05) { _, t, kps in
+            if (2.7...3.0).contains(t) { kps = [:] }
+        }
+        let (run, truncated) = analyzeCut(frames)
+        try #require(run.result.reps.count == 1)
+        let rep = run.result.reps[0]
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(run.trace.frames.contains { $0.isHole && $0.repIndex == 0 }, "fixture: holes in the rep")
+        #expect(rep.confidence >= run.configuration.minRepConfidence, "fixture: only the hole gate (\(rep.confidence))")
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction, "fixture: valid fraction ok")
+        #expect(rep.verdict == .uncertain)
+    }
+
+    // MARK: IMG_5296 shape: late walk-off inflates the baseline
+
+    /// Standing 0-1 s, one squat 1.0-4.0 s, standing, then from 5.0 s the whole body rises 0.2 thigh lengths
+    /// (over 0.5 s) and stays up to 8.0 s (31% of the clip, so it owns the top-20% baseline). The squat never
+    /// climbs back above the inflated phase boundary before it, so its start cannot be found: truncated.
+    static func walkOff(depth: Double) -> (frames: [PoseFrame], plain: SyntheticSquat) {
+        var s = SyntheticSquat()
+        s.depths = [depth]
+        s.holdAfter = 4.0
+        return (s.frames(rise: .init(start: 5.0, ramp: 0.5, height: 0.2)), s)
+    }
+
+    @Test func lateWalkOffTruncatedDeepRepPasses() throws {
+        let (frames, plain) = Self.walkOff(depth: 0.25)
+        // Control: without the rise the same squat is not truncated and passes.
+        let control = analyzeCut(plain)
+        #expect(control.truncated == [false], "control: not truncated without the rise")
+        #expect(control.run.result.reps.map(\.verdict) == [.pass])
+
+        let (run, truncated) = analyzeCut(frames, aspect: plain.aspectRatio)
+        try #require(run.result.reps.count == 1, "the rise must not add a rep")
+        #expect(run.trace.baselineY > control.run.trace.baselineY + 0.1 * SyntheticSquat.thigh, "fixture: baseline inflated")
+        #expect(truncated == [true], "fixture: the late rise makes the rep truncated")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        let rep = run.result.reps[0]
+        #expect(rep.confidence >= run.configuration.minRepConfidence)
+        #expect(rep.verdict == .pass)
+        #expect(abs(rep.bottomTime - plain.truth[0].bottomTime) <= 0.1)
+    }
+
+    @Test func lateWalkOffTruncatedShallowRepStaysUncertain() throws {
+        let (frames, plain) = Self.walkOff(depth: -0.2)
+        let (run, truncated) = analyzeCut(frames, aspect: plain.aspectRatio)
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict == .fail, "fixture: depth basis is fail")
+        #expect(run.result.reps[0].verdict == .uncertain)
     }
 }
