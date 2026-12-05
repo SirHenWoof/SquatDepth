@@ -57,6 +57,18 @@ struct CopyLintTests {
         }
     }
 
+    @Test func playbackViewFilesAreScanned() {
+        let scanned = Self.filesToScan()
+        let names = Set(scanned.map(\.lastPathComponent))
+        for name in ["PlayerSurface.swift", "OverlayCanvas.swift", "RepTimelineStrip.swift", "PlaybackControls.swift",
+                     "PlaybackSection.swift", "RepRowView.swift", "ResultsView.swift", "RootView.swift"] {
+            #expect(names.contains(name), "Views/\(name) must be in the lint scan")
+        }
+        for file in scanned where file.pathComponents.contains("Views") {
+            #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)")
+        }
+    }
+
     @Test func scannerFlagsProseAndIgnoresNonProse() {
         #expect(Self.proseLiterals(in: #"Text("Depth met")"#) == ["Depth met"])
         #expect(Self.proseLiterals(in: #"let s = "Hello""#) == ["Hello"])

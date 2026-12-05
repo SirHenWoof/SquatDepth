@@ -94,3 +94,32 @@ struct AccessibilityContractTests {
         for m in p.markers { #expect(m.accessibilityLabel.hasPrefix(Copy.repLabel(m.repNumber) + ",")) }
     }
 }
+
+// MARK: Rep timeline strip (Milestone 4, T11 -> T12): marker buttons speak the formatter's labels.
+
+extension AccessibilityContractTests {
+    static let verdictSymbols = [Copy.symbolPass, Copy.symbolFail, Copy.symbolUncertain]
+    static let uncertainReasons = [Copy.reasonLowConfidence, Copy.reasonNearKneeLine, Copy.reasonMissingData]
+
+    @MainActor @Test func stripMarkersInFrontViewNeverCarryVerdictTextOrSymbols() {
+        let p = overlay(mixedReps, warnings: [.frontViewSuspected])
+        let items = RepTimelineStrip(markers: p.markers, duration: 4000).items
+        #expect(items.count == 6, "one accessible marker button per rep")
+        for item in items {
+            #expect(item.accessibilityLabel.hasPrefix(Copy.repLabel(item.repNumber) + ", "))
+            #expect(item.accessibilityLabel.contains(Copy.depthNotJudged))
+            for text in Self.verdictTexts + Self.uncertainReasons {
+                #expect(!item.accessibilityLabel.contains(text) && !item.label.contains(text), "leaks '\(text)'")
+            }
+            #expect(!Self.verdictSymbols.contains(item.symbol))
+            #expect(item.symbol == Copy.symbolNotJudged)
+        }
+    }
+
+    @MainActor @Test func stripMarkersSpeakTheMarkerLabels() {
+        let p = overlay(mixedReps)
+        let items = RepTimelineStrip(markers: p.markers, duration: 4000).items
+        #expect(items.map(\.accessibilityLabel) == p.markers.map(\.accessibilityLabel))
+        #expect(items.count == 6)
+    }
+}

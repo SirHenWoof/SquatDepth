@@ -1,8 +1,34 @@
 import SwiftUI
 
+/// The results screen. Order, top to bottom: summary, caveat banners, inline player (`PlaybackSection`, only
+/// with a `playback` model), rep rows, footnotes. The summary and the honesty banners come first so they are
+/// on screen without scrolling even when a portrait clip makes the player tall. Each row offers "Show in
+/// video" while `playback.canJumpToReps`; it scrolls so the player's top is visible. Without a `playback`
+/// model (previews, older call sites) the player is simply absent.
 struct ResultsView: View {
     let presentation: ResultsPresentation
+    /// nil = no player.
+    var playback: PlaybackModel?
+    /// `session.analyzerConfiguration.topOfKneeOffset`.
+    var topOfKneeOffset: Double
+    /// `session.candidates.imageAspectRatio` (upright width / height).
+    var contentAspect: Double
     var onChooseAnother: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        presentation: ResultsPresentation, playback: PlaybackModel? = nil, topOfKneeOffset: Double = 0,
+        contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void
+    ) {
+        self.presentation = presentation
+        self.playback = playback
+        self.topOfKneeOffset = topOfKneeOffset
+        self.contentAspect = contentAspect
+        self.onChooseAnother = onChooseAnother
+    }
+
+    private enum ScrollTarget: Hashable { case player }
 
     private func symbol(for kind: ResultsPresentation.Banner.Kind) -> String {
         switch kind {
@@ -14,39 +40,33 @@ struct ResultsView: View {
         }
     }
 
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                Text(presentation.summary)
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
-
-                ForEach(Array(presentation.banners.enumerated()), id: \.offset) { _, banner in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: symbol(for: banner.kind))
-                            .foregroundStyle(.orange)
-                            .accessibilityHidden(true)
-                        Text(banner.message).font(.callout)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityElement(children: .combine)
-                }
-
-                ForEach(presentation.rows) { row in
-                    Divider()
-                    RepRowView(row: row)
-                }
-
-                Divider()
-                ForEach(Array(presentation.footnotes.enumerated()), id: \.offset) { _, note in
-                    Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+    /// The row's "Show in video" action, only when the player can jump to reps.
+    private func showInVideo(_ repNumber: Int, scroll: ScrollViewProxy) -> (() -> Void)? {
+        guard let playback, playback.canJumpToReps else { return nil }
+        return {
+            playback.jump(toRep: repNumber)
+            if reduceMotion {
+                scroll.scrollTo(ScrollTarget.player, anchor: .top)
+            } else {
+                withAnimation { scroll.scrollTo(ScrollTarget.player, anchor: .top) }
             }
-            .padding()
+        }
+    }
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    if let playback {
+                        PlaybackSection(
+                            playback: playback, topOfKneeOffset: topOfKneeOffset, contentAspect: contentAspect)
+                            .id(ScrollTarget.player)
+                    }
+                    list(scroll: scroll)
+                }
+                .padding()
+            }
         }
         .safeAreaInset(edge: .bottom) {
             Button(Copy.chooseAnotherVideo, action: onChooseAnother)
@@ -62,6 +82,45 @@ struct ResultsView: View {
             let messages = presentation.banners.map(\.message)
             if !messages.isEmpty {
                 AccessibilityNotification.Announcement(messages.joined(separator: " ")).post()
+            }
+        }
+    }
+
+    /// Summary and caveat banners, above the player.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(presentation.summary)
+                .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+
+            ForEach(Array(presentation.banners.enumerated()), id: \.offset) { _, banner in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: symbol(for: banner.kind))
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(banner.message).font(.callout)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// Rows and footnotes, below the player (lazy: there can be many rows).
+    private func list(scroll: ScrollViewProxy) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(presentation.rows) { row in
+                Divider()
+                RepRowView(row: row, onShowInVideo: showInVideo(row.repNumber, scroll: scroll))
+            }
+
+            Divider()
+            ForEach(Array(presentation.footnotes.enumerated()), id: \.offset) { _, note in
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }

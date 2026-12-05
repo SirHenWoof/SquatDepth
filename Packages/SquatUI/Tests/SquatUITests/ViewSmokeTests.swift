@@ -105,3 +105,92 @@ struct ViewSmokeTests {
         #expect(model.phase == .idle)
     }
 }
+
+// MARK: - Milestone 4 playback views (T11 -> T12). Smoke only: construction, body and ImageRenderer.
+
+extension ViewSmokeTests {
+    @Test func overlayCanvasRendersForEveryScenarioAndLayout() {
+        for (name, frame, p) in PlaybackScenarios.canvasCases {
+            for layout in CanvasLayout.all {
+                smoke(OverlayCanvas(frame: frame, presentation: p, videoRect: layout.videoRect), "\(name), \(layout.name)")
+            }
+        }
+    }
+
+    @Test func repTimelineStripRendersForEveryScenario() {
+        let cases: [(String, OverlayPresentation, TimeInterval)] = [
+            ("normal", PlaybackScenarios.presentation(), 10),
+            ("front view", PlaybackScenarios.presentation(suppressed: true), 10),
+            ("no markers (ambiguous / unavailable)", PlaybackScenarios.presentation(markerCount: 0), 10),
+            ("30 markers", PlaybackScenarios.presentation(markerCount: 30), 80),
+            ("very long clip", PlaybackScenarios.presentation(markerCount: 30), 3725),
+            ("zero duration", PlaybackScenarios.presentation(), 0),
+            ("NaN duration", PlaybackScenarios.presentation(), .nan),
+            ("markers past the end", PlaybackScenarios.presentation(markerCount: 30), 5),
+        ]
+        for (name, p, d) in cases { smoke(RepTimelineStrip(markers: p.markers, duration: d), name) }
+    }
+
+    @Test func playbackControlsRenderForEveryState() {
+        for playing in [false, true] {
+            for (step, overlay, enabled) in [(true, true, true), (true, true, false), (false, false, false)] {
+                for (time, duration) in [(0.0, 10.0), (3725.3, 3725.3), (0, 0), (.nan, .nan), (5, 2)] {
+                    smoke(PlaybackControls(isPlaying: playing, currentTime: time, duration: duration, canStepFrames: step,
+                                           isOverlayAvailable: overlay, isOverlayEnabled: enabled),
+                          "playing \(playing) step \(step) overlay \(overlay)/\(enabled) t \(time)/\(duration)")
+                }
+            }
+        }
+    }
+
+    @Test func playerSurfaceRendersWithoutAPlayer() {
+        smoke(PlayerSurface(player: nil))
+        smoke(PlayerSurface(player: nil, onVideoRectChange: { _ in }))
+    }
+
+    @Test func playbackSectionRendersForEveryState() async throws {
+        for aspect in [16.0 / 9.0, 9.0 / 16.0, 0, .nan] {
+            smoke(PlaybackSection(playback: try await PlaybackRig.model(.idle), topOfKneeOffset: 0, contentAspect: aspect), "idle \(aspect)")
+        }
+        smoke(PlaybackSection(playback: try await PlaybackRig.model(.unavailable), topOfKneeOffset: 0, contentAspect: 16.0 / 9.0), "unavailable")
+        for kind in PlaybackRig.Kind.allCases {
+            let (model, file) = try await PlaybackRig.ready(kind)
+            defer { removeVideoFile(file) }
+            for aspect in [16.0 / 9.0, 9.0 / 16.0] {
+                smoke(PlaybackSection(playback: model, topOfKneeOffset: 0, contentAspect: aspect), "\(kind) \(aspect)")
+            }
+            model.play()
+            smoke(PlaybackSection(playback: model, topOfKneeOffset: 0.1, contentAspect: 16.0 / 9.0), "\(kind) playing")
+            model.toggleOverlay()
+            smoke(PlaybackSection(playback: model, topOfKneeOffset: 0, contentAspect: 16.0 / 9.0), "\(kind) overlay toggled")
+        }
+    }
+
+    @Test func repRowViewRendersWithAndWithoutShowInVideo() {
+        for (_, p) in presentations {
+            for row in p.rows {
+                smoke(RepRowView(row: row, onShowInVideo: {}))
+                smoke(RepRowView(row: row, onShowInVideo: nil))
+            }
+        }
+    }
+
+    @Test func rootViewRendersResultsWithPlayback() async throws {
+        let importer = FakeImporter()
+        let analyzer = FakeAnalyzer()
+        let probe = BuildProbe(.ready(PlaybackScenarios.timeline()))
+        let model = AnalysisViewModel(analyzer: analyzer, importer: importer,
+                                      playback: PlaybackModel(player: FakePlayer(), buildTimeline: probe.closure))
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        model.importVideo(from: URL(fileURLWithPath: "/fake/source.mov"))
+        await analyzer.waitForCalls(1)
+        analyzer.complete(Fixtures.session(url: file))
+        await waitForPhase(model, "results") { $0.session != nil }
+        smoke(RootView(viewModel: model, store: importer), "results, loading")
+        await waitForPlayback(model.playback, "ready") { $0.isReady }
+        smoke(RootView(viewModel: model, store: importer), "results, ready")
+        model.reset()
+        smoke(RootView(viewModel: model, store: importer), "idle after reset")
+    }
+}

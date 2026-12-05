@@ -73,7 +73,10 @@ public struct RootView: View {
         case .processing(let progress):
             ProcessingView(progress: progress, onCancel: model.cancel)
         case .results(let session):
-            ResultsView(presentation: ResultsFormatter.present(session), onChooseAnother: model.reset)
+            ResultsView(
+                presentation: ResultsFormatter.present(session), playback: model.playback,
+                topOfKneeOffset: session.analyzerConfiguration.topOfKneeOffset,
+                contentAspect: session.candidates.imageAspectRatio, onChooseAnother: model.reset)
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:

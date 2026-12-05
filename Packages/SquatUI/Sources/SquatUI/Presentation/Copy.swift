@@ -83,6 +83,32 @@ public enum Copy {
     /// Small chip on frames that have no measurement (hole frames).
     public static let noMeasurementChip = "No measurement"
 
+    // Playback controls (Milestone 4, D10)
+    public static let play = "Play"
+    public static let pause = "Pause"
+    /// Frame steps move between the frames the analysis used, not every video frame.
+    public static let previousFrame = "Previous analysed frame"
+    public static let nextFrame = "Next analysed frame"
+    /// The scrubber (an adjustable slider); its value is `playbackPosition(current:duration:)`.
+    public static let scrubber = "Playback position"
+    /// One fixed label; the toggle's on/off value is read out separately.
+    public static let overlayToggle = "Show overlay"
+    /// Shown in place of the player when the working copy is gone (the results stay).
+    public static let videoUnavailable = "Video unavailable"
+    /// While the player and the overlay are being prepared.
+    public static let loadingVideo = "Loading video..."
+    /// Accessibility label of the video area.
+    public static let videoAreaLabel = "Analysed video"
+    /// Accessibility label of the rep marker strip under the player.
+    public static let repMarkersLabel = "Rep markers"
+    /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
+    public static let showInVideo = "Show in video"
+
+    /// Visible time readout: "0:01.5 / 0:10.0" (times already formatted).
+    public static func playbackTime(current: String, duration: String) -> String { "\(current) / \(duration)" }
+    /// Scrubber accessibility value: "0:01.5 of 0:10.0" (times already formatted).
+    public static func playbackPosition(current: String, duration: String) -> String { "\(current) of \(duration)" }
+
     /// "Knee angle: 92" + degree sign, or "Knee angle: n/a".
     public static func kneeAngle(_ degrees: Int?) -> String {
         guard let degrees else { return "Knee angle: \(notAvailable)" }
