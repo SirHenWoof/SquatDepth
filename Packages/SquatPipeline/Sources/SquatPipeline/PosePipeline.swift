@@ -179,6 +179,24 @@ public enum PosePipeline {
         return (report, resolved.selection)
     }
 
+    /// Re-analyzes `choice` using an ALREADY-BUILT `selection` (milestone 5, P2: after the person picker).
+    ///
+    /// Never links or scores: the frames are `selection.poseFrames(for: choice, in: set)` (tracks, ids and
+    /// `autoChoice` exactly as passed; `set` supplies only times, aspect and originalStartTime; a `.point` choice is
+    /// matched with `selection.imageAspectRatio`). Equals
+    /// `reportWithSelection(from: set, choice: choice, analyzer: analyzer).report` (except the wall-clock
+    /// `diagnostics.processingTime`) whenever `selection == SubjectSelection.select(from: set)`.
+    /// Contract: Tests/SquatPipelineTests/ReportFromSelectionTests.swift.
+    public static func report(
+        from set: CandidateSet,
+        selection: SubjectSelection,
+        choice: SubjectChoice,
+        analyzer: SquatAnalyzer
+    ) -> PipelineReport {
+        let started = ContinuousClock.now
+        return makeReport(selection.poseFrames(for: choice, in: set), set: set, analyzer: analyzer, started: started)
+    }
+
     private static func report(
         from set: CandidateSet, choice: SubjectChoice, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
     ) -> PipelineReport {
