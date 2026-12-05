@@ -14,7 +14,12 @@ Bundle ID: `com.fradin.SquatDepth` (confirm before signing). Camera angle assume
   - `VideoProcessor` (AVAssetReader, orientation normalized, downsampled to ~1280px, ~30 fps cap by timestamp, streaming, progress, cancellation).
   - Fixture harness library and the `squat-cli` macOS executable (`swift run squat-cli <video>`).
   - Fixtures: videos are local-only and gitignored (`Fixtures/videos/`); labels (`Fixtures/labels/*.json`) and `Fixtures/manifest.json` (name, size, SHA-256) are committed.
-- App target `SquatDepth`: SwiftUI only (record/import, progress, results list, playback overlay); depends on SquatCore and SquatPipeline.
+- `Packages/SquatUI` (iOS 18 + macOS 15, swift-tools 6.0; `swift test` without a simulator): all SwiftUI and app logic.
+  - Model: `Phase` + pure `PhaseReducer`, `AnalysisSession`, `AnalysisFailure` + `FailureMapping`, `@MainActor @Observable AnalysisViewModel`.
+  - Services: `VideoAnalyzing` + `LiveVideoAnalyzer`, `VideoImporter`, `VideoStore`, `SecurityScopeAccessing`.
+  - Presentation: `ResultsFormatter`, `ResultsPresentation`, `Copy` (the single home for user-facing strings, enforced by the copy-lint test).
+  - Views: read only `ResultsPresentation`.
+- App target `SquatDepth`: thin shell (`@main`, assets, Info.plist keys); depends only on `Packages/SquatUI` (SquatCore + SquatPipeline arrive transitively).
 - Vision's hip approximates the hip crease; document in UI.
 
 ## Commands
@@ -34,10 +39,22 @@ swift run --package-path Packages/SquatPipeline squat-cli --fixtures --strict
 # summary.txt/CLI add a `selection note: only 1 of N tracks eligible` line when a lone eligible track was chosen among several; guard: a lone eligible track loses to .ambiguous if an ineligible track squats >= minSquatMotion and >= 1.5x as much
 swift run --package-path Packages/SquatPipeline squat-cli --debug Fixtures/videos/<clip>.mov
 # Add --sample N (1...60) for N evenly spaced skeleton-annotated frames (sample_NNN_fNNNN.png), even with no reps
-# Build / test the app
-xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'
-xcodebuild test  -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'platform=iOS Simulator,name=iPhone 16'
+swift test --package-path Packages/SquatUI
+# Build the app (no signing)
+xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 ```
+`xcodebuild test` has NOT been run (no simulator runtime installed). XcodeGen is not installed system-wide: regenerate with a downloaded binary; never hand-edit the .xcodeproj.
+
+## Behaviour and policies (UI)
+- Suspected front/rear view: NO pass/fail badge or text anywhere, including accessibility labels; summary is "Depth not measurable".
+- The hip-crease note is always shown. Zero reps shows the footnote without a count.
+- Confidence = tier + percent clamped to the tier; thresholds 0.7/0.4 are named constants in the formatter, unvalidated on real clips.
+- Imports are copied to `tmp/SquatDepthImports/<uuid>/` (excluded from backup), swept at launch, deleted on new import/reset/failure. A cancelled run keeps its copy until reset, new import or next launch. Photos picks are staged, then copied again.
+- `PosePipeline.reportWithSelection` returns the report plus the automatic selection. `AnalysisSession` keeps candidates, selection, choice, report and analyzerConfiguration for the milestone 4 overlay.
+- Progress covers stage 1 only, then indeterminate "Analyzing...".
+- Choosing a person is not implemented: an ambiguous scene is a dead end.
+- Idle timer stays disabled while importing/processing or while a Photos export is loading.
+- Backgrounding the app mid-run is UNHANDLED (no scenePhase handling, no auto-cancel); behaviour must be device-verified.
 
 ## Rules
 - Build and run tests after every change; fix failures before moving on.
@@ -45,10 +62,13 @@ xcodebuild test  -project SquatDepth.xcodeproj -scheme SquatDepth -destination '
 - Small focused commits, one feature at a time.
 - Keep analysis logic pure and UI-free so it is unit-testable.
 - Flag anything needing a real device (camera capture, performance).
+- Device-only, not yet verified: PhotosPicker export (large/HDR/iCloud videos, cancelling it); Files picker security-scoped URLs from iCloud Drive and `.movie` coverage; idle timer and background/return mid-run; responsiveness, memory and thermals on a 2-5 minute clip; nothing left in the app tmp folder after reset/cancel/failure/relaunch; VoiceOver (one element per rep, banner announcements); largest Dynamic Type; Reduce Motion and Differentiate Without Color; runtime effect of `.task`/`.onChange`/`.onAppear` (no test executes them; smoke tests only render); real rear-view, multi-person and corrupt/non-video files.
 - Ask before any hard-to-reverse architectural decision.
 
 ## Workflow per feature
 planner (tasks + acceptance criteria) -> tester (failing tests first) -> engineer implements -> tester runs full suite -> reviewer (pass/fail) -> user approves -> commit. Nothing merges to main without a reviewer pass. Agents live in `.claude/agents/`.
 
 ## Milestones
+Status: M3 code complete, pending device verification (verified only by package builds/tests and a simulator-target build; nothing run on a device or simulator).
+
 1 SquatAnalyzer + synthetic-data tests. 2 VideoProcessor + VisionPoseProvider on a fixture video (console). 3 Basic SwiftUI import/process/results. 4 Overlay playback. 5 Recording with framing guide + angle check. 6 Polish: errors, long-video perf, history.
