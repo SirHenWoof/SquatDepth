@@ -35,10 +35,26 @@ struct CopyLintTests {
         if let items = try? fm.contentsOfDirectory(at: views, includingPropertiesForKeys: nil) {
             files += items.filter { $0.pathExtension == "swift" }
         }
-        for name in ["ResultsFormatter.swift", "ResultsPresentation.swift"] {
+        for name in ["ResultsFormatter.swift", "ResultsPresentation.swift", "OverlayFormatter.swift", "OverlayPresentation.swift"] {
             files.append(sources.appendingPathComponent("Presentation/\(name)"))
         }
+        // Milestone 4: the overlay model carries no wording at all (strings come from OverlayFormatter / Copy).
+        let overlay = sources.appendingPathComponent("Overlay")
+        if let items = try? fm.contentsOfDirectory(at: overlay, includingPropertiesForKeys: nil) {
+            files += items.filter { $0.pathExtension == "swift" }
+        }
         return files
+    }
+
+    @Test func overlayFilesAreScanned() {
+        let names = Set(Self.filesToScan().map(\.lastPathComponent))
+        for name in ["OverlayFormatter.swift", "OverlayPresentation.swift", "OverlayGeometry.swift", "OverlayTimeline.swift",
+                     "OverlayTimelineBuilder.swift", "OverlayMarkerPolicy.swift"] {
+            #expect(names.contains(name), "\(name) must be in the lint scan")
+        }
+        for file in Self.filesToScan() where file.lastPathComponent.hasPrefix("Overlay") {
+            #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)")
+        }
     }
 
     @Test func scannerFlagsProseAndIgnoresNonProse() {

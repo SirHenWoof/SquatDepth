@@ -67,6 +67,22 @@ public enum Copy {
     public static let tierMedium = "Medium"
     public static let tierLow = "Low"
 
+    // Playback overlay (Milestone 4, D6-D8)
+    /// Neutral marker symbol for reps whose depth is not judged (front/rear view). Must differ from the
+    /// three verdict symbols above.
+    public static let symbolNotJudged = "circle"
+    /// Knee (depth) line label when `topOfKneeOffset == 0`: the line is the model's knee-joint centre.
+    public static let kneeLineJointLabel = "Knee joint (model)"
+    /// Knee (depth) line label when `topOfKneeOffset != 0` (the line is no longer the joint centre).
+    public static let kneeLineGenericLabel = "Knee reference line"
+    /// Hip line label.
+    public static let hipLineLabel = "Hip (approx. crease)"
+    /// Legend under the player (only true for the joint-centre line, i.e. `topOfKneeOffset == 0`).
+    public static let overlayLegend =
+        "The line marks the centre of the knee joint as the model sees it, not the top of the knee. Depth counts as met when the hip point drops below it."
+    /// Small chip on frames that have no measurement (hole frames).
+    public static let noMeasurementChip = "No measurement"
+
     /// "Knee angle: 92" + degree sign, or "Knee angle: n/a".
     public static func kneeAngle(_ degrees: Int?) -> String {
         guard let degrees else { return "Knee angle: \(notAvailable)" }

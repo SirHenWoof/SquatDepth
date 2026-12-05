@@ -54,4 +54,43 @@ struct AccessibilityContractTests {
             #expect(row.accessibilityLabel.hasPrefix(Copy.repLabel(row.repNumber) + ","))
         }
     }
+
+    // MARK: Overlay markers (Milestone 4, T7): markers are separate VoiceOver elements using these labels.
+
+    func overlay(_ reps: [RepResult], warnings: [AnalysisWarning] = []) -> OverlayPresentation {
+        let analysis = AnalysisResult(reps: reps, warnings: warnings, sideUsed: .left)
+        let timeline = OverlayTimeline(
+            frames: [], markers: OverlayMarkerPolicy.markers(for: analysis, spans: [:], timeOffset: 0),
+            verdictsSuppressed: warnings.contains(.frontViewSuspected))
+        return OverlayFormatter.present(timeline, topOfKneeOffset: 0)
+    }
+
+    @Test func everyMarkerHasRepVerdictAndBottomTimeInOrder() {
+        let p = overlay(mixedReps)
+        let rows = present(mixedReps).rows
+        #expect(p.markers.count == 6)
+        for (m, row) in zip(p.markers, rows) {
+            #expect(m.accessibilityLabel.hasPrefix(Copy.repLabel(m.repNumber) + ", "))
+            #expect(m.accessibilityLabel == "\(Copy.repLabel(m.repNumber)), \(row.verdictLabel), \(row.bottomTimeText)",
+                    "marker and row agree on verdict and bottom time (offset 0)")
+        }
+    }
+
+    @Test func suppressedMarkersSayNotJudgedAndNeverPassFailText() {
+        let p = overlay(mixedReps, warnings: [.frontViewSuspected])
+        #expect(p.markers.count == 6)
+        for m in p.markers {
+            #expect(m.accessibilityLabel.contains(Copy.depthNotJudged))
+            for text in Self.verdictTexts { #expect(!m.accessibilityLabel.contains(text), "leaks '\(text)'") }
+            for reason in [Copy.reasonLowConfidence, Copy.reasonNearKneeLine, Copy.reasonMissingData] {
+                #expect(!m.accessibilityLabel.contains(reason))
+            }
+        }
+    }
+
+    @Test func markerRepNumberIsNotAPrefixOfALargerNumber() {
+        let p = overlay(Array(repeating: Fixtures.rep(), count: 12))
+        #expect(p.markers.count == 12)
+        for m in p.markers { #expect(m.accessibilityLabel.hasPrefix(Copy.repLabel(m.repNumber) + ",")) }
+    }
 }
