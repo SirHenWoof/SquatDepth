@@ -121,15 +121,28 @@ struct TraceContentTests {
         #expect(trace.frames.filter { $0.time < 1.0 || $0.time > 2.3 }.allSatisfy { !$0.isHole })
     }
 
+    /// Depth-ever-below rule with a sustained dip: pass iff some run of consecutive qualifying frames
+    /// (non-hole, raw hip and knee confidence >= validConfidence) all at d >= band holds for
+    /// minDepthHoldFrames frames (at 30 fps that also meets minDepthHoldSeconds); fail iff the LARGEST
+    /// qualifying depthD is <= -band. Not the bottom frame's depthD any more. (Rewritten from the
+    /// bottom-frame version; on these clean fixtures both give the same verdict.)
     @Test(arguments: [0.4, -0.3, 0.0, 0.02, 0.8])
     func verdictAgreesWithTraceDepth(depth: Double) throws {
         let s = squat(depths: [depth])
         let (result, trace) = traced(s)
         let rep = try #require(result.reps.first)
-        let b = try #require(trace.frames.firstIndex { $0.time == rep.bottomTime })
-        let d = try #require(trace.frames[b].depthD)
-        let band = SquatAnalyzer().configuration.depthBand
-        let expected: DepthVerdict = d >= band ? .pass : (d <= -band ? .fail : .uncertain)
+        let c = SquatAnalyzer().configuration
+        func qualifies(_ f: FrameTrace) -> Bool {
+            f.repIndex == 0 && !f.isHole
+                && (f.hip?.confidence ?? 0) >= c.validConfidence && (f.knee?.confidence ?? 0) >= c.validConfidence
+        }
+        let d = try #require(trace.frames.filter(qualifies).compactMap(\.depthD).max())
+        var run = 0, longest = 0
+        for f in trace.frames {
+            run = qualifies(f) && (f.depthD ?? -1) >= c.depthBand ? run + 1 : 0
+            longest = max(longest, run)
+        }
+        let expected: DepthVerdict = longest >= c.minDepthHoldFrames ? .pass : (d <= -c.depthBand ? .fail : .uncertain)
         #expect(rep.verdict == expected)
     }
 

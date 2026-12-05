@@ -57,6 +57,17 @@ public struct SquatAnalyzer: Sendable {
         /// angle exactly at the cut-off. Default 120.
         public var maxRepKneeAngleDegrees: Double = 120
 
+        /// Depth-ever-below rule ("if the hip ever drops below the knee joint, that is depth"), sustained to
+        /// reject single-frame noise: a rep passes only if some run of CONSECUTIVE qualifying frames (in the
+        /// rep, not a hole, raw hip and knee valid) all with depth d >= `depthBand` has at least this many
+        /// frames. A frame-count floor guards high-noise low-rate clips where one frame spans 0.1 s. Default 3.
+        public var minDepthHoldFrames: Int = 3
+        /// Sustained-dip rule: that run must also last at least this long, measured as
+        /// (last frame time - first frame time) + the median analysed frame interval of the clip
+        /// (3 frames at 30 fps = 0.1 s), compared with a 1e-9 s tolerance. The time floor keeps the hold
+        /// frame-rate independent (60 fps needs 6 frames). Default 0.1.
+        public var minDepthHoldSeconds: TimeInterval = 0.1
+
         public init() {}
     }
 
@@ -176,6 +187,16 @@ public struct SquatAnalyzer: Sendable {
         }
         // Reach of a hole that could hide the true bottom: the smoothing kernel and the bottom window.
         let holeReach = max(c.bottomWindow, c.smoothingWindow) + 1e-9
+        // Median gap between analysed frames, once per clip: one frame's worth of duration in the
+        // sustained-dip rule (so N frames at rate r last N / r), robust to variable frame rate.
+        let medianInterval = Geometry.median(zip(times, times.dropFirst()).map { $1 - $0 }) ?? 0
+        // Per-frame depth d on frames that may decide depth; nil otherwise. A frame qualifies only if it
+        // is not a hole and its RAW hip and knee were validly detected, so gap-filled or weak frames
+        // (whose smoothed values are partly invented) never decide.
+        func qualifyingDepth(_ i: Int) -> Double? {
+            guard t.hip.valid[i], t.knee.valid[i], holePrefix[i + 1] == holePrefix[i] else { return nil }
+            return (Self.kneeReferenceY(smoothedKneeY: kneeY[i], thighLength: thigh, configuration: c) - hipY[i]) / thigh
+        }
 
         var reps: [RepResult] = []
         // Segments that survive the knee-bend rule; only these reach the trace, so dropped reps
@@ -204,21 +225,19 @@ public struct SquatAnalyzer: Sendable {
 
             let measurable = [hipX[b], hipY[b], kneeX[b], kneeY[b], ankleX[b], ankleY[b]].allSatisfy(\.isFinite)
             var angle: Double?
-            var verdict = DepthVerdict.uncertain
             if measurable {
                 angle = Geometry.angleDegrees(vertex: (kneeX[b], kneeY[b]), a: (hipX[b], hipY[b]), b: (ankleX[b], ankleY[b]))
-                // d > 0: hip below the depth line (y up, so below = smaller y).
-                let d = (Self.kneeReferenceY(smoothedKneeY: kneeY[b], thighLength: thigh, configuration: c) - hipY[b]) / thigh
-                if d >= c.depthBand { verdict = .pass } else if d <= -c.depthBand { verdict = .fail }
             }
             if let a = angle, a > c.maxRepKneeAngleDegrees { continue }
+            let depth = depthBasis(rLo..<rHi, times: times, medianInterval: medianInterval, depthAt: qualifyingDepth)
+            var verdict = depth.verdict
             if !measurable || nearHole || seg.truncated || validFraction < c.minValidFraction || confidence < c.minRepConfidence {
                 verdict = .uncertain
             }
             keptSegments.append(seg)
             reps.append(RepResult(
                 verdict: verdict, minHipKneeAnkleAngleDegrees: angle, bottomTime: bt,
-                duration: max(0, seg.endTime - seg.startTime), confidence: confidence))
+                duration: max(0, seg.endTime - seg.startTime), confidence: confidence, depthTime: depth.time))
         }
         let result = AnalysisResult(reps: reps, warnings: warnings, sideUsed: side)
         guard recordTrace else { return (result, nil) }
@@ -227,6 +246,36 @@ public struct SquatAnalyzer: Sendable {
             hipY: hipY, kneeY: kneeY, ankleY: ankleY, hipX: hipX, kneeX: kneeX, ankleX: ankleX,
             usable: usable, segments: keptSegments, front: front)
         return (result, trace)
+    }
+
+    /// Depth verdict of one rep from its frames alone, before any uncertainty gate. Single linear pass.
+    ///
+    /// d > 0 means the hip is below the depth line (y up). `depthAt` returns d for a qualifying frame and
+    /// nil otherwise. A sustained run is a maximal stretch of consecutive frames that all qualify with
+    /// d >= `depthBand`; pass iff some run has >= `minDepthHoldFrames` frames and lasts
+    /// (last - first) + `medianInterval` >= `minDepthHoldSeconds`. Otherwise fail iff the largest
+    /// qualifying d is <= -`depthBand`, else uncertain (including when nothing qualifies).
+    /// - Returns: The verdict and the decisive time: the first frame of the earliest qualifying run on
+    ///   pass, else the deepest qualifying frame (earliest on ties); nil when no frame qualifies.
+    func depthBasis(_ span: Range<Int>, times: [Double], medianInterval: Double, depthAt: (Int) -> Double?)
+        -> (verdict: DepthVerdict, time: TimeInterval?) {
+        let c = configuration
+        var best: (d: Double, index: Int)?
+        var runStart: Int?
+        for i in span {
+            guard let d = depthAt(i) else { runStart = nil; continue }
+            if best.map({ d > $0.d }) ?? true { best = (d, i) }
+            guard d >= c.depthBand else { runStart = nil; continue }
+            let s = runStart ?? i
+            runStart = s
+            // Checked as the run grows, so the first frame to satisfy both thresholds ends the scan
+            // with the earliest run; a run's length and duration only grow, so this equals checking at its end.
+            if i - s + 1 >= c.minDepthHoldFrames, times[i] - times[s] + medianInterval >= c.minDepthHoldSeconds - 1e-9 {
+                return (.pass, times[s])
+            }
+        }
+        guard let best else { return (.uncertain, nil) }
+        return (best.d <= -c.depthBand ? .fail : .uncertain, times[best.index])
     }
 
     /// Sorts by time, drops non-finite times, and collapses duplicate timestamps (keeping the

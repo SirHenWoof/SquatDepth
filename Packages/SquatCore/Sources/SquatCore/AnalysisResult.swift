@@ -21,6 +21,14 @@ public struct RepResult: Sendable, Equatable {
     public var duration: TimeInterval
     /// Overall confidence in 0...1.
     public var confidence: Double
+    /// Time (seconds) of the decisive depth frame, chosen by the depth basis BEFORE uncertainty gates:
+    /// - depth basis pass (some sustained run of qualifying frames with d >= `depthBand` meets
+    ///   `minDepthHoldFrames` and `minDepthHoldSeconds`): the FIRST frame of the earliest such run;
+    /// - otherwise: the qualifying frame with the largest d (earliest on ties);
+    /// - nil when no frame of the rep qualifies (not a hole, raw hip and knee valid: finite and confidence >= `validConfidence`).
+    /// Still set when a gate (confidence, holes near the bottom, truncation...) forces `uncertain`.
+    /// May differ from `bottomTime` (the lowest-hip frame).
+    public var depthTime: TimeInterval?
 
     /// Creates a rep result.
     /// - Parameters:
@@ -29,18 +37,21 @@ public struct RepResult: Sendable, Equatable {
     ///   - bottomTime: Time of the bottom position in seconds.
     ///   - duration: Rep duration in seconds.
     ///   - confidence: Overall confidence in 0...1.
+    ///   - depthTime: Time of the decisive depth frame, or nil if no frame qualified.
     public init(
         verdict: DepthVerdict,
         minHipKneeAnkleAngleDegrees: Double?,
         bottomTime: TimeInterval,
         duration: TimeInterval,
-        confidence: Double
+        confidence: Double,
+        depthTime: TimeInterval? = nil
     ) {
         self.verdict = verdict
         self.minHipKneeAnkleAngleDegrees = minHipKneeAnkleAngleDegrees
         self.bottomTime = bottomTime
         self.duration = duration
         self.confidence = confidence
+        self.depthTime = depthTime
     }
 }
 
