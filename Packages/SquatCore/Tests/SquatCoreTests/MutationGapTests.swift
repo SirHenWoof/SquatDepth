@@ -29,12 +29,17 @@ struct MutationGapTests {
     }
 
     /// Confidence above validConfidence but below minRepConfidence/minOverallConfidence.
-    @Test func dimButValidKeypointsAreUncertainAndWarn() {
+    /// CHANGED (pass-basis confidence rule): depth 0.25 was uncertain; every frame is validly seen, so the
+    /// sustained dip is a pass basis and passes. Fail-basis twin (-0.2) stays uncertain. Both still warn.
+    @Test(arguments: [(0.25, DepthVerdict.pass), (-0.2, .uncertain)])
+    func dimButValidKeypointsWarn(depth: Double, verdict: DepthVerdict) {
         var s = SyntheticSquat()
+        s.depths = [depth]
         s.confidence = 0.4
         let r = run(s)
         #expect(r.reps.count == 1)
-        #expect(r.reps.first?.verdict == .uncertain)
+        #expect((r.reps.first?.confidence ?? 1) < 0.5, "confidence is still reported low")
+        #expect(r.reps.first?.verdict == verdict, "depth \(depth)")
         #expect(r.warnings.contains(.lowOverallConfidence))
     }
 
@@ -59,15 +64,20 @@ struct MutationGapTests {
     }
 
     /// Only the bottom frame is bright; its neighbours inside bottomWindow are dim.
-    @Test func dimFramesAroundBottomLowerConfidence() {
+    /// CHANGED (pass-basis confidence rule): depth 0.25 was uncertain; 0.35 >= validConfidence so the dip is
+    /// a pass basis and now passes, with confidence still < 0.5. Fail-basis twin (-0.2) stays uncertain.
+    @Test(arguments: [(0.25, DepthVerdict.pass), (-0.2, .uncertain)])
+    func dimFramesAroundBottomLowerConfidence(depth: Double, verdict: DepthVerdict) {
         var s = SyntheticSquat()
+        s.depths = [depth]
         s.dropouts = [
             .init(joints: Set(SyntheticSquat.generatedJoints), range: 2.3...2.49, mode: .lowConfidence(0.35)),
             .init(joints: Set(SyntheticSquat.generatedJoints), range: 2.51...2.7, mode: .lowConfidence(0.35)),
         ]
         let r = run(s)
         #expect(r.reps.count == 1)
-        #expect(r.reps.first?.verdict == .uncertain)
+        #expect((r.reps.first?.confidence ?? 1) < 0.5, "the dim neighbours lower the reported confidence")
+        #expect(r.reps.first?.verdict == verdict, "depth \(depth)")
     }
 
     /// Shoulder/hip separation about 0.75 thigh lengths: front-on (> 0.5) but below a doubled ratio.

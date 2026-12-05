@@ -19,14 +19,14 @@ public struct RepResult: Sendable, Equatable {
     public var bottomTime: TimeInterval
     /// Rep duration in seconds (start of descent to end of ascent).
     public var duration: TimeInterval
-    /// Overall confidence in 0...1.
+    /// Overall confidence in 0...1. A sustained-pass rep may carry a confidence below `minRepConfidence`.
     public var confidence: Double
     /// Time (seconds) of the decisive depth frame, chosen by the depth basis BEFORE uncertainty gates:
     /// - depth basis pass (some sustained run of qualifying frames with d >= `depthBand` meets
     ///   `minDepthHoldFrames` and `minDepthHoldSeconds`): the FIRST frame of the earliest such run;
     /// - otherwise: the qualifying frame with the largest d (earliest on ties);
     /// - nil when no frame of the rep qualifies (not a hole, raw hip and knee valid: finite and confidence >= `validConfidence`).
-    /// Still set when a gate (confidence, holes near the bottom, truncation of a non-pass rep...) forces `uncertain`.
+    /// Still set when a gate (confidence or truncation on a non-pass basis, holes near the bottom, low valid fraction...) forces `uncertain`.
     /// May differ from `bottomTime` (the lowest-hip frame).
     public var depthTime: TimeInterval?
 

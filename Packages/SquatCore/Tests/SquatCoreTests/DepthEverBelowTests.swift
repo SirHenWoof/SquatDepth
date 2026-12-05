@@ -14,9 +14,10 @@ import Testing
 //   medianInterval is the median gap between consecutive analysed (sorted, de-duplicated) frames of the
 //   whole clip (3 frames at 30 fps = 0.1 s). Else FAIL iff max qualifying d <= -depthBand. Else UNCERTAIN
 //   (brief 1-2 frame dips, best depth inside the band, no qualifying frame).
-// - Every existing uncertainty gate still forces uncertain (rep confidence, valid fraction, hole within the
-//   reach of the LOWEST-HIP bottom (kept even when the decisive frames are elsewhere), unmeasurable
-//   bottom). Truncation forces uncertain only when the basis is not pass (see TruncatedDepthTests).
+// - Every existing uncertainty gate still forces uncertain (valid fraction, hole within the reach of the
+//   LOWEST-HIP bottom (kept even when the decisive frames are elsewhere), unmeasurable bottom).
+//   Truncation forces uncertain only when the basis is not pass (see TruncatedDepthTests). Rep confidence
+//   (minRepConfidence) forces uncertain only when the basis is not pass (see PassBasisConfidenceGateTests).
 // - depthTime (from the depth basis, BEFORE gates): basis pass -> time of the FIRST frame of the earliest
 //   run that meets both thresholds; otherwise -> time of the max-d qualifying frame (earliest on ties);
 //   nil iff no frame qualifies.
@@ -385,28 +386,41 @@ struct DepthUncertaintyRulesTests {
         }
     }
 
-    @Test func lowConfidenceAtBottomForcesUncertain() throws {
+    /// CHANGED (pass-basis confidence rule): was uncertain. The basis is pass (the bright 1.6-2.2 s stretch),
+    /// so the dim bottom window no longer blocks it. The reported confidence is unchanged (< 0.5).
+    @Test func lowConfidenceAtBottomWithPassBasisPasses() throws {
         let run = analyze(Self.dimBottom())
         try #require(run.result.reps.count == 1)
         let rep = run.result.reps[0]
         #expect(rep.confidence < run.configuration.minRepConfidence, "fixture: confidence \(rep.confidence)")
         let ref = try #require(reference(run, rep: 0))
         #expect(ref.d >= run.configuration.depthBand, "fixture: dMax \(ref.d) past the band")
-        #expect(rep.verdict == .uncertain)
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(rep.verdict == .pass)
     }
 
-    @Test func lowConfidenceEverywhereForcesUncertain() throws {
+    /// CHANGED (pass-basis confidence rule): was uncertain for depth 0.4. Every joint at 0.4 everywhere is
+    /// still >= validConfidence, so every dip frame qualifies and the deep rep's basis is pass -> pass.
+    /// Twins: the same dim set with a fail basis (-0.2) or a band basis (0.0) stays uncertain.
+    @Test(arguments: [(0.4, DepthVerdict.pass, DepthVerdict.pass), (-0.2, .fail, .uncertain), (0.0, .uncertain, .uncertain)])
+    func lowConfidenceEverywhere(depth: Double, basis: DepthVerdict, verdict: DepthVerdict) throws {
         var s = SyntheticSquat()
-        s.depths = [0.4]
+        s.depths = [depth]
         s.confidence = 0.4
-        let rep = try #require(analyze(s).result.reps.first)
-        #expect(rep.verdict == .uncertain)
+        let run = analyze(s)
+        let rep = try #require(run.result.reps.first)
+        #expect(rep.confidence < run.configuration.minRepConfidence, "fixture: confidence \(rep.confidence)")
+        #expect(expected(run, rep: 0).verdict == basis, "fixture: basis (depth \(depth))")
+        #expect(rep.verdict == verdict, "depth \(depth)")
     }
 
     /// Contract choice (flagged): depthTime still reports the measured decisive frame when a gate forces
-    /// uncertain. 0.35 >= validConfidence, so the dim frames still qualify.
+    /// uncertain. CHANGED fixture: the dim bottom no longer forces uncertain on a pass basis, so a hole
+    /// next to the lowest hip (all joints missing 2.7-3.0 s) is the gate here.
     @Test func depthTimeIsReportedEvenWhenForcedUncertain() throws {
-        let run = analyze(Self.dimBottom())
+        let run = analyze(OffBottom.frames(gap: 0.05) { _, t, kps in
+            if (2.7...3.0).contains(t) { kps = [:] }
+        })
         let rep = try #require(run.result.reps.first)
         #expect(rep.verdict == .uncertain)
         let dt = try #require(rep.depthTime)
@@ -765,7 +779,7 @@ struct DepthSustainedDipTests {
 // Rule under test (user-approved): "if the hip was clearly seen below the knee, that is depth, however the
 // clip starts or ends". `RepSegment.truncated` forces uncertain ONLY when the depth basis is NOT pass.
 // - truncated + basis pass: pass, provided every other gate clears (measurable bottom, no hole near the
-//   bottom, validFraction >= minValidFraction, confidence >= minRepConfidence).
+//   bottom, validFraction >= minValidFraction). Rep confidence no longer gates a pass basis.
 // - truncated + basis fail or uncertain: uncertain (the clip may have missed the deepest part).
 // - Unchanged: depthTime, bottomTime, angle, duration, the knee-bend rule, the trace, Segmentation spans.
 // Every test asserts the rep really is truncated via `SegmentationReplay` (the analyzer's own inputs).
@@ -943,21 +957,28 @@ struct TruncatedDepthTests {
         #expect(run.result.reps[0].verdict == verdict, "\(count) frames at \(rate) fps")
     }
 
-    // MARK: Other gates still force uncertain on a truncated pass-basis rep
+    // MARK: Low rep confidence on a truncated rep (pass-basis confidence rule)
 
-    /// Bottom window dimmed to 0.35 (valid, but rep confidence < minRepConfidence).
-    @Test func truncatedDeepRepWithLowConfidenceStaysUncertain() throws {
-        let frames = Cut.offBottom(gap: 0.05) { _, t, kps in
+    /// CHANGED (pass-basis confidence rule; was truncatedDeepRepWithLowConfidenceStaysUncertain): bottom
+    /// window dimmed to 0.35 (valid, rep confidence < minRepConfidence), basis pass, truncated -> pass.
+    /// Twin: the same cut and dimming with a fail basis (gap -0.05) stays uncertain.
+    @Test(arguments: [(0.05, DepthVerdict.pass, DepthVerdict.pass), (-0.05, .fail, .uncertain)])
+    func truncatedDeepRepWithLowConfidence(gap: Double, basis: DepthVerdict, verdict: DepthVerdict) throws {
+        let frames = Cut.offBottom(gap: gap) { _, t, kps in
             guard (2.4...2.8).contains(t) else { return }
             for j in kps.keys { kps[j]!.confidence = 0.35 }
         }
         let (run, truncated) = analyzeCut(frames)
         try #require(run.result.reps.count == 1)
-        #expect(truncated == [true], "fixture: truncated")
-        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
-        #expect(run.result.reps[0].confidence < run.configuration.minRepConfidence, "fixture: confidence gate bites")
-        #expect(run.result.reps[0].verdict == .uncertain)
+        #expect(truncated == [true], "fixture: truncated (gap \(gap))")
+        #expect(expected(run, rep: 0).verdict == basis, "fixture: depth basis (gap \(gap))")
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction, "fixture: valid fraction ok")
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: no holes")
+        #expect(run.result.reps[0].confidence < run.configuration.minRepConfidence, "fixture: confidence below the gate")
+        #expect(run.result.reps[0].verdict == verdict, "gap \(gap)")
     }
+
+    // MARK: Other gates still force uncertain on a truncated pass-basis rep
 
     /// Only the ankle is weak (0.1) on every third rep frame: interpolated (no holes), hip and knee
     /// still qualify, rep confidence stays >= 0.5, but validFraction is about 2/3 < 0.7.
@@ -1031,5 +1052,215 @@ struct TruncatedDepthTests {
         #expect(truncated == [true], "fixture: truncated")
         #expect(expected(run, rep: 0).verdict == .fail, "fixture: depth basis is fail")
         #expect(run.result.reps[0].verdict == .uncertain)
+    }
+}
+
+// MARK: - Pass-basis confidence rule
+
+// Rule under test (user-approved: "the lines show the hip below the knee, that is depth"):
+// - `confidence < minRepConfidence` (confidence = min(windowConfidence, validFraction), windowConfidence =
+//   mean joint confidence around the lowest-hip bottom) forces uncertain ONLY when the depth basis is NOT
+//   pass. A pass basis is a sustained run of frames each individually seen (raw hip and knee valid at
+//   >= validConfidence, not holes), so a dim bottom window no longer blocks it.
+// - Still forcing uncertain on a pass basis, exactly as before: validFraction < minValidFraction (its own
+//   check), an unmeasurable bottom, and a hole near the lowest-hip bottom.
+// - Unchanged: the reported `confidence` value, depthTime, bottomTime, angle, duration, spans, the
+//   knee-bend rule, the trace, and the truncation rule (truncated blocks only a non-pass basis).
+
+private enum DimBottom {
+    /// The bottom window (lowest hip 2.6 s +- bottomWindow 0.15 s) with margin.
+    static let window: ClosedRange<Double> = 2.4...2.8
+
+    /// OffBottom (decisive stretch 1.6-2.2 s at 0.9) with every joint in `window` set to `level`.
+    static func frames(gap: Double, level: Double, end: Double = 5,
+                       edit: (_ index: Int, _ time: Double, _ kps: inout [Joint: Keypoint]) -> Void = { _, _, _ in }) -> [PoseFrame] {
+        OffBottom.frames(gap: gap, end: end) { i, t, kps in
+            if window.contains(t) { for j in kps.keys { kps[j]!.confidence = level } }
+            edit(i, t, &kps)
+        }
+    }
+
+    /// Same analyzer with the confidence gate disabled: what the rep looks like when only the other gates apply.
+    static func relaxed(_ c: SquatAnalyzer.Configuration = .init()) -> SquatAnalyzer.Configuration {
+        var r = c
+        r.minRepConfidence = 0
+        return r
+    }
+}
+
+@Suite("Pass-basis confidence rule")
+struct PassBasisConfidenceGateTests {
+    // MARK: (1) Pass basis + low window confidence -> pass
+
+    @Test(arguments: [0.35, 0.40, 0.45])
+    func passBasisWithDimBottomPasses(level: Double) throws {
+        let frames = DimBottom.frames(gap: 0.05, level: level)
+        let run = analyze(frames)
+        try #require(run.result.reps.count == 1, "level \(level)")
+        let rep = run.result.reps[0]
+        let c = run.configuration
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass (level \(level))")
+        #expect(validFraction(run, rep: 0) >= c.minValidFraction, "fixture: valid fraction ok")
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: no holes")
+        #expect(OffBottom.bottom.contains(rep.bottomTime), "fixture: bottom on the lowest hip, inside the dim window")
+        // The reported confidence is still computed and still low.
+        #expect(rep.confidence < c.minRepConfidence, "confidence \(rep.confidence) must stay < 0.5 (level \(level))")
+        #expect(rep.confidence > 0)
+        #expect(rep.verdict == .pass, "level \(level)")
+        // Only the gate moved: identical to a run with the confidence gate off (confidence, depthTime, all).
+        let other = analyze(frames, DimBottom.relaxed())
+        #expect(other.result == run.result, "level \(level): result equals the confidence-gate-off twin")
+        #expect(other.trace.frames == run.trace.frames, "trace unchanged")
+        #expect(rep.depthTime == expected(run, rep: 0).depthTime, "depthTime: first frame of the sustained run")
+    }
+
+    /// IMG_5296 shape: the knee drops out right at the lowest point (missing 2.52-2.62 s, short enough to
+    /// be interpolated, so no hole), the rest of the bottom window is dim (0.4), but the hip and knee are
+    /// both seen below the knee line through the 1.6-2.2 s stretch.
+    @Test func kneeDropoutAtLowestPointWithSustainedDipPasses() throws {
+        let run = analyze(DimBottom.frames(gap: 0.05, level: 0.4) { _, t, kps in
+            if (2.52...2.62).contains(t) { kps[.leftKnee] = nil }
+        })
+        try #require(run.result.reps.count == 1)
+        let rep = run.result.reps[0]
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: the knee gap is interpolated, not a hole")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction, "fixture: valid fraction ok")
+        #expect(rep.confidence < run.configuration.minRepConfidence, "fixture: confidence \(rep.confidence)")
+        #expect(rep.verdict == .pass)
+    }
+
+    // MARK: (2), (3) Same dimming with a fail or uncertain basis -> uncertain
+
+    /// gap -0.05: hip above the knee throughout (fail basis). gap 0: stretch at the knee (band, uncertain basis).
+    /// Control: undimmed, the fail basis really is a fail, so the confidence gate is what turns it uncertain.
+    @Test(arguments: [(-0.05, DepthVerdict.fail), (0.0, .uncertain), (0.004, .uncertain), (-0.004, .uncertain)])
+    func nonPassBasisWithDimBottomStaysUncertain(gap: Double, basis: DepthVerdict) throws {
+        let run = analyze(DimBottom.frames(gap: gap, level: 0.4))
+        try #require(run.result.reps.count == 1, "gap \(gap)")
+        let rep = run.result.reps[0]
+        #expect(expected(run, rep: 0).verdict == basis, "fixture: basis (gap \(gap))")
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction, "fixture: valid fraction ok")
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: no holes")
+        #expect(rep.confidence < run.configuration.minRepConfidence, "fixture: confidence \(rep.confidence)")
+        #expect(rep.verdict == .uncertain, "gap \(gap)")
+        let control = analyze(OffBottom.frames(gap: gap))
+        #expect(control.result.reps.map(\.verdict) == [basis], "control: undimmed gives the basis (gap \(gap))")
+    }
+
+    /// Brief dip (2 frames, uncertain basis) and the no-dip band fixture, both with a dim bottom.
+    @Test(arguments: [0, 1, 2])
+    func briefDipWithDimBottomStaysUncertain(count: Int) throws {
+        let frames = Dip.frames(count: count) { _, _ in }.map { f -> PoseFrame in
+            guard DimBottom.window.contains(f.time) else { return f }
+            return PoseFrame(time: f.time, keypoints: f.keypoints.mapValues { Keypoint(x: $0.x, y: $0.y, confidence: 0.4) })
+        }
+        let run = analyze(frames, Dip.unsmoothed)
+        try #require(run.result.reps.count == 1)
+        #expect(expected(run, rep: 0).verdict == .uncertain, "fixture: basis uncertain (\(count) frames)")
+        #expect(run.result.reps[0].confidence < Dip.unsmoothed.minRepConfidence)
+        #expect(run.result.reps[0].verdict == .uncertain, "\(count) frames")
+    }
+
+    // MARK: (4) Dip frames below validConfidence never form a qualifying run
+
+    /// Dip fixture (5 frames, hip 0.05 below the knee at 1.8 s; elsewhere the stretch sits exactly at the
+    /// knee) with the dip frames' hip and knee at `dipLevel` and the bottom window dim (0.4). Below 0.3 the
+    /// dip frames do not qualify (they are gap-filled, 5 frames < maxInterpolationGap, no holes), so nothing
+    /// is past the band and the basis is uncertain. At or above 0.3 the dip is a pass basis and passes.
+    @Test(arguments: [(0.1, DepthVerdict.uncertain), (0.25, .uncertain), (0.29, .uncertain), (0.3, .pass), (0.35, .pass)])
+    func dipBelowValidConfidenceDoesNotQualify(dipLevel: Double, verdict: DepthVerdict) throws {
+        let frames = Dip.frames(count: 5) { _, kps in
+            kps[.leftHip]!.confidence = dipLevel
+            kps[.leftKnee]!.confidence = dipLevel
+        }.map { f -> PoseFrame in
+            guard DimBottom.window.contains(f.time) else { return f }
+            return PoseFrame(time: f.time, keypoints: f.keypoints.mapValues { Keypoint(x: $0.x, y: $0.y, confidence: 0.4) })
+        }
+        let c = Dip.unsmoothed
+        let run = analyze(frames, c)
+        try #require(run.result.reps.count == 1, "dip level \(dipLevel)")
+        let rep = run.result.reps[0]
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: no holes (dip level \(dipLevel))")
+        #expect(rep.confidence < c.minRepConfidence, "fixture: confidence \(rep.confidence)")
+        #expect(expected(run, rep: 0).verdict == verdict, "fixture: basis (dip level \(dipLevel))")
+        if verdict == .uncertain {
+            #expect(sustainedRuns(run, rep: 0).isEmpty, "fixture: no qualifying run (dip level \(dipLevel))")
+        }
+        #expect(rep.verdict == verdict, "dip level \(dipLevel)")
+    }
+
+    // MARK: (5) validFraction < minValidFraction still forces uncertain on a pass basis
+
+    /// The ankle (not hip or knee, so the stretch still qualifies) is weak (0.1, interpolated, no holes) on
+    /// some rep frames 0.9-3.6 s; a long standing tail keeps side coverage up.
+    /// - every 3rd frame: validFraction about 2/3 (>= 0.5, so the confidence gate could not bite even before).
+    /// - 2 of every 3 frames: validFraction about 1/3, so confidence = min(window, validFraction) < 0.5 too;
+    ///   with the confidence gate off on a pass basis, only the separate validFraction check makes it uncertain.
+    /// `dim` also dims the bottom window. Control: with minValidFraction 0 the same rep passes.
+    @Test(arguments: [(1, false), (1, true), (2, false), (2, true)])
+    func passBasisWithLowValidFractionStaysUncertain(weakPerThree: Int, dim: Bool) throws {
+        let frames = DimBottom.frames(gap: 0.05, level: dim ? 0.4 : 0.9, end: 8) { i, t, kps in
+            guard (0.9...3.6).contains(t), i % 3 < weakPerThree else { return }
+            kps[.leftAnkle]!.confidence = 0.1
+        }
+        let run = analyze(frames)
+        try #require(run.result.reps.count == 1)
+        let rep = run.result.reps[0]
+        let c = run.configuration
+        let vf = validFraction(run, rep: 0)
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(!run.trace.frames.contains { $0.isHole }, "fixture: no holes")
+        #expect(vf < c.minValidFraction, "fixture: valid fraction \(vf)")
+        if weakPerThree == 2 { #expect(rep.confidence < c.minRepConfidence, "fixture: confidence \(rep.confidence) < 0.5") }
+        if weakPerThree == 1, !dim { #expect(rep.confidence >= c.minRepConfidence, "fixture: confidence \(rep.confidence)") }
+        #expect(rep.verdict == .uncertain, "\(weakPerThree)/3 weak, dim \(dim)")
+
+        var noVF = c
+        noVF.minValidFraction = 0
+        let control = analyze(frames, noVF)
+        #expect(control.result.reps.map(\.verdict) == [.pass], "control: only validFraction blocks (\(weakPerThree)/3, dim \(dim))")
+    }
+
+    // MARK: (6) A hole near the bottom still forces uncertain on a pass basis
+
+    /// All joints missing 2.7-3.0 s (holes 0.1 s after the lowest hip); the dim window before it.
+    @Test(arguments: [0.4, 0.9])
+    func passBasisWithHoleNearBottomStaysUncertain(level: Double) throws {
+        let run = analyze(DimBottom.frames(gap: 0.05, level: level) { _, t, kps in
+            if (2.7...3.0).contains(t) { kps = [:] }
+        })
+        try #require(run.result.reps.count == 1)
+        let rep = run.result.reps[0]
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(run.trace.frames.contains { $0.isHole && $0.repIndex == 0 }, "fixture: holes in the rep")
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction, "fixture: valid fraction ok (\(level))")
+        #expect(rep.verdict == .uncertain, "level \(level)")
+        #expect(rep.depthTime == expected(run, rep: 0).depthTime)
+    }
+
+    // MARK: (7) Truncated + low confidence + pass basis -> pass (see TruncatedDepthTests twin)
+
+    @Test func truncatedDimBottomPassBasisPasses() throws {
+        let frames = DimBottom.frames(gap: 0.05, level: 0.4).filter { $0.time >= Cut.startTime - 1e-9 }
+        let (run, truncated) = analyzeCut(frames)
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict == .pass, "fixture: depth basis is pass")
+        #expect(validFraction(run, rep: 0) >= run.configuration.minValidFraction)
+        let rep = run.result.reps[0]
+        #expect(rep.confidence < run.configuration.minRepConfidence, "fixture: confidence \(rep.confidence)")
+        #expect(rep.verdict == .pass)
+    }
+
+    /// Truncated, dim, uncertain basis (band) and fail basis (bottom outside the clip): both uncertain.
+    @Test(arguments: [0.0, -0.05])
+    func truncatedDimBottomNonPassBasisStaysUncertain(gap: Double) throws {
+        let frames = DimBottom.frames(gap: gap, level: 0.4).filter { $0.time >= Cut.startTime - 1e-9 }
+        let (run, truncated) = analyzeCut(frames)
+        try #require(run.result.reps.count == 1)
+        #expect(truncated == [true], "fixture: truncated")
+        #expect(expected(run, rep: 0).verdict != .pass, "fixture: non-pass basis (gap \(gap))")
+        #expect(run.result.reps[0].verdict == .uncertain, "gap \(gap)")
     }
 }

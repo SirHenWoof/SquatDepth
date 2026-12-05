@@ -32,7 +32,10 @@ public struct SquatAnalyzer: Sendable {
         public var phaseFraction: Double = 0.10
         /// Minimum seconds between reps. Default 0.3.
         public var minRepSeparation: TimeInterval = 0.3
-        /// Reps with confidence below this are `uncertain`. Default 0.5.
+        /// Reps with confidence below this are `uncertain`, unless the depth basis is a sustained pass:
+        /// every frame of that dip already had the hip and knee individually detected
+        /// (>= `validConfidence`), so a dim window around the lowest point does not override what was
+        /// seen. Fail and uncertain bases are still gated. Default 0.5.
         public var minRepConfidence: Double = 0.5
         /// Minimum fraction of frames inside a rep with hip, knee and ankle all valid; below it the rep is `uncertain`. Default 0.7.
         public var minValidFraction: Double = 0.7
@@ -85,7 +88,7 @@ public struct SquatAnalyzer: Sendable {
     /// - Parameters:
     ///   - frames: Pose frames (any order; may be variable-rate).
     ///   - imageAspectRatio: Image width / height; x is scaled by this in all angle/length math.
-    /// - Returns: Reps, warnings and side used. Low-confidence or missing data yields `uncertain`, never a guess.
+    /// - Returns: Reps, warnings and side used. Missing data, holes near the bottom or a low valid fraction always yield `uncertain`; low rep confidence or truncation does so only when the rep has no sustained pass. Never a guess.
     public func analyze(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double) -> AnalysisResult {
         analyzeCore(frames: inputFrames, imageAspectRatio: aspect, recordTrace: false).result
     }
@@ -233,9 +236,14 @@ public struct SquatAnalyzer: Sendable {
             var verdict = depth.verdict
             // A cut-off clip may have missed the deepest part, so it cannot support a fail or an
             // uncertain basis. A sustained hip-below-knee dip that WAS seen is depth however the clip
-            // starts or ends, so truncation does not block a pass (the other gates still do).
-            let cutOff = seg.truncated && depth.verdict != .pass
-            if !measurable || nearHole || cutOff || validFraction < c.minValidFraction || confidence < c.minRepConfidence {
+            // starts or ends, so truncation does not block a pass. Likewise the rep-confidence gate
+            // (mean joint confidence around the lowest point) only blocks a non-pass basis: each frame
+            // of a sustained dip was individually seen. Holes, measurability and valid fraction still
+            // gate every verdict.
+            let passSeen = depth.verdict == .pass
+            let cutOff = seg.truncated && !passSeen
+            let lowConfidence = !passSeen && confidence < c.minRepConfidence
+            if !measurable || nearHole || cutOff || validFraction < c.minValidFraction || lowConfidence {
                 verdict = .uncertain
             }
             keptSegments.append(seg)
