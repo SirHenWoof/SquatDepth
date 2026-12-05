@@ -37,7 +37,8 @@ public enum ResultsFormatter {
     ) -> ResultsPresentation {
         let frontView = analysis.warnings.contains(.frontViewSuspected)
         let rows = analysis.reps.enumerated().map { index, rep in
-            row(for: rep, number: index + 1, suppressVerdict: frontView, minRepConfidence: minRepConfidence)
+            row(for: rep, number: index + 1, viewCaveat: frontView ? Copy.viewCaveat : nil,
+                minRepConfidence: minRepConfidence)
         }
 
         var banners: [ResultsPresentation.Banner] = []
@@ -56,8 +57,6 @@ public enum ResultsFormatter {
         let summary: String
         if analysis.reps.isEmpty {
             summary = Copy.noSquatsSummary
-        } else if frontView {
-            summary = Copy.depthNotMeasurableSummary
         } else {
             func count(_ verdict: DepthVerdict) -> Int { analysis.reps.filter { $0.verdict == verdict }.count }
             summary = Copy.summary(
@@ -80,20 +79,21 @@ public enum ResultsFormatter {
 
     // MARK: Rows
 
+    /// Front/rear view (`viewCaveat != nil`): the row is the side-view row (real verdict, reason and
+    /// confidence as measured) plus the caveat, which VoiceOver reads right after the verdict.
     private static func row(
-        for rep: RepResult, number: Int, suppressVerdict: Bool, minRepConfidence: Double
+        for rep: RepResult, number: Int, viewCaveat: String?, minRepConfidence: Double
     ) -> ResultsPresentation.RepRow {
         let verdictLabel: String
-        let symbol: String?
-        switch (suppressVerdict, rep.verdict) {
-        case (true, _): (verdictLabel, symbol) = (Copy.depthNotJudged, nil)
-        case (false, .pass): (verdictLabel, symbol) = (Copy.verdictPass, Copy.symbolPass)
-        case (false, .fail): (verdictLabel, symbol) = (Copy.verdictFail, Copy.symbolFail)
-        case (false, .uncertain): (verdictLabel, symbol) = (Copy.verdictUncertain, Copy.symbolUncertain)
+        let symbol: String
+        switch rep.verdict {
+        case .pass: (verdictLabel, symbol) = (Copy.verdictPass, Copy.symbolPass)
+        case .fail: (verdictLabel, symbol) = (Copy.verdictFail, Copy.symbolFail)
+        case .uncertain: (verdictLabel, symbol) = (Copy.verdictUncertain, Copy.symbolUncertain)
         }
 
         var reason: String?
-        if !suppressVerdict, rep.verdict == .uncertain {
+        if rep.verdict == .uncertain {
             if rep.minHipKneeAnkleAngleDegrees == nil {
                 reason = Copy.reasonMissingData
             } else if rep.confidence < minRepConfidence {
@@ -110,15 +110,17 @@ public enum ResultsFormatter {
         let tier = tier(forConfidence: rep.confidence)
         let confidenceText = Copy.confidence(tierName: tierName(tier), percent: percent(forConfidence: rep.confidence, tier: tier))
 
-        let accessibility = [Copy.repLabel(number), verdictLabel, reason, angleText, bottomText, durationText, confidenceText]
+        let accessibility = [
+            Copy.repLabel(number), verdictLabel, viewCaveat, reason, angleText, bottomText, durationText, confidenceText,
+        ]
             .compactMap { $0 }.joined(separator: ", ")
 
         return ResultsPresentation.RepRow(
             repNumber: number, verdictLabel: verdictLabel, verdictSymbol: symbol,
-            showsVerdictBadge: !suppressVerdict, isDimmed: suppressVerdict,
+            showsVerdictBadge: true, isDimmed: false,
             accessibilityLabel: accessibility, angleText: angleText, bottomTimeText: bottomText,
             durationText: durationText, confidenceTier: tier, confidenceText: confidenceText,
-            uncertainReason: reason)
+            uncertainReason: reason, viewCaveat: viewCaveat)
     }
 
     private static func tierName(_ tier: ResultsPresentation.ConfidenceTier) -> String {

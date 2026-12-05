@@ -63,36 +63,39 @@ enum PlaybackScenarios {
 
     // MARK: Timelines and presentations
 
-    static func markers(count: Int, spacing: TimeInterval = 2.5, start: TimeInterval = 1.5, suppressed: Bool = false) -> [RepMarker] {
+    /// Kinds cycle depthMet / aboveParallel / couldntTell (front view included: markers keep real kinds).
+    static func markers(count: Int, spacing: TimeInterval = 2.5, start: TimeInterval = 1.5) -> [RepMarker] {
         let kinds: [RepMarker.Kind] = [.depthMet, .aboveParallel, .couldntTell]
         return (0..<count).map { i in
             RepMarker(repNumber: i + 1, bottomTime: start + Double(i) * spacing, startTime: nil, endTime: nil,
-                      kind: suppressed ? .notJudged : kinds[i % 3])
+                      kind: kinds[i % 3])
         }
     }
 
     /// 30 fps frames over `duration` seconds, every frame `normalFrame`.
     static func timeline(
         duration: TimeInterval = 10, markerCount: Int = 3, markerSpacing: TimeInterval = 2.5,
-        suppressed: Bool = false, offset: TimeInterval = 0, frame: (TimeInterval) -> OverlayFrame = { normalFrame(time: $0) }
+        frontView: Bool = false, offset: TimeInterval = 0, frame: (TimeInterval) -> OverlayFrame = { normalFrame(time: $0) }
     ) -> OverlayTimeline {
         let n = Int((duration * 30).rounded(.down))
         return OverlayTimeline(
             frames: (0..<max(n, 1)).map { frame(Double($0) / 30) },
-            markers: markers(count: markerCount, spacing: markerSpacing, suppressed: suppressed),
-            timeOffset: offset, verdictsSuppressed: suppressed)
+            markers: markers(count: markerCount, spacing: markerSpacing),
+            timeOffset: offset, viewCaveat: frontView)
     }
 
-    static func presentation(suppressed: Bool = false, markerCount: Int = 3, topOfKneeOffset: Double = 0) -> OverlayPresentation {
-        OverlayFormatter.present(timeline(duration: 1, markerCount: markerCount, suppressed: suppressed), topOfKneeOffset: topOfKneeOffset)
+    /// `frontView`: the timeline carries the view caveat (frontViewSuspected).
+    static func presentation(frontView: Bool = false, markerCount: Int = 3, topOfKneeOffset: Double = 0) -> OverlayPresentation {
+        OverlayFormatter.present(timeline(duration: 1, markerCount: markerCount, frontView: frontView), topOfKneeOffset: topOfKneeOffset)
     }
 
     /// Named canvas scenarios (frame + presentation) used by the smoke tests.
     static var canvasCases: [(String, OverlayFrame?, OverlayPresentation)] {
         [
             ("normal", normalFrame(), presentation()),
-            ("front view", normalFrame(lines: false), presentation(suppressed: true)),
-            ("front view, frame still carries lines", normalFrame(), presentation(suppressed: true)),
+            ("front view", normalFrame(), presentation(frontView: true)),
+            ("front view, frame without line values", normalFrame(lines: false), presentation(frontView: true)),
+            ("front view, generic knee label", normalFrame(), presentation(frontView: true, topOfKneeOffset: 0.1)),
             ("hole frame", holeFrame(), presentation()),
             ("hole frame carrying a skeleton", holeFrameCarryingSkeleton(), presentation()),
             ("no detection", noDetectionFrame(), presentation()),

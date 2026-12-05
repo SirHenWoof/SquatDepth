@@ -61,7 +61,7 @@ struct ViewSmokeTests {
         #expect(map["30 reps"]?.rows.count == 30)
         #expect(map["very long times"]?.rows.first?.bottomTimeText == "Bottom at 62:05.3")
         #expect(map["nil angles"]?.rows.allSatisfy { $0.angleText == "Knee angle: n/a" } == true)
-        #expect(map["front view with reps"]?.rows.allSatisfy { !$0.showsVerdictBadge } == true)
+        #expect(map["front view with reps"]?.rows.allSatisfy { $0.showsVerdictBadge && $0.viewCaveat != nil } == true)
         #expect(map["ambiguous"]?.banners.first?.kind == .ambiguousSubject)
         #expect(map["untrackable"]?.banners.first?.kind == .untrackable)
     }
@@ -120,7 +120,7 @@ extension ViewSmokeTests {
     @Test func repTimelineStripRendersForEveryScenario() {
         let cases: [(String, OverlayPresentation, TimeInterval)] = [
             ("normal", PlaybackScenarios.presentation(), 10),
-            ("front view", PlaybackScenarios.presentation(suppressed: true), 10),
+            ("front view", PlaybackScenarios.presentation(frontView: true), 10),
             ("no markers (ambiguous / unavailable)", PlaybackScenarios.presentation(markerCount: 0), 10),
             ("30 markers", PlaybackScenarios.presentation(markerCount: 30), 80),
             ("very long clip", PlaybackScenarios.presentation(markerCount: 30), 3725),

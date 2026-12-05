@@ -1,7 +1,7 @@
 /// Display-ready results; built only by `ResultsFormatter`. Views render this and nothing else.
 public struct ResultsPresentation: Sendable, Equatable {
-    /// "N reps: a depth met, b above parallel, c couldn't tell." (singular "1 rep"), "Depth not
-    /// measurable" (front view with reps) or "No squats detected." (no reps).
+    /// "N reps: a depth met, b above parallel, c couldn't tell." (singular "1 rep"; front view too) or
+    /// "No squats detected." (no reps).
     public var summary: String
     /// Ordered: front view, low confidence, then the selection/insufficient-data message.
     public var banners: [Banner]
@@ -34,15 +34,16 @@ public struct ResultsPresentation: Sendable, Equatable {
         /// 1-based, chronological.
         public var repNumber: Int
         public var id: Int { repNumber }
-        /// Verdict text, or `Copy.depthNotJudged` when the front-view rule suppresses verdicts.
+        /// Verdict text (`Copy.verdictPass` / `verdictFail` / `verdictUncertain`), front view included.
         public var verdictLabel: String
-        /// SF Symbol name; nil exactly when `showsVerdictBadge` is false.
+        /// SF Symbol name; nil exactly when `showsVerdictBadge` is false (the formatter always sets both).
         public var verdictSymbol: String?
-        /// False for every row when frontViewSuspected.
+        /// True for every row the formatter builds (front view included).
         public var showsVerdictBadge: Bool
-        /// True for every row when frontViewSuspected (angle/time/duration stay visible but dimmed).
+        /// False for every row the formatter builds (front view rows are not dimmed; they carry `viewCaveat`).
         public var isDimmed: Bool
-        /// One VoiceOver string for the whole row (never contains a verdict label when suppressed).
+        /// One VoiceOver string for the whole row: rep, verdict, caveat?, reason?, angle, bottom, duration,
+        /// confidence.
         public var accessibilityLabel: String
         /// "Knee angle: 92" + degree sign, or "Knee angle: n/a".
         public var angleText: String
@@ -53,14 +54,17 @@ public struct ResultsPresentation: Sendable, Equatable {
         public var confidenceTier: ConfidenceTier
         /// "Confidence: High (86%)".
         public var confidenceText: String
-        /// One-line reason; only for uncertain verdicts that are shown (never when suppressed).
+        /// One-line reason; only for uncertain verdicts.
         public var uncertainReason: String?
+        /// `Copy.viewCaveat` on every row when frontViewSuspected, nil otherwise. Also part of
+        /// `accessibilityLabel` (right after the verdict).
+        public var viewCaveat: String?
 
         public init(
             repNumber: Int, verdictLabel: String, verdictSymbol: String?, showsVerdictBadge: Bool,
             isDimmed: Bool, accessibilityLabel: String, angleText: String, bottomTimeText: String,
             durationText: String, confidenceTier: ConfidenceTier, confidenceText: String,
-            uncertainReason: String?
+            uncertainReason: String?, viewCaveat: String? = nil
         ) {
             self.repNumber = repNumber
             self.verdictLabel = verdictLabel
@@ -74,6 +78,7 @@ public struct ResultsPresentation: Sendable, Equatable {
             self.confidenceTier = confidenceTier
             self.confidenceText = confidenceText
             self.uncertainReason = uncertainReason
+            self.viewCaveat = viewCaveat
         }
     }
 }

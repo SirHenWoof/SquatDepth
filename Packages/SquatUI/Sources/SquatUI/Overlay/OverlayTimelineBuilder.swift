@@ -30,11 +30,11 @@ enum OverlayTimelineBuilder {
     ///      pass, `from`/`to` in chain order; a weak joint leaves a gap;
     ///    - hole frames (`trace.frames[i].isHole`): no joints, no segments, no lines;
     ///    - `hasDetection` = the subject's raw keypoints on that frame are non-empty;
-    ///    - lines only when NOT verdict-suppressed, NOT a hole, and the RAW measured-side hip and knee
+    ///    - lines (front view too) only when NOT a hole and the RAW measured-side hip and knee
     ///      (`trace.frames[i].hip/knee`) are both present with confidence >= validConfidence:
     ///      `kneeLineY = trace.depthLineY(at: i, configuration:)`, `hipLineY = trace.frames[i].smoothedHipY`;
     ///    - `phase` and `repIndex` copied from the trace.
-    /// 4. `timeOffset = session.candidates.originalStartTime`; `verdictsSuppressed` = frontViewSuspected;
+    /// 4. `timeOffset = session.candidates.originalStartTime`; `viewCaveat` = frontViewSuspected;
     ///    `markers = OverlayMarkerPolicy.markers(for: analysis, spans: trace.repSpans(), timeOffset:)`.
     /// Ambiguous / no subject (`poseFrames` all empty): `.ready` with every frame empty and no markers.
     ///
@@ -56,7 +56,7 @@ enum OverlayTimelineBuilder {
             return .mismatch
         }
 
-        let suppressed = analysis.warnings.contains(.frontViewSuspected)
+        let frontView = analysis.warnings.contains(.frontViewSuspected)
         let offset = session.candidates.originalStartTime
 
         // Ambiguous / no subject: plain video. Frames still exist (one per analysed time) so lookups and
@@ -64,7 +64,7 @@ enum OverlayTimelineBuilder {
         if poseFrames.allSatisfy({ $0.keypoints.isEmpty }) {
             let empty = session.candidates.times.map { OverlayFrame(time: $0) }
             return .ready(OverlayTimeline(
-                frames: empty, markers: [], timeOffset: offset, verdictsSuppressed: suppressed))
+                frames: empty, markers: [], timeOffset: offset, viewCaveat: frontView))
         }
 
         let valid = configuration.validConfidence
@@ -74,11 +74,11 @@ enum OverlayTimelineBuilder {
             if i % cancellationCheckInterval == 0, Task.isCancelled { return .cancelled }
             frames.append(overlayFrame(
                 f, index: i, raw: poseFrames[i].keypoints, trace: trace, configuration: configuration,
-                validConfidence: valid, linesAllowed: !suppressed))
+                validConfidence: valid))
         }
         let markers = OverlayMarkerPolicy.markers(for: analysis, spans: trace.repSpans(), timeOffset: offset)
         return .ready(OverlayTimeline(
-            frames: frames, markers: markers, timeOffset: offset, verdictsSuppressed: suppressed))
+            frames: frames, markers: markers, timeOffset: offset, viewCaveat: frontView))
     }
 
     /// How many frames the frame loop builds between `Task.isCancelled` checks.
@@ -88,7 +88,7 @@ enum OverlayTimelineBuilder {
 
     private static func overlayFrame(
         _ f: FrameTrace, index: Int, raw: [Joint: Keypoint], trace: AnalysisTrace,
-        configuration: SquatAnalyzer.Configuration, validConfidence: Double, linesAllowed: Bool
+        configuration: SquatAnalyzer.Configuration, validConfidence: Double
     ) -> OverlayFrame {
         var out = OverlayFrame(
             time: f.time, isHole: f.isHole, hasDetection: !raw.isEmpty, phase: f.phase, repIndex: f.repIndex)
@@ -115,7 +115,7 @@ enum OverlayTimelineBuilder {
         }
 
         // Lines only where the analyzer actually measured this frame from raw (not interpolated) joints.
-        if linesAllowed, passes(f.hip), passes(f.knee) {
+        if passes(f.hip), passes(f.knee) {
             out.kneeLineY = trace.depthLineY(at: index, configuration: configuration)
             out.hipLineY = f.smoothedHipY
         }

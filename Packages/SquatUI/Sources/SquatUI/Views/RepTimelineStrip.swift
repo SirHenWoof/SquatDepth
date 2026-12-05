@@ -6,8 +6,8 @@ import SwiftUI
 ///
 /// Contract (pinned by PlaybackViewContractTests / AccessibilityContractTests):
 /// - `items`: one `Item` per marker, same order, copying `symbol`, `label` and `accessibilityLabel`
-///   VERBATIM from the formatter's marker (no wording of its own; front view: the formatter already made
-///   every marker neutral), `fraction = Self.fraction(forPlayerTime: marker.bottomTime, duration:)`.
+///   VERBATIM from the formatter's marker (no wording of its own; front view: the formatter already
+///   appended the caveat to each accessibility label), `fraction = Self.fraction(forPlayerTime: marker.bottomTime, duration:)`.
 /// - `fraction(forPlayerTime:duration:)`: `t / duration` clamped to 0...1; 0 when `duration` is not finite or
 ///   <= 0 or `t` is not finite (the markers stay listed so VoiceOver can still reach them).
 /// - Each marker is a `Button` showing `Image(systemName: item.symbol)` (shape differs per kind, not only

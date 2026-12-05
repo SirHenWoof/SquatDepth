@@ -230,15 +230,40 @@ struct OverlayCanvasRenderTests {
     }
 
     @Test(arguments: CanvasLayout.all)
-    func frontViewDrawsTheSkeletonButNoLines(layout: CanvasLayout) throws {
-        let suppressed = PlaybackScenarios.presentation(suppressed: true)
-        try #require(suppressed.kneeLineLabel == nil && suppressed.hipLineLabel == nil, "fixture: lines hidden")
-        for (name, frame) in [("builder front-view frame", PlaybackScenarios.normalFrame(lines: false)),
-                              ("frame still carrying line values", PlaybackScenarios.normalFrame())] {
-            let bitmap = try render(frame, layout, presentation: suppressed)
-            #expect(linePixels(bitmap) == 0, "\(name): no knee/hip line or label pixels in \(layout.name)")
-            #expect(skeletonPixels(bitmap) > 100, "\(name): the skeleton is still drawn (D6) in \(layout.name)")
-            #expect(chipPixels(bitmap, layout) == 0, "not a hole: no chip")
+    func frontViewDrawsTheKneeAndHipLinesAndTheSkeleton(layout: CanvasLayout) throws {
+        let front = PlaybackScenarios.presentation(frontView: true)
+        let bitmap = try render(PlaybackScenarios.normalFrame(), layout, presentation: front)
+        let rect = layout.videoRect
+        let kneeY = try viewY(PlaybackScenarios.kneeLineY, layout)
+        let hipY = try viewY(PlaybackScenarios.hipLineY, layout)
+        for x in [rect.maxX - 4, rect.minX + 4] {
+            let k = bitmap.pixel(CGPoint(x: x, y: kneeY))
+            #expect(k.matches(Palette.kneeLine), "front view: knee line at (\(Int(x)), \(Int(kneeY))) in \(layout.name): got \(k)")
+            let h = bitmap.pixel(CGPoint(x: x, y: hipY))
+            #expect(h.matches(Palette.hipLine), "front view: hip line at (\(Int(x)), \(Int(hipY))) in \(layout.name): got \(h)")
+        }
+        #expect(skeletonPixels(bitmap) > 100, "front view: the skeleton is drawn in \(layout.name)")
+        #expect(chipPixels(bitmap, layout) == 0, "not a hole: no chip")
+        #expect(bitmap.nonTransparentOutside(rect) == 0)
+    }
+
+    @Test(arguments: CanvasLayout.all)
+    func frontViewFrameWithoutLineValuesDrawsNoLines(layout: CanvasLayout) throws {
+        // Same validity rule as a side view: the builder leaves the lines nil (weak/missing raw joint).
+        let bitmap = try render(PlaybackScenarios.normalFrame(lines: false), layout, presentation: PlaybackScenarios.presentation(frontView: true))
+        #expect(linePixels(bitmap) == 0)
+        #expect(skeletonPixels(bitmap) > 100)
+    }
+
+    @Test(arguments: CanvasLayout.all)
+    func frontViewHoleAndNoDetectionFramesDrawOnlyTheChip(layout: CanvasLayout) throws {
+        let front = PlaybackScenarios.presentation(frontView: true)
+        for (name, frame) in [("hole carrying a skeleton", PlaybackScenarios.holeFrameCarryingSkeleton()),
+                              ("no detection", PlaybackScenarios.noDetectionFrame())] {
+            let bitmap = try render(frame, layout, presentation: front)
+            #expect(skeletonPixels(bitmap) == 0, "\(name): no skeleton in \(layout.name)")
+            #expect(linePixels(bitmap) == 0, "\(name): no lines in \(layout.name)")
+            #expect(chipPixels(bitmap, layout) >= 60 * 20 / 2, "\(name): chip drawn in \(layout.name)")
         }
     }
 

@@ -10,7 +10,10 @@ import SwiftUI
 ///   "Video unavailable" text from `Copy` (results stay below); `.ready(nil)` -> `.video(showsOverlay: false)`
 ///   (plain video, toggle disabled); `.ready(t)` -> `.video(showsOverlay: playback.isOverlayEnabled)`.
 /// - `overlayPresentation`: `OverlayFormatter.present(t, topOfKneeOffset:)` in `.ready(t)`, else nil.
-/// - `legend`: `overlayPresentation?.legend` only while the overlay is shown, else nil (front view: nil).
+/// - `legend`: `overlayPresentation?.legend` only while the overlay is shown, else nil.
+/// - `viewCaveat`: `overlayPresentation?.viewCaveat` only while the overlay is shown, else nil (front/rear
+///   view; independent of `topOfKneeOffset`). Shown under the legend as symbol + text, its own accessible
+///   element (read once).
 /// - The canvas draws `t.frame(atPlayerTime:)` into the surface's reported `videoRect`, falling back to
 ///   `OverlayGeometry.videoRect(contentAspect:in:)` before the layer reports one. Strip markers come from
 ///   `overlayPresentation.markers` and call `playback.jump(toRep:)`.
@@ -57,6 +60,10 @@ struct PlaybackSection: View {
 
     var legend: String? {
         content == .video(showsOverlay: true) ? overlayPresentation?.legend : nil
+    }
+
+    var viewCaveat: String? {
+        content == .video(showsOverlay: true) ? overlayPresentation?.viewCaveat : nil
     }
 
     private var timeline: OverlayTimeline? {
@@ -107,6 +114,15 @@ struct PlaybackSection: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let viewCaveat {
+                    // One element: VoiceOver reads the text once (the symbol is decorative).
+                    Label(viewCaveat, systemImage: Copy.symbolViewCaveat)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(viewCaveat)
                 }
             }
         }

@@ -5,7 +5,7 @@ import Testing
 @testable import SquatUI
 
 // Milestone 4 (T7): marker kinds/times (OverlayMarkerPolicy) and overlay wording (OverlayFormatter + Copy),
-// including the front-view rule (D6: no verdict wording anywhere) and the D7/D8 labels.
+// including the front-view rule (rear-view-verdicts: real verdicts, lines shown, caveat added) and the D7/D8 labels.
 
 private func analysis(_ reps: [RepResult], warnings: [AnalysisWarning] = []) -> AnalysisResult {
     AnalysisResult(reps: reps, warnings: warnings, sideUsed: .left)
@@ -24,11 +24,13 @@ private let mixedReps: [RepResult] = [
 private let verdictTexts = [Copy.verdictPass, Copy.verdictFail, Copy.verdictUncertain]
 private let verdictSymbols = [Copy.symbolPass, Copy.symbolFail, Copy.symbolUncertain]
 private let uncertainReasons = [Copy.reasonLowConfidence, Copy.reasonNearKneeLine, Copy.reasonMissingData]
+private let caveat = "Less reliable from this angle."
+private let mixedKinds: [RepMarker.Kind] = [.depthMet, .aboveParallel, .couldntTell, .couldntTell, .couldntTell, .depthMet]
 
 private func timeline(_ a: AnalysisResult, offset: Double = 0) -> OverlayTimeline {
     OverlayTimeline(
         frames: [], markers: OverlayMarkerPolicy.markers(for: a, spans: [:], timeOffset: offset), timeOffset: offset,
-        verdictsSuppressed: a.warnings.contains(.frontViewSuspected))
+        viewCaveat: a.warnings.contains(.frontViewSuspected))
 }
 
 // MARK: - Policy
@@ -36,12 +38,9 @@ private func timeline(_ a: AnalysisResult, offset: Double = 0) -> OverlayTimelin
 @Suite("Overlay markers: policy")
 struct OverlayMarkerPolicyTests {
     @Test func verdictMapsToKind() {
-        #expect(OverlayMarkerPolicy.kind(for: .pass, verdictsSuppressed: false) == .depthMet)
-        #expect(OverlayMarkerPolicy.kind(for: .fail, verdictsSuppressed: false) == .aboveParallel)
-        #expect(OverlayMarkerPolicy.kind(for: .uncertain, verdictsSuppressed: false) == .couldntTell)
-        for v in [DepthVerdict.pass, .fail, .uncertain] {
-            #expect(OverlayMarkerPolicy.kind(for: v, verdictsSuppressed: true) == .notJudged, "\(v)")
-        }
+        #expect(OverlayMarkerPolicy.kind(for: .pass) == .depthMet)
+        #expect(OverlayMarkerPolicy.kind(for: .fail) == .aboveParallel)
+        #expect(OverlayMarkerPolicy.kind(for: .uncertain) == .couldntTell)
     }
 
     @Test func oneMarkerPerRepInOrderWithKinds() throws {
@@ -52,10 +51,12 @@ struct OverlayMarkerPolicyTests {
         #expect(m.map(\.id) == m.map(\.repNumber))
     }
 
-    @Test func frontViewMakesEveryMarkerNotJudged() throws {
+    @Test func frontViewMarkersKeepTheirRealKinds() throws {
         let m = OverlayMarkerPolicy.markers(for: analysis(mixedReps, warnings: [.lowOverallConfidence, .frontViewSuspected]), spans: [:], timeOffset: 0)
         try #require(m.count == mixedReps.count)
-        #expect(m.allSatisfy { $0.kind == .notJudged })
+        #expect(m.map(\.kind) == mixedKinds)
+        #expect(m == OverlayMarkerPolicy.markers(for: analysis(mixedReps), spans: [:], timeOffset: 0),
+                "the front-view warning does not change any marker")
     }
 
     @Test func zeroRepsNoMarkers() {
@@ -90,22 +91,22 @@ struct OverlayMarkerPolicyTests {
 @Suite("Overlay markers: formatter and copy")
 struct OverlayFormatterTests {
     @Test func distinctShapeSymbolPerKind() {
+        // `.notJudged` is unreachable under the new rule and removed: exactly the three verdict kinds remain.
         let symbols = RepMarker.Kind.allCases.map(OverlayFormatter.symbol(for:))
-        #expect(symbols.count == 4)
-        #expect(Set(symbols).count == 4, "one distinct symbol per kind: \(symbols)")
+        #expect(symbols.count == 3, "kinds: \(RepMarker.Kind.allCases)")
+        #expect(Set(symbols).count == symbols.count, "one distinct symbol per kind: \(symbols)")
         #expect(symbols.allSatisfy { !$0.isEmpty })
+        #expect(Set(symbols) == Set(verdictSymbols))
         #expect(OverlayFormatter.symbol(for: .depthMet) == Copy.symbolPass)
         #expect(OverlayFormatter.symbol(for: .aboveParallel) == Copy.symbolFail)
         #expect(OverlayFormatter.symbol(for: .couldntTell) == Copy.symbolUncertain)
-        #expect(OverlayFormatter.symbol(for: .notJudged) == Copy.symbolNotJudged)
-        #expect(!verdictSymbols.contains(Copy.symbolNotJudged), "the neutral symbol is not a verdict symbol")
     }
 
     @Test func verdictTextPerKind() {
         #expect(OverlayFormatter.verdictText(for: .depthMet) == Copy.verdictPass)
         #expect(OverlayFormatter.verdictText(for: .aboveParallel) == Copy.verdictFail)
         #expect(OverlayFormatter.verdictText(for: .couldntTell) == Copy.verdictUncertain)
-        #expect(OverlayFormatter.verdictText(for: .notJudged) == Copy.depthNotJudged)
+        #expect(Set(RepMarker.Kind.allCases.map(OverlayFormatter.verdictText(for:))) == Set(verdictTexts))
     }
 
     @Test func presentedMarkersCarrySymbolLabelAndTime() throws {
@@ -134,7 +135,9 @@ struct OverlayFormatterTests {
                         Copy.bottomTime(ResultsFormatter.formatTime(m.bottomTime))].joined(separator: ", ")
             #expect(m.accessibilityLabel == want)
             for reason in uncertainReasons { #expect(!m.accessibilityLabel.contains(reason), "marker labels carry no reasons") }
+            #expect(!m.accessibilityLabel.contains(caveat), "side view: no caveat")
         }
+        #expect(p.viewCaveat == nil, "side view: no caveat")
     }
 
     @Test func accessibilityLabelUsesThePlayerTime() throws {
@@ -143,53 +146,59 @@ struct OverlayFormatterTests {
         #expect(m.accessibilityLabel == "Rep 1, Above parallel, Bottom at 0:01.8")
     }
 
-    @Test func frontViewHasNoVerdictWordingReasonOrSymbolAnywhere() throws {
+    @Test func frontViewPresentsRealVerdictsTheLinesAndTheCaveat() throws {
         let a = analysis(mixedReps, warnings: [.frontViewSuspected])
         let p = OverlayFormatter.present(timeline(a, offset: 0.25), topOfKneeOffset: 0)
         try #require(p.markers.count == mixedReps.count)
+        #expect(p.markers.map(\.kind) == mixedKinds)
+        #expect(p.markers.map(\.symbol) == mixedKinds.map(OverlayFormatter.symbol(for:)))
         for m in p.markers {
-            #expect(m.kind == .notJudged)
-            #expect(m.symbol == Copy.symbolNotJudged)
-            #expect(m.accessibilityLabel == [Copy.repLabel(m.repNumber), Copy.depthNotJudged,
-                                             Copy.bottomTime(ResultsFormatter.formatTime(m.bottomTime))].joined(separator: ", "))
+            #expect(m.label == Copy.repLabel(m.repNumber))
+            #expect(m.accessibilityLabel == [Copy.repLabel(m.repNumber), OverlayFormatter.verdictText(for: m.kind),
+                                             Copy.bottomTime(ResultsFormatter.formatTime(m.bottomTime)), caveat].joined(separator: ", "))
+            for r in uncertainReasons { #expect(!m.accessibilityLabel.contains(r), "marker labels carry no reasons") }
         }
-        // Every string the overlay can show or speak.
-        let strings = p.markers.flatMap { [$0.label, $0.accessibilityLabel, $0.symbol] }
-            + [p.kneeLineLabel, p.hipLineLabel, p.legend, p.noMeasurementText].compactMap { $0 }
-        for s in strings {
-            for v in verdictTexts { #expect(!s.contains(v), "'\(s)' leaks '\(v)'") }
-            for r in uncertainReasons { #expect(!s.contains(r), "'\(s)' leaks a reason") }
-            #expect(!verdictSymbols.contains(s), "'\(s)' is a verdict symbol")
-        }
-        #expect(p.kneeLineLabel == nil && p.hipLineLabel == nil && p.legend == nil, "lines hidden in front view (D6)")
+        #expect(p.markers.first?.accessibilityLabel == "Rep 1, Depth met, Bottom at 0:01.8, Less reliable from this angle.")
+        #expect(p.kneeLineLabel == Copy.kneeLineJointLabel, "lines shown in front view")
+        #expect(p.hipLineLabel == Copy.hipLineLabel, "lines shown in front view")
+        #expect(p.legend == Copy.overlayLegend, "offset 0: legend shown")
+        #expect(p.viewCaveat == caveat)
         #expect(p.noMeasurementText == Copy.noMeasurementChip)
     }
 
-    @Test func suppressedTimelineWithVerdictKindsByHandStillPresentsNoVerdict() throws {
-        // The formatter's own safety net: the markers are built BY HAND with verdict kinds (not through
-        // OverlayMarkerPolicy), so only `suppressed ? .notJudged : m.kind` keeps the verdicts out.
+    @Test func frontViewLegendStillOnlyWhenTheOffsetIsZeroButTheCaveatAlways() {
+        let t = timeline(analysis([Fixtures.rep()], warnings: [.frontViewSuspected]))
+        let zero = OverlayFormatter.present(t, topOfKneeOffset: 0)
+        #expect(zero.legend == Copy.overlayLegend)
+        #expect(zero.viewCaveat == caveat)
+        let shifted = OverlayFormatter.present(t, topOfKneeOffset: 0.1)
+        #expect(shifted.legend == nil, "the joint-centre legend is only true when the offset is 0")
+        #expect(shifted.kneeLineLabel == Copy.kneeLineGenericLabel)
+        #expect(shifted.hipLineLabel == Copy.hipLineLabel)
+        #expect(shifted.viewCaveat == caveat, "the caveat does not depend on the offset")
+    }
+
+    @Test func caveatTimelineWithHandBuiltKindsPresentsThemUnchanged() throws {
+        // The formatter no longer overrides marker kinds: a caveat timeline built BY HAND keeps every kind.
         let hand: [RepMarker] = [
             RepMarker(repNumber: 1, bottomTime: 1.5, startTime: 0.9, endTime: 2.2, kind: .depthMet),
             RepMarker(repNumber: 2, bottomTime: 4.25, startTime: nil, endTime: nil, kind: .aboveParallel),
             RepMarker(repNumber: 3, bottomTime: 7.0, startTime: 6.1, endTime: 7.9, kind: .couldntTell),
         ]
-        let t = OverlayTimeline(frames: [], markers: hand, timeOffset: 0, verdictsSuppressed: true)
+        let t = OverlayTimeline(frames: [], markers: hand, timeOffset: 0, viewCaveat: true)
         let p = OverlayFormatter.present(t, topOfKneeOffset: 0)
         try #require(p.markers.count == hand.count)
-        for m in p.markers {
-            #expect(m.kind == .notJudged, "rep \(m.repNumber)")
-            #expect(m.symbol == Copy.symbolNotJudged, "rep \(m.repNumber)")
-            for s in [m.label, m.accessibilityLabel] {
-                for v in verdictTexts { #expect(!s.contains(v), "'\(s)' leaks '\(v)'") }
-                for r in uncertainReasons { #expect(!s.contains(r), "'\(s)' leaks a reason") }
-                for sym in verdictSymbols { #expect(!s.contains(sym), "'\(s)' carries a verdict symbol") }
-            }
-            #expect(!verdictSymbols.contains(m.symbol))
-            #expect(m.accessibilityLabel.contains(Copy.depthNotJudged))
-        }
+        #expect(p.markers.map(\.kind) == [.depthMet, .aboveParallel, .couldntTell])
+        #expect(p.markers.map(\.symbol) == [Copy.symbolPass, Copy.symbolFail, Copy.symbolUncertain])
+        #expect(p.markers.map(\.accessibilityLabel) == [
+            "Rep 1, Depth met, Bottom at 0:01.5, Less reliable from this angle.",
+            "Rep 2, Above parallel, Bottom at 0:04.3, Less reliable from this angle.",
+            "Rep 3, Couldn't tell, Bottom at 0:07.0, Less reliable from this angle.",
+        ])
         #expect(p.markers.map(\.repNumber) == [1, 2, 3])
         #expect(p.markers.map(\.bottomTime) == [1.5, 4.25, 7.0])
-        #expect(p.kneeLineLabel == nil && p.hipLineLabel == nil && p.legend == nil)
+        #expect(p.kneeLineLabel == Copy.kneeLineJointLabel && p.hipLineLabel == Copy.hipLineLabel && p.legend == Copy.overlayLegend)
+        #expect(p.viewCaveat == caveat)
     }
 
     @Test func kneeLineLabelFollowsTopOfKneeOffset() {
@@ -202,6 +211,7 @@ struct OverlayFormatterTests {
         #expect(zero.kneeLineLabel == Copy.kneeLineJointLabel)
         #expect(zero.hipLineLabel == Copy.hipLineLabel)
         #expect(zero.legend == Copy.overlayLegend)
+        #expect(zero.viewCaveat == nil, "side view: no caveat")
         let shifted = OverlayFormatter.present(t, topOfKneeOffset: 0.1)
         #expect(shifted.kneeLineLabel == Copy.kneeLineGenericLabel)
         #expect(shifted.hipLineLabel == Copy.hipLineLabel)

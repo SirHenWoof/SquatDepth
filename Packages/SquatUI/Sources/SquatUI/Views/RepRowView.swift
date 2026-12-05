@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// One rep. The verdict is always symbol + text (colour only reinforces it), the row's information is a
+/// One rep. The verdict is always symbol + text (colour only reinforces it); a front/rear-view row adds the
+/// `viewCaveat` line (warning symbol + text) under the header. The row's information is a
 /// single VoiceOver element using the formatter's string, and the header stacks vertically when the text is
 /// too large to sit beside the badge. The optional "Show in video" button is a separate, sibling accessible
 /// element (not inside the combined one), so VoiceOver, Voice Control ("Tap Show in video"), Switch Control
@@ -60,6 +61,14 @@ struct RepRowView: View {
                     title
                     badge
                 }
+            }
+            if let caveat = row.viewCaveat {
+                // Front/rear view: visible symbol + text (not colour alone). Already in `accessibilityLabel`
+                // right after the verdict, so hidden here to avoid VoiceOver reading it twice.
+                Label(caveat, systemImage: Copy.symbolViewCaveat)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             if let reason = row.uncertainReason {
                 Text(reason).font(.subheadline)

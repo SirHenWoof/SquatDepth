@@ -119,27 +119,106 @@ struct ResultsFormatterTests {
         for p in cases { #expect(p.footnotes.contains(note)) }
     }
 
-    // MARK: Front view policy
+    // MARK: Front view policy (rear-view-verdicts: verdicts shown, plus a warning and a per-row caveat)
 
-    @Test func frontViewSuppressesEveryBadgeAndChangesSummary() {
+    static let frontViewWarning =
+        "This looks filmed from the front or back, so these results are less reliable than from a side view. For the best results, film from the side or at 45 degrees."
+    static let caveat = "Less reliable from this angle."
+
+    var mixedReps: [RepResult] {
+        [Fixtures.rep(.pass, confidence: 0.86), Fixtures.rep(.fail, confidence: 0.55),
+         Fixtures.rep(.uncertain, angle: nil, confidence: 0.9), Fixtures.rep(.uncertain, angle: 100, confidence: 0.3),
+         Fixtures.rep(.uncertain, angle: 100, confidence: 0.9), Fixtures.rep(.pass, bottom: 3725.3, confidence: 0.2)]
+    }
+
+    @Test func frontViewKeepsEveryBadgeAndTheNormalSummary() {
         let p = present(
             [Fixtures.rep(.pass), Fixtures.rep(.fail), Fixtures.rep(.uncertain, angle: nil)],
             warnings: [.frontViewSuspected])
-        #expect(p.summary == "Depth not measurable")
-        #expect(p.banners.first?.kind == .frontView)
-        #expect(p.banners.first?.message == "This looks filmed from the front or back. Squat depth can't be measured from that angle. Film from the side or at 45 degrees.")
-        #expect(p.rows.count == 3)
+        #expect(p.summary == "3 reps: 1 depth met, 1 above parallel, 1 couldn't tell.")
+        #expect(p.banners.map(\.kind) == [.frontView])
+        #expect(p.banners.first?.message == Self.frontViewWarning)
+        #expect(p.rows.map(\.verdictLabel) == ["Depth met", "Above parallel", "Couldn't tell"])
+        #expect(p.rows.map(\.verdictSymbol) == [Copy.symbolPass, Copy.symbolFail, Copy.symbolUncertain])
+        #expect(p.rows.map(\.uncertainReason) == [nil, nil, "Not enough joint data for this rep."])
         for row in p.rows {
-            #expect(!row.showsVerdictBadge)
-            #expect(row.verdictSymbol == nil)
-            #expect(row.verdictLabel == "Depth can't be judged from this angle")
-            #expect(row.isDimmed)
-            #expect(row.uncertainReason == nil)
-            for word in ["Depth met", "Above parallel", "Couldn't tell"] {
-                #expect(!row.accessibilityLabel.contains(word), "leaks '\(word)'")
-            }
+            #expect(row.showsVerdictBadge, "rep \(row.repNumber)")
+            #expect(!row.isDimmed, "rep \(row.repNumber)")
+            #expect(row.viewCaveat == Self.caveat, "rep \(row.repNumber)")
+            #expect(row.accessibilityLabel.contains(row.verdictLabel), "rep \(row.repNumber)")
         }
-        for line in ["reps:", "depth met", "above parallel"] { #expect(!p.summary.contains(line)) }
+    }
+
+    @Test func frontViewBannerWordingIsExactAndAWarningNotARefusal() {
+        #expect(Copy.frontViewBanner == Self.frontViewWarning)
+        #expect(!Copy.frontViewBanner.contains("can't be measured"))
+        #expect(Copy.viewCaveat == Self.caveat)
+    }
+
+    @Test func frontViewSummaryCountsLikeASideView() {
+        let reps = [Fixtures.rep(.pass), Fixtures.rep(.pass), Fixtures.rep(.fail), Fixtures.rep(.uncertain)]
+        #expect(present(reps, warnings: [.frontViewSuspected]).summary == "4 reps: 2 depth met, 1 above parallel, 1 couldn't tell.")
+        #expect(present([Fixtures.rep(.fail)], warnings: [.frontViewSuspected]).summary
+            == "1 rep: 0 depth met, 1 above parallel, 0 couldn't tell.")
+        #expect(present(reps, warnings: [.frontViewSuspected, .lowOverallConfidence]).summary == present(reps).summary)
+    }
+
+    @Test func frontViewRowsEqualSideViewRowsExceptTheCaveatAndItsLabel() throws {
+        let side = present(mixedReps), front = present(mixedReps, warnings: [.frontViewSuspected])
+        try #require(side.rows.count == 6 && front.rows.count == 6)
+        for (s, f) in zip(side.rows, front.rows) {
+            #expect(f.verdictLabel == s.verdictLabel && f.verdictSymbol == s.verdictSymbol, "rep \(f.repNumber)")
+            #expect(f.showsVerdictBadge == s.showsVerdictBadge && f.isDimmed == s.isDimmed, "rep \(f.repNumber)")
+            #expect(f.uncertainReason == s.uncertainReason, "rep \(f.repNumber)")
+            #expect(f.angleText == s.angleText && f.bottomTimeText == s.bottomTimeText && f.durationText == s.durationText)
+            #expect(f.confidenceTier == s.confidenceTier && f.confidenceText == s.confidenceText,
+                    "rep \(f.repNumber): confidence shown as measured, not lowered")
+            #expect(s.viewCaveat == nil)
+            #expect(f.viewCaveat == Self.caveat)
+        }
+        #expect(front.rows.map(\.confidenceText).first == "Confidence: High (86%)")
+    }
+
+    @Test func accessibilityLabelOrderIsRepVerdictCaveatReasonThenDetails() throws {
+        let side = present(mixedReps), front = present(mixedReps, warnings: [.frontViewSuspected])
+        try #require(side.rows.count == 6 && front.rows.count == 6)
+        for (s, f) in zip(side.rows, front.rows) {
+            let details = [f.angleText, f.bottomTimeText, f.durationText, f.confidenceText]
+            let sideWant = ([Copy.repLabel(s.repNumber), s.verdictLabel, s.uncertainReason].compactMap { $0 } + details)
+                .joined(separator: ", ")
+            let frontWant = ([Copy.repLabel(f.repNumber), f.verdictLabel, Self.caveat, f.uncertainReason].compactMap { $0 } + details)
+                .joined(separator: ", ")
+            #expect(s.accessibilityLabel == sideWant, "side rep \(s.repNumber)")
+            #expect(f.accessibilityLabel == frontWant, "front rep \(f.repNumber)")
+        }
+        #expect(front.rows[0].accessibilityLabel
+            == "Rep 1, Depth met, Less reliable from this angle., Knee angle: 92\u{00B0}, Bottom at 0:01.5, Duration: 2.4 s, Confidence: High (86%)")
+    }
+
+    @Test func sideViewRowsHaveNoCaveatWhateverTheOtherWarnings() {
+        for warnings in [[], [AnalysisWarning.lowOverallConfidence], [.lowOverallConfidence, .insufficientData]] {
+            let p = present(mixedReps, warnings: warnings)
+            #expect(p.rows.allSatisfy { $0.viewCaveat == nil }, "\(warnings)")
+            #expect(p.rows.allSatisfy { !$0.accessibilityLabel.contains(Self.caveat) }, "\(warnings)")
+            #expect(!p.banners.contains { $0.kind == .frontView })
+        }
+    }
+
+    @Test func frontViewWithZeroRepsStillSaysNoSquatsWithTheFootnoteAndTheWarning() {
+        let p = present([], warnings: [.frontViewSuspected])
+        #expect(p.summary == "No squats detected.")
+        #expect(p.rows.isEmpty)
+        #expect(p.banners.map(\.kind) == [.frontView])
+        #expect(p.footnotes.contains(Copy.zeroRepFootnote) && p.footnotes.contains(Copy.hipCreaseNote))
+        #expect(!p.footnotes.contains { note in note.contains { $0.isNumber } })
+    }
+
+    @Test func retiredFrontViewWordingIsGoneFromCopy() {
+        // The old refusal strings must not linger for a later change to pick up again.
+        for retired in ["Depth not measurable", "Depth can't be judged from this angle", "Squat depth can't be measured"] {
+            #expect(!CopySource.text.contains(retired), "Copy.swift still contains '\(retired)'")
+        }
+        #expect(!CopySource.text.isEmpty, "harness: Copy.swift was read")
     }
 
     @Test func frontViewStillShowsAngleTimeAndDuration() throws {

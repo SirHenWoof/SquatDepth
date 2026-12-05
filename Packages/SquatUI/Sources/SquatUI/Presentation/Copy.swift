@@ -4,7 +4,6 @@ public enum Copy {
     public static let verdictPass = "Depth met"
     public static let verdictFail = "Above parallel"
     public static let verdictUncertain = "Couldn't tell"
-    public static let depthNotJudged = "Depth can't be judged from this angle"
     public static let symbolPass = "checkmark.circle.fill"
     public static let symbolFail = "xmark.circle.fill"
     public static let symbolUncertain = "questionmark.circle.fill"
@@ -16,16 +15,19 @@ public enum Copy {
 
     // Summary
     public static let noSquatsSummary = "No squats detected."
-    public static let depthNotMeasurableSummary = "Depth not measurable"
 
     // Banners
+    /// A warning, not a refusal: front/rear views still get verdicts and lines (see `viewCaveat`).
     public static let frontViewBanner =
-        "This looks filmed from the front or back. Squat depth can't be measured from that angle. Film from the side or at 45 degrees."
+        "This looks filmed from the front or back, so these results are less reliable than from a side view. For the best results, film from the side or at 45 degrees."
     public static let lowConfidenceBanner = "The app had trouble seeing your joints, so results may be unreliable."
     public static let ambiguousBanner =
         "Several people are in the frame and we can't tell who's lifting. Try a clip with only the lifter in view. Choosing a person will come in a later version."
     public static let noSubjectBanner = "We couldn't find a person squatting."
     public static let untrackableBanner = "We couldn't track your legs well enough to measure."
+
+    /// Per-rep caveat (rows, rep markers and under the player) when the clip looks filmed from the front or back.
+    public static let viewCaveat = "Less reliable from this angle."
 
     // Footnotes
     public static let hipCreaseNote =
@@ -68,9 +70,8 @@ public enum Copy {
     public static let tierLow = "Low"
 
     // Playback overlay (Milestone 4, D6-D8)
-    /// Neutral marker symbol for reps whose depth is not judged (front/rear view). Must differ from the
-    /// three verdict symbols above.
-    public static let symbolNotJudged = "circle"
+    /// SF Symbol shown next to `viewCaveat` (the caveat is never colour alone).
+    public static let symbolViewCaveat = "exclamationmark.triangle"
     /// Knee (depth) line label when `topOfKneeOffset == 0`: the line is the model's knee-joint centre.
     public static let kneeLineJointLabel = "Knee joint (model)"
     /// Knee (depth) line label when `topOfKneeOffset != 0` (the line is no longer the joint centre).

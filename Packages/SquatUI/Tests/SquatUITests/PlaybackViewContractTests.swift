@@ -218,14 +218,30 @@ struct PlaybackSectionTests {
         #expect(section(model).legend == nil, "no legend while the overlay is hidden")
     }
 
-    @Test func frontViewHasNoLegendAndNeutralMarkers() async throws {
+    @Test func frontViewShowsTheLinesRealMarkersTheLegendAndTheCaveat() async throws {
         let (model, file) = try await PlaybackRig.ready(.frontView)
         defer { removeVideoFile(file) }
+        let caveat = "Less reliable from this angle."
         #expect(section(model).content == .video(showsOverlay: true))
         let p = try #require(section(model).overlayPresentation)
-        #expect(p.kneeLineLabel == nil && p.hipLineLabel == nil)
-        #expect(!p.markers.isEmpty && p.markers.allSatisfy { $0.kind == .notJudged })
-        #expect(section(model).legend == nil)
+        #expect(p.kneeLineLabel == Copy.kneeLineJointLabel && p.hipLineLabel == Copy.hipLineLabel, "lines shown")
+        #expect(p.markers.map(\.kind) == [.depthMet, .aboveParallel, .couldntTell])
+        #expect(p.markers.allSatisfy { $0.accessibilityLabel.hasSuffix(", " + caveat) })
+        #expect(section(model).legend == Copy.overlayLegend, "offset 0: legend shown as on a side view")
+        #expect(section(model).viewCaveat == caveat, "the caveat is shown with the legend")
+        #expect(section(model, offset: 0.1).legend == nil, "the legend wording is only true for the joint centre")
+        #expect(section(model, offset: 0.1).viewCaveat == caveat, "the caveat does not depend on the offset")
+
+        model.toggleOverlay()
+        #expect(section(model).content == .video(showsOverlay: false))
+        #expect(section(model).legend == nil && section(model).viewCaveat == nil, "nothing under the player while the overlay is hidden")
+    }
+
+    @Test func sideViewHasNoCaveatUnderThePlayer() async throws {
+        let (model, file) = try await PlaybackRig.ready(.normal)
+        defer { removeVideoFile(file) }
+        #expect(section(model).viewCaveat == nil)
+        #expect(section(model).overlayPresentation?.viewCaveat == nil)
     }
 }
 
@@ -240,7 +256,7 @@ enum PlaybackRig {
     static func build(_ kind: Kind) -> OverlayBuildResult {
         switch kind {
         case .normal: .ready(PlaybackScenarios.timeline())
-        case .frontView: .ready(PlaybackScenarios.timeline(suppressed: true) { PlaybackScenarios.normalFrame(time: $0, lines: false) })
+        case .frontView: .ready(PlaybackScenarios.timeline(frontView: true))
         case .hole:
             .ready(PlaybackScenarios.timeline { t in
                 // Every other frame is a hole; frame 0 has a detection so the overlay is enabled.

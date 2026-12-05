@@ -87,7 +87,7 @@ struct OverlayBuilderShapeTests {
         #expect(t.frames.map(\.time) == session.candidates.times, "analysed times, not player times")
         #expect(t.timeOffset == 0.25, "offset = candidates.originalStartTime")
         #expect(abs(t.holdTolerance - 0.05) < 1e-9, "30 fps -> 0.05")
-        #expect(!t.verdictsSuppressed)
+        #expect(!t.viewCaveat, "side view: no caveat")
     }
 
     @Test func phaseAndRepIndexAreCopiedFromTheTrace() throws {
@@ -302,14 +302,50 @@ struct OverlayBuilderLineTests {
         #expect(bad.isEmpty, "frames: \(bad.prefix(10))")
     }
 
-    @Test func frontViewHidesTheLinesButKeepsTheSkeleton() throws {
-        let (session, t, _) = try build([lifter { $0.lateral = 1.2; $0.forward = 0.7 }])
+    @Test func frontViewDrawsTheLinesWithTheSameRulesAndKeepsRealMarkerKinds() throws {
+        let (session, t, ref) = try build([lifter { $0.lateral = 1.2; $0.forward = 0.7 }])
         try #require(session.report.analysis.warnings.contains(.frontViewSuspected), "setup: front-on synthetic view")
-        #expect(t.verdictsSuppressed)
-        #expect(t.frames.allSatisfy { $0.kneeLineY == nil && $0.hipLineY == nil })
-        #expect(t.frames.filter { !$0.segments.isEmpty }.count > 100, "skeleton still drawn (D6)")
-        #expect(t.markers.count == session.report.analysis.reps.count)
-        #expect(t.markers.allSatisfy { $0.kind == .notJudged })
+        #expect(t.viewCaveat, "front view: caveat flag set")
+        #expect(t.frames.filter { !$0.segments.isEmpty }.count > 100, "skeleton still drawn")
+
+        // Same line rule as a side view: not a hole, raw measured hip and knee >= validConfidence.
+        var want: [Int: (knee: Double, hip: Double)] = [:]
+        for (i, f) in ref.trace.frames.enumerated() where !f.isHole && isValid(f.hip) && isValid(f.knee) {
+            guard let k = f.smoothedKneeY, let h = f.smoothedHipY else { continue }
+            want[i] = (k, h)  // topOfKneeOffset 0
+        }
+        try #require(want.count > 100, "setup: the front-on clip has measurable frames")
+        var bad: [String] = []
+        for (i, f) in t.frames.enumerated() {
+            if let w = want[i] {
+                if f.kneeLineY.map({ abs($0 - w.knee) < 1e-12 }) != true { bad.append("frame \(i) knee \(String(describing: f.kneeLineY)) != \(w.knee)") }
+                if f.hipLineY.map({ abs($0 - w.hip) < 1e-12 }) != true { bad.append("frame \(i) hip \(String(describing: f.hipLineY)) != \(w.hip)") }
+            } else if f.kneeLineY != nil || f.hipLineY != nil {
+                bad.append("frame \(i) must draw no lines")
+            }
+        }
+        #expect(bad.isEmpty, "\(bad.count) problems; first: \(bad.prefix(5))")
+
+        let reps = session.report.analysis.reps
+        try #require(!reps.isEmpty && t.markers.count == reps.count)
+        for (m, rep) in zip(t.markers, reps) {
+            let kind: RepMarker.Kind = switch rep.verdict { case .pass: .depthMet; case .fail: .aboveParallel; case .uncertain: .couldntTell }
+            #expect(m.kind == kind, "rep \(m.repNumber): the real verdict kind")
+        }
+    }
+
+    @Test func frontViewHoleFramesStillDrawNothingButTheChipData() throws {
+        let (session, t, ref) = try build([lifter {
+            $0.lateral = 1.2; $0.forward = 0.7
+            $0.dropouts = [.init(joints: [.leftAnkle, .rightAnkle], range: 1.8...2.4)]
+        }])
+        try #require(session.report.analysis.warnings.contains(.frontViewSuspected), "setup: front-on synthetic view")
+        let holes = ref.trace.frames.indices.filter { ref.trace.frames[$0].isHole }
+        try #require(!holes.isEmpty, "setup: the dropout makes hole frames")
+        for i in holes {
+            let f = t.frames[i]
+            #expect(f.isHole && f.segments.isEmpty && f.joints.isEmpty && f.kneeLineY == nil && f.hipLineY == nil, "frame \(i)")
+        }
     }
 }
 

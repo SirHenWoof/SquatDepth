@@ -59,14 +59,12 @@ struct OverlayFrame: Sendable, Equatable {
 /// A rep marker on the scrubber/strip. All times are on the PLAYER timeline (analysed time + offset).
 struct RepMarker: Sendable, Equatable, Identifiable {
     enum Kind: Sendable, Equatable, CaseIterable {
-        /// verdict .pass (verdicts shown).
+        /// verdict .pass.
         case depthMet
-        /// verdict .fail (verdicts shown).
+        /// verdict .fail.
         case aboveParallel
-        /// verdict .uncertain (verdicts shown).
+        /// verdict .uncertain.
         case couldntTell
-        /// Every rep when verdicts are suppressed (frontViewSuspected), whatever its verdict.
-        case notJudged
     }
 
     /// 1-based, chronological (== the results row's repNumber).
@@ -107,15 +105,16 @@ struct OverlayTimeline: Sendable, Equatable {
     var timeOffset: TimeInterval
     /// How long after an analysed frame it is still shown: `holdTolerance(forFrameTimes:)` of `frames`.
     var holdTolerance: TimeInterval
-    /// frontViewSuspected: knee/hip lines hidden, markers all `.notJudged`, no verdict wording anywhere.
-    var verdictsSuppressed: Bool
+    /// frontViewSuspected: verdicts, markers and lines are as on a side view; the presentation adds
+    /// `Copy.viewCaveat` ("less reliable from this angle").
+    var viewCaveat: Bool
 
     /// `holdTolerance` is derived from the frame times (see `holdTolerance(forFrameTimes:)`).
-    init(frames: [OverlayFrame], markers: [RepMarker] = [], timeOffset: TimeInterval = 0, verdictsSuppressed: Bool = false) {
+    init(frames: [OverlayFrame], markers: [RepMarker] = [], timeOffset: TimeInterval = 0, viewCaveat: Bool = false) {
         self.frames = frames
         self.markers = markers
         self.timeOffset = timeOffset
-        self.verdictsSuppressed = verdictsSuppressed
+        self.viewCaveat = viewCaveat
         self.holdTolerance = Self.holdTolerance(forFrameTimes: frames.map(\.time))
     }
 

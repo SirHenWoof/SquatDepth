@@ -5,49 +5,46 @@ import Foundation
 /// Pure mapping from `OverlayTimeline` to `OverlayPresentation`.
 enum OverlayFormatter {
     /// - Parameters:
-    ///   - timeline: The built overlay (markers, `verdictsSuppressed`).
+    ///   - timeline: The built overlay (markers, `viewCaveat`).
     ///   - topOfKneeOffset: `session.analyzerConfiguration.topOfKneeOffset` (chooses the knee-line label).
-    /// When `timeline.verdictsSuppressed`: every marker uses `Copy.symbolNotJudged` and `Copy.depthNotJudged`,
-    /// no verdict text, uncertain reason or verdict symbol appears in any string, and the line labels and
-    /// legend are nil (the lines are hidden).
+    /// Marker kinds are presented unchanged. When `timeline.viewCaveat` (front/rear view): every marker's
+    /// accessibility label ends with `Copy.viewCaveat` and `viewCaveat` is `Copy.viewCaveat` (whatever the
+    /// offset); the lines, labels and legend follow the same rules as a side view.
     static func present(_ timeline: OverlayTimeline, topOfKneeOffset: Double) -> OverlayPresentation {
-        let suppressed = timeline.verdictsSuppressed
+        let caveat = timeline.viewCaveat ? Copy.viewCaveat : nil
         let markers = timeline.markers.map { m in
-            // Belt and braces: a suppressed timeline never shows a verdict, whatever the marker kind says.
-            let kind: RepMarker.Kind = suppressed ? .notJudged : m.kind
             let accessibility = [
-                Copy.repLabel(m.repNumber), verdictText(for: kind), Copy.bottomTime(ResultsFormatter.formatTime(m.bottomTime)),
-            ].joined(separator: ", ")
+                Copy.repLabel(m.repNumber), verdictText(for: m.kind),
+                Copy.bottomTime(ResultsFormatter.formatTime(m.bottomTime)), caveat,
+            ].compactMap { $0 }.joined(separator: ", ")
             return OverlayPresentation.Marker(
-                repNumber: m.repNumber, kind: kind, bottomTime: m.bottomTime, symbol: symbol(for: kind),
+                repNumber: m.repNumber, kind: m.kind, bottomTime: m.bottomTime, symbol: symbol(for: m.kind),
                 label: Copy.repLabel(m.repNumber), accessibilityLabel: accessibility)
         }
         return OverlayPresentation(
             markers: markers,
-            kneeLineLabel: suppressed ? nil : kneeLineLabel(topOfKneeOffset: topOfKneeOffset),
-            hipLineLabel: suppressed ? nil : Copy.hipLineLabel,
-            legend: !suppressed && topOfKneeOffset == 0 ? Copy.overlayLegend : nil,
-            noMeasurementText: Copy.noMeasurementChip)
+            kneeLineLabel: kneeLineLabel(topOfKneeOffset: topOfKneeOffset),
+            hipLineLabel: Copy.hipLineLabel,
+            legend: topOfKneeOffset == 0 ? Copy.overlayLegend : nil,
+            noMeasurementText: Copy.noMeasurementChip,
+            viewCaveat: caveat)
     }
 
-    /// `.depthMet -> Copy.symbolPass`, `.aboveParallel -> Copy.symbolFail`, `.couldntTell -> Copy.symbolUncertain`,
-    /// `.notJudged -> Copy.symbolNotJudged`.
+    /// `.depthMet -> Copy.symbolPass`, `.aboveParallel -> Copy.symbolFail`, `.couldntTell -> Copy.symbolUncertain`.
     static func symbol(for kind: RepMarker.Kind) -> String {
         switch kind {
         case .depthMet: Copy.symbolPass
         case .aboveParallel: Copy.symbolFail
         case .couldntTell: Copy.symbolUncertain
-        case .notJudged: Copy.symbolNotJudged
         }
     }
 
-    /// `Copy.verdictPass` / `verdictFail` / `verdictUncertain` / `depthNotJudged`.
+    /// `Copy.verdictPass` / `verdictFail` / `verdictUncertain`.
     static func verdictText(for kind: RepMarker.Kind) -> String {
         switch kind {
         case .depthMet: Copy.verdictPass
         case .aboveParallel: Copy.verdictFail
         case .couldntTell: Copy.verdictUncertain
-        case .notJudged: Copy.depthNotJudged
         }
     }
 

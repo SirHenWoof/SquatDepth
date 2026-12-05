@@ -13,7 +13,7 @@ import SwiftUI
 /// - Otherwise, in this order (later on top):
 ///   1. Knee (depth) line at `kneeLineY`, `Palette.kneeLine`, solid, `Metrics.kneeLineWidth`, spanning the
 ///      FULL width of `videoRect`; drawn only when `frame.kneeLineY != nil` AND `presentation.kneeLineLabel
-///      != nil` (nil label = verdicts suppressed, front/rear view: lines hidden even if the frame has values).
+///      != nil` (the formatter always sets the labels, front/rear view included).
 ///   2. Hip line at `hipLineY`, `Palette.hipLine`, solid, `Metrics.hipLineWidth`, full width; same rule with
 ///      `presentation.hipLineLabel`.
 ///   3. Other-side segments (`!isMeasuredSide`): `Palette.segment` at `Metrics.otherSideOpacity` (0.4),
@@ -66,7 +66,7 @@ struct OverlayCanvas: View {
             return
         }
 
-        // 1-2. Depth and hip lines (hidden when the presentation suppresses them: front/rear view).
+        // 1-2. Depth and hip lines (only when the frame has a value and the presentation a label).
         var labels: [(text: String, colour: OverlayRGB, bottom: CGFloat)] = []
         let lines: [(y: Double?, label: String?, colour: OverlayRGB, width: CGFloat)] = [
             (frame.kneeLineY, presentation.kneeLineLabel, Palette.kneeLine, Metrics.kneeLineWidth),
