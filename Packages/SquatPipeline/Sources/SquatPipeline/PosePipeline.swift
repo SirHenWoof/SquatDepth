@@ -111,8 +111,7 @@ public enum PosePipeline {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
-        let selection = SubjectSelection.select(from: set)
-        let frames = selection.poseFrames(for: .automatic, in: set)
+        let (selection, frames) = resolve(set, choice: .automatic)
         let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
         let diag = diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started)
         return DebugReport(
@@ -162,11 +161,42 @@ public enum PosePipeline {
         report(from: set, choice: choice, analyzer: analyzer, started: ContinuousClock.now)
     }
 
+    /// Like `report(from:choice:analyzer:)`, but also returns the `SubjectSelection` that produced the
+    /// report so callers can tell "several people" (`.ambiguous`) from "nobody found" (`.none`).
+    ///
+    /// Links, scores and selects ONCE; `report` equals `report(from:choice:analyzer:)` for the same inputs
+    /// (except `diagnostics.processingTime`, wall-clock) and `report.analysis` equals
+    /// `debugReport(...).report.analysis` for `.automatic`. Pure, synchronous, deterministic.
+    /// `.track`/`.point` overrides resolve even when `selection.status` is `.ambiguous`; the selection is
+    /// returned unchanged (its status always describes the automatic outcome).
+    public static func reportWithSelection(
+        from set: CandidateSet,
+        choice: SubjectChoice = .automatic,
+        analyzer: SquatAnalyzer = SquatAnalyzer()
+    ) -> (report: PipelineReport, selection: SubjectSelection) {
+        let resolved = resolve(set, choice: choice)
+        let report = makeReport(resolved.frames, set: set, analyzer: analyzer, started: ContinuousClock.now)
+        return (report, resolved.selection)
+    }
+
     private static func report(
         from set: CandidateSet, choice: SubjectChoice, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
     ) -> PipelineReport {
+        makeReport(resolve(set, choice: choice).frames, set: set, analyzer: analyzer, started: started)
+    }
+
+    /// The single place where candidates are linked, scored and selected (`SubjectSelection.select`) and
+    /// the chosen subject's frames are extracted. `selection` is always the automatic outcome.
+    private static func resolve(
+        _ set: CandidateSet, choice: SubjectChoice
+    ) -> (selection: SubjectSelection, frames: [PoseFrame]) {
         let selection = SubjectSelection.select(from: set)
-        let frames = selection.poseFrames(for: choice, in: set)
+        return (selection, selection.poseFrames(for: choice, in: set))
+    }
+
+    private static func makeReport(
+        _ frames: [PoseFrame], set: CandidateSet, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
+    ) -> PipelineReport {
         let analysis = analyzer.analyze(frames: frames, imageAspectRatio: set.imageAspectRatio)
         return PipelineReport(
             analysis: analysis,
