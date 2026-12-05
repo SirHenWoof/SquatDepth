@@ -1,0 +1,54 @@
+import Foundation
+import SquatPipeline
+import Testing
+@testable import SquatUI
+
+@Suite("FailureMapping")
+struct FailureMappingTests {
+    struct Boom: Error {}
+
+    @Test(arguments: [
+        (VideoProcessorError.fileNotFound, AnalysisFailure.fileMissing),
+        (VideoProcessorError.unreadable, AnalysisFailure.unreadable),
+        (VideoProcessorError.noVideoTrack, AnalysisFailure.noVideoTrack),
+    ])
+    func processorErrorsMap(error: VideoProcessorError, expected: AnalysisFailure) {
+        #expect(FailureMapping.outcome(for: error) == .failure(expected))
+    }
+
+    @Test func cancellationIsAPhaseNotAFailure() {
+        #expect(FailureMapping.outcome(for: CancellationError()) == .cancelled)
+    }
+
+    @Test func importErrorMapsToCouldNotImport() {
+        #expect(FailureMapping.outcome(for: VideoImportError.copyFailed) == .failure(.couldNotImport))
+    }
+
+    @Test func anythingElseIsUnexpected() {
+        #expect(FailureMapping.outcome(for: Boom()) == .failure(.unexpected))
+        #expect(FailureMapping.outcome(for: URLError(.badURL)) == .failure(.unexpected))
+    }
+
+    @Test func analysisFailurePassesThrough() {
+        #expect(FailureMapping.outcome(for: AnalysisFailure.noVideoTrack) == .failure(.noVideoTrack))
+    }
+
+    @Test(arguments: AnalysisFailure.allCases)
+    func everyFailureHasMessageAndAction(failure: AnalysisFailure) {
+        #expect(!failure.userMessage.isEmpty)
+        #expect(failure.actionTitle == "Choose another video")
+    }
+
+    @Test func messagesAreDistinctPerFailure() {
+        let messages = AnalysisFailure.allCases.map(\.userMessage)
+        #expect(Set(messages).count == messages.count)
+    }
+
+    @Test func messagesMatchCopy() {
+        #expect(AnalysisFailure.fileMissing.userMessage == Copy.failureFileMissing)
+        #expect(AnalysisFailure.unreadable.userMessage == Copy.failureUnreadable)
+        #expect(AnalysisFailure.noVideoTrack.userMessage == Copy.failureNoVideoTrack)
+        #expect(AnalysisFailure.couldNotImport.userMessage == Copy.failureCouldNotImport)
+        #expect(AnalysisFailure.unexpected.userMessage == Copy.failureUnexpected)
+    }
+}

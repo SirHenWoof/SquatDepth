@@ -1,0 +1,111 @@
+import Foundation
+
+/// Abstraction over security-scoped resource access (injectable so tests can count calls).
+public protocol SecurityScopeAccessing: Sendable {
+    /// Starts access; returns false for URLs that are not security scoped (e.g. already local files).
+    func startAccessing(_ url: URL) -> Bool
+    /// Ends access. Called exactly once per `startAccessing` that returned true, even when the copy fails.
+    func stopAccessing(_ url: URL)
+}
+
+/// Production scope: `URL.startAccessingSecurityScopedResource()` / `stopAccessing...`.
+public struct SystemSecurityScope: SecurityScopeAccessing {
+    public init() {}
+    public func startAccessing(_ url: URL) -> Bool { url.startAccessingSecurityScopedResource() }
+    public func stopAccessing(_ url: URL) { url.stopAccessingSecurityScopedResource() }
+}
+
+/// Owns the on-disk workspace for working copies.
+public protocol VideoStore: Sendable {
+    /// Removes the working copy's whole import directory. Silent when already gone; refuses (no-op) for
+    /// anything outside the workspace.
+    func discard(_ clip: URL)
+    /// Launch sweep: removes every stale import directory in the workspace.
+    func sweepStaleImports()
+}
+
+/// Copies a picked video into the workspace.
+public protocol VideoImporting: VideoStore {
+    /// Copies `source` to `<base>/SquatDepthImports/<uuid>/<source filename>` and returns the copy.
+    /// Throws `VideoImportError.copyFailed` on any I/O failure and `CancellationError` when the calling
+    /// task is already cancelled (nothing is left behind in either case).
+    func importVideo(from source: URL) async throws -> URL
+}
+
+/// Import failure (maps to `AnalysisFailure.couldNotImport`).
+public enum VideoImportError: Error, Equatable {
+    case copyFailed
+}
+
+/// File-system importer. Workspace = `baseDirectory/SquatDepthImports`; each import gets a fresh
+/// `<uuid>` directory marked excluded-from-backup. Security scope is started on `source` and stopped
+/// exactly once per successful start, on every exit path.
+public struct VideoImporter: VideoImporting {
+    public static let workspaceFolderName = "SquatDepthImports"
+
+    public let baseDirectory: URL
+    public let scope: any SecurityScopeAccessing
+
+    /// - Parameter baseDirectory: Defaults to the app's temporary directory.
+    public init(
+        baseDirectory: URL = FileManager.default.temporaryDirectory,
+        scope: any SecurityScopeAccessing = SystemSecurityScope()
+    ) {
+        self.baseDirectory = baseDirectory
+        self.scope = scope
+    }
+
+    /// `baseDirectory/SquatDepthImports`.
+    public var workspaceDirectory: URL {
+        baseDirectory.appendingPathComponent(Self.workspaceFolderName, isDirectory: true)
+    }
+
+    public func importVideo(from source: URL) async throws -> URL {
+        try Task.checkCancellation()
+        let scoped = scope.startAccessing(source)
+        defer { if scoped { scope.stopAccessing(source) } }
+
+        let fileManager = FileManager.default
+        let directory = workspaceDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var mutableDirectory = directory
+            // Best effort: the temporary directory is not backed up anyway.
+            try? mutableDirectory.setResourceValues(values)
+
+            try Task.checkCancellation()
+            let name = source.lastPathComponent.isEmpty ? "video" : source.lastPathComponent
+            let destination = directory.appendingPathComponent(name, isDirectory: false)
+            try fileManager.copyItem(at: source, to: destination)
+            // `copyItem` is not interruptible; honour a cancellation that arrived meanwhile.
+            try Task.checkCancellation()
+            return destination
+        } catch {
+            try? fileManager.removeItem(at: directory)
+            if error is CancellationError { throw error }
+            throw VideoImportError.copyFailed
+        }
+    }
+
+    public func discard(_ clip: URL) {
+        let directory = clip.deletingLastPathComponent()
+        // Only `<workspace>/<uuid>/<file>` is ever deleted; symlinks are resolved so /var vs /private/var
+        // spellings compare equal.
+        guard UUID(uuidString: directory.lastPathComponent) != nil,
+            directory.deletingLastPathComponent().resolvingSymlinksInPath()
+                == workspaceDirectory.resolvingSymlinksInPath()
+        else { return }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    public func sweepStaleImports() {
+        let fileManager = FileManager.default
+        guard
+            let entries = try? fileManager.contentsOfDirectory(
+                at: workspaceDirectory, includingPropertiesForKeys: nil)
+        else { return }
+        for entry in entries { try? fileManager.removeItem(at: entry) }
+    }
+}

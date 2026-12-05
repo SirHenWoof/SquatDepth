@@ -4,15 +4,15 @@ options:
   deploymentTarget:
     iOS: "18.0"
 packages:
-  SquatCore:
-    path: Packages/SquatCore
+  SquatUI:
+    path: Packages/SquatUI
 targets:
   SquatDepth:
     type: application
     platform: iOS
     sources: [SquatDepth]
     dependencies:
-      - package: SquatCore
+      - package: SquatUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fradin.SquatDepth

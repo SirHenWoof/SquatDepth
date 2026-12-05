@@ -1,0 +1,90 @@
+/// Every user-facing string in the package lives here (a lint test enforces it for presentation/views).
+public enum Copy {
+    // Verdicts
+    public static let verdictPass = "Depth met"
+    public static let verdictFail = "Above parallel"
+    public static let verdictUncertain = "Couldn't tell"
+    public static let depthNotJudged = "Depth can't be judged from this angle"
+    public static let symbolPass = "checkmark.circle.fill"
+    public static let symbolFail = "xmark.circle.fill"
+    public static let symbolUncertain = "questionmark.circle.fill"
+
+    // Uncertain reasons
+    public static let reasonLowConfidence = "Low confidence in the joint positions."
+    public static let reasonNearKneeLine = "Hip is very close to the knee line."
+    public static let reasonMissingData = "Not enough joint data for this rep."
+
+    // Summary
+    public static let noSquatsSummary = "No squats detected."
+    public static let depthNotMeasurableSummary = "Depth not measurable"
+
+    // Banners
+    public static let frontViewBanner =
+        "This looks filmed from the front or back. Squat depth can't be measured from that angle. Film from the side or at 45 degrees."
+    public static let lowConfidenceBanner = "The app had trouble seeing your joints, so results may be unreliable."
+    public static let ambiguousBanner =
+        "Several people are in the frame and we can't tell who's lifting. Try a clip with only the lifter in view. Choosing a person will come in a later version."
+    public static let noSubjectBanner = "We couldn't find a person squatting."
+    public static let untrackableBanner = "We couldn't track your legs well enough to measure."
+
+    // Footnotes
+    public static let hipCreaseNote =
+        "Depth is estimated from the hip joint, which approximates the hip crease. Treat results as a guide, not a judging decision."
+    public static let zeroRepFootnote = "Only movements with a clear knee bend are counted."
+
+    // Failures
+    public static let chooseAnotherVideo = "Choose another video"
+    public static let failureFileMissing = "We couldn't find that video. It may have been moved or deleted."
+    public static let failureUnreadable = "That file couldn't be opened as a video. It may be damaged or in an unsupported format."
+    public static let failureNoVideoTrack = "That file doesn't contain any video."
+    public static let failureCouldNotImport =
+        "We couldn't copy that video into the app. Make sure it's downloaded and available, then try again."
+    public static let failureUnexpected = "Something went wrong while analyzing the video. Please try again."
+
+    // Progress / controls
+    public static let preparingVideo = "Preparing video..."
+    public static let analyzing = "Analyzing..."
+    public static let cancel = "Cancel"
+    public static let cancelledTitle = "Cancelled"
+
+    // Screens and controls (views)
+    public static let appTitle = "SquatDepth"
+    public static let importIntro =
+        "Choose a video of your squats. For the best results film from the side or at 45 degrees, with your whole body and the floor in view."
+    public static let chooseFromPhotos = "Choose from Photos"
+    public static let chooseFromFiles = "Choose from Files"
+    public static let chooseFromPhotosHint = "Opens your photo library to pick a video."
+    public static let chooseFromFilesHint = "Opens the Files app to pick a video."
+    public static let cancelHint = "Stops the analysis and discards the video."
+    public static let progressLabel = "Analysis progress"
+    public static let cancelledMessage = "The analysis was cancelled. No results were saved."
+    public static let failureTitle = "Couldn't analyze this video"
+    public static let resultsTitle = "Results"
+
+    // Rep rows (formatted values come from the formatter; wording lives here)
+    public static let notAvailable = "n/a"
+    public static let tierHigh = "High"
+    public static let tierMedium = "Medium"
+    public static let tierLow = "Low"
+
+    /// "Knee angle: 92" + degree sign, or "Knee angle: n/a".
+    public static func kneeAngle(_ degrees: Int?) -> String {
+        guard let degrees else { return "Knee angle: \(notAvailable)" }
+        return "Knee angle: \(degrees)\u{00B0}"
+    }
+    /// "Bottom at 1:05.5".
+    public static func bottomTime(_ formatted: String) -> String { "Bottom at \(formatted)" }
+    /// "Duration: 2.4 s" (`formatted` is the number already rounded to tenths).
+    public static func duration(_ formatted: String) -> String { "Duration: \(formatted) s" }
+    /// "Confidence: High (86%)".
+    public static func confidence(tierName: String, percent: Int) -> String {
+        "Confidence: \(tierName) (\(percent)%)"
+    }
+    /// "Rep 3".
+    public static func repLabel(_ number: Int) -> String { "Rep \(number)" }
+    /// "N reps: a depth met, b above parallel, c couldn't tell." ("1 rep" when singular).
+    public static func summary(total: Int, passed: Int, failed: Int, uncertain: Int) -> String {
+        let noun = total == 1 ? "rep" : "reps"
+        return "\(total) \(noun): \(passed) depth met, \(failed) above parallel, \(uncertain) couldn't tell."
+    }
+}

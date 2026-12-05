@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0E858C181792D2412042ACA1 /* SquatCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3FEEBEC2BF4FBE2181C6524A /* SquatCore */; };
+		0E858C181792D2412042ACA1 /* SquatUI in Frameworks */ = {isa = PBXBuildFile; productRef = A43498C541B186055041A63B /* SquatUI */; };
 		3DA8F104FE44BB20E9E14174 /* SmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAD3D4B63DEE14314DE5A18F /* SmokeTests.swift */; };
 		62ED46450A88F4C4FD57FDA8 /* SquatDepthApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF4407ECBB21F8116C973E4 /* SquatDepthApp.swift */; };
 /* End PBXBuildFile section */
@@ -25,9 +25,9 @@
 /* Begin PBXFileReference section */
 		40814430A3D7A8A7C593B6C7 /* SquatDepth.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SquatDepth.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		97350D3947A7D5A347805397 /* SquatDepthTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SquatDepthTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0C3774DC355BC25194EB285 /* SquatUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SquatUI; path = Packages/SquatUI; sourceTree = SOURCE_ROOT; };
 		ACF4407ECBB21F8116C973E4 /* SquatDepthApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SquatDepthApp.swift; sourceTree = "<group>"; };
 		BAD3D4B63DEE14314DE5A18F /* SmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmokeTests.swift; sourceTree = "<group>"; };
-		F6435B1CCD531C25D26B0B13 /* SquatCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SquatCore; path = Packages/SquatCore; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -35,7 +35,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				0E858C181792D2412042ACA1 /* SquatCore in Frameworks */,
+				0E858C181792D2412042ACA1 /* SquatUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -72,7 +72,7 @@
 		E92F4AF9DAA5A29D1118629C /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				F6435B1CCD531C25D26B0B13 /* SquatCore */,
+				A0C3774DC355BC25194EB285 /* SquatUI */,
 			);
 			path = Packages;
 			sourceTree = "<group>";
@@ -119,7 +119,7 @@
 			);
 			name = SquatDepth;
 			packageProductDependencies = (
-				3FEEBEC2BF4FBE2181C6524A /* SquatCore */,
+				A43498C541B186055041A63B /* SquatUI */,
 			);
 			productName = SquatDepth;
 			productReference = 40814430A3D7A8A7C593B6C7 /* SquatDepth.app */;
@@ -149,7 +149,7 @@
 			mainGroup = 1F848514E96F4CD515CB0C0A;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				1125F7A6942D1BC42A0B3352 /* XCLocalSwiftPackageReference "Packages/SquatCore" */,
+				BE920D57ADD44F571EF7F9A6 /* XCLocalSwiftPackageReference "Packages/SquatUI" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 70DFE71C95755DEF6F3E63E3 /* Products */;
@@ -418,16 +418,16 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		1125F7A6942D1BC42A0B3352 /* XCLocalSwiftPackageReference "Packages/SquatCore" */ = {
+		BE920D57ADD44F571EF7F9A6 /* XCLocalSwiftPackageReference "Packages/SquatUI" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/SquatCore;
+			relativePath = Packages/SquatUI;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		3FEEBEC2BF4FBE2181C6524A /* SquatCore */ = {
+		A43498C541B186055041A63B /* SquatUI */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = SquatCore;
+			productName = SquatUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
