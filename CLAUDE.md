@@ -46,7 +46,7 @@ xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination '
 `xcodebuild test` has NOT been run (no simulator runtime installed). XcodeGen is not installed system-wide: regenerate with a downloaded binary; never hand-edit the .xcodeproj.
 
 ## Behaviour and policies (UI)
-- Suspected front/rear view: NO pass/fail badge or text anywhere, including accessibility labels; summary is "Depth not measurable".
+- Suspected front/rear view: verdicts, summary and overlay lines/markers as on a side view, plus a "less reliable than a side view" warning banner and a per-rep "Less reliable from this angle." caveat (rows, marker labels, under the player); confidence shown as measured.
 - The hip-crease note is always shown. Zero reps shows the footnote without a count.
 - Confidence = tier + percent clamped to the tier; thresholds 0.7/0.4 are named constants in the formatter, unvalidated on real clips.
 - Imports are copied to `tmp/SquatDepthImports/<uuid>/` (excluded from backup), swept at launch, deleted on new import/reset/failure. A cancelled run keeps its copy until reset, new import or next launch. Photos picks are staged, then copied again.
