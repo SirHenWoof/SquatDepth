@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "video": "IMG_5296.mov",
+  "notes": "Verdict from the lifter: depth clearly hit. Bottom window, rep count and camera angle are Claude's reading of raw frames. Filmed from BEHIND (rear view, slightly off-axis), outdoors, back squat with belt. 10.9 s clip with ONE squat: descent from about 1.6 s, lowest about 2.2-2.9 s (rising by 3.4 s), standing by about 6.1 s, then he walks the bar back to the rack (about 6.5-8.8 s) and walks to the phone (about 9.3 s onwards). Depth cannot be MEASURED from behind, so the analyzer should warn that the camera looks head-on. The walk-back and rerack are NOT reps; the analyzer reporting extra reps there would be a false positive.",
+  "cameraAngle": "front",
+  "expectedWarnings": ["frontViewSuspected"],
+  "reps": [
+    { "bottomWindow": { "from": 2.2, "to": 2.9 }, "verdict": "pass", "notes": "lifter: depth clearly hit; unmeasurable from behind" }
+  ]
+}

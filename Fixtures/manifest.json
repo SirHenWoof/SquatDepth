@@ -2,6 +2,11 @@
   "schemaVersion": 1,
   "videos": [
     {
+      "name": "IMG_5296.mov",
+      "size": 18658950,
+      "sha256": "bbe98b6de85b76ed41438394bc2ea66e0ebd926e2312c3b9eb3108bcdb6a7485"
+    },
+    {
       "name": "IMG_5569.mov",
       "size": 9342059,
       "sha256": "6c74dc942d0ed7d6bb82712db36c8172e06c888c9d16eb50adae4d761754784a"
