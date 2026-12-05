@@ -10,7 +10,8 @@ import Observation
 /// - `cancel()` is synchronous: while importing/processing it sets `.cancelled` immediately and cancels the
 ///   task; a result that arrives afterwards (or from a superseded run) is discarded. No-op otherwise.
 /// - `reset()` from results/failed/cancelled discards the working copy and returns to `.idle`.
-/// - The working copy is discarded on new import, reset and failure.
+/// - The working copy is discarded on new import, reset and failure, always after `playback.tearDown()`.
+/// - Results load `playback` with the session (the overlay is built off the main actor).
 @MainActor @Observable
 public final class AnalysisViewModel {
     public private(set) var phase: Phase = .idle
@@ -26,9 +27,26 @@ public final class AnalysisViewModel {
     /// The app-owned copy of the clip behind the current phase; discarded on new import, reset, failure.
     private var workingCopy: URL?
 
-    public init(analyzer: any VideoAnalyzing, importer: any VideoImporting) {
+    /// Playback of the current results (D4): `playback.load(session:)` when results arrive;
+    /// `playback.tearDown()` inside `discardWorkingCopy()` BEFORE `importer.discard` (reset, new import,
+    /// failure), so the player never holds an item for a deleted file.
+    let playback: PlaybackModel
+
+    /// Uses the AVPlayer adapter on iOS; the macOS build (which runs `swift test`) gets a no-op player.
+    public convenience init(analyzer: any VideoAnalyzing, importer: any VideoImporting) {
+        #if os(iOS)
+        let player: any PlayerControlling = AVPlayerAdapter()
+        #else
+        let player: any PlayerControlling = NoOpPlayer()
+        #endif
+        self.init(analyzer: analyzer, importer: importer, playback: PlaybackModel(player: player))
+    }
+
+    /// Test seam: inject the playback model (with a fake player / build closure).
+    init(analyzer: any VideoAnalyzing, importer: any VideoImporting, playback: PlaybackModel) {
         self.analyzer = analyzer
         self.importer = importer
+        self.playback = playback
     }
 
     /// Starts the import-and-analyze flow for a picked file.
@@ -85,7 +103,9 @@ public final class AnalysisViewModel {
         if next != phase { phase = next }
     }
 
+    /// Tears the player down first (pause, release the item), then deletes the copy.
     private func discardWorkingCopy() {
+        playback.tearDown()
         guard let clip = workingCopy else { return }
         workingCopy = nil
         importer.discard(clip)
@@ -112,7 +132,10 @@ public final class AnalysisViewModel {
             async let analysis = Self.analyze(copy, with: analyzer, progress: continuation)
             for await value in stream { receive(progress: value, run: run) }
             let session = try await analysis
-            if isCurrent(run) { apply(.finished(session)) }
+            if isCurrent(run) {
+                apply(.finished(session))
+                playback.load(session: session)
+            }
         } catch {
             guard isCurrent(run) else { return }
             switch FailureMapping.outcome(for: error) {

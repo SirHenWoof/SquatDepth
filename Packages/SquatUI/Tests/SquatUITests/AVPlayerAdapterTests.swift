@@ -1,0 +1,329 @@
+import AVFoundation
+import CoreMedia
+import Foundation
+import Testing
+@testable import SquatUI
+
+// AVPlayerAdapter against a real (tiny) H.264 clip on macOS. Serialized: real AVPlayers and AVAssetWriter
+// in parallel only add noise (there is no shared AV gate in SquatUITests).
+
+@MainActor
+@Suite("AVPlayerAdapter", .serialized, .timeLimit(.minutes(1)))
+struct AVPlayerAdapterTests {
+    /// 30 frames at 30 fps: a 1 s clip.
+    static let frameCount = 30
+    static let fps = 30.0
+
+    func clip() async throws -> URL {
+        try await TinyVideoWriter.write(frameCount: Self.frameCount, fps: Self.fps)
+    }
+
+    // MARK: Item lifecycle (existing behaviour)
+
+    @Test func loadInstallsAnItemAndTearDownReleasesIt() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        #expect(adapter.player.currentItem == nil)
+        adapter.load(url: url)
+        let item = try #require(adapter.player.currentItem, "load(url:) must install an item")
+        #expect((item.asset as? AVURLAsset)?.url == url)
+        #expect(adapter.player.rate == 0, "loaded paused")
+
+        adapter.tearDown()
+        #expect(adapter.player.currentItem == nil, "tearDown releases the item")
+        adapter.tearDown()  // idempotent
+        #expect(adapter.player.currentItem == nil)
+    }
+
+    @Test func tearDownWithoutAnyItemIsSafe() {
+        let adapter = AVPlayerAdapter()
+        adapter.tearDown()
+        adapter.tearDown()
+        #expect(adapter.player.currentItem == nil)
+    }
+
+    @Test func itemDurationIsTheClipLengthWithinAFrame() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url)
+        let duration = try #require(await adapter.itemDuration(), "a loaded clip has a duration")
+        let nominal = Double(Self.frameCount) / Self.fps
+        #expect(abs(duration - nominal) <= 1 / Self.fps + 1e-6, "got \(duration), nominal \(nominal)")
+    }
+
+    @Test func itemDurationIsNilWithoutAnItem() async throws {
+        let adapter = AVPlayerAdapter()
+        #expect(await adapter.itemDuration() == nil, "fresh adapter")
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        adapter.load(url: url)
+        adapter.tearDown()
+        #expect(await adapter.itemDuration() == nil, "after tearDown")
+    }
+
+    @Test func seekAndPlayWithoutAnItemDoNothing() {
+        let adapter = AVPlayerAdapter()
+        adapter.seek(to: CMTime(value: 1, timescale: 2), toleranceBefore: .zero, toleranceAfter: .zero)
+        adapter.play()
+        #expect(adapter.player.currentItem == nil)
+        #expect(adapter.player.rate == 0, "play with no item must not start the player")
+        #expect(adapter.player.timeControlStatus == .paused)
+        let t = adapter.currentTime()
+        #expect(!t.isNumeric || t.seconds == 0, "seek with no item must not move the playhead; got \(t.seconds)")
+        adapter.pause()  // also harmless
+    }
+
+    @Test func seekAndPlayAfterTearDownDoNothing() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url)
+        adapter.tearDown()
+        adapter.seek(to: CMTime(value: 1, timescale: 2), toleranceBefore: .zero, toleranceAfter: .zero)
+        adapter.play()
+        #expect(adapter.player.currentItem == nil)
+        #expect(adapter.player.rate == 0)
+    }
+
+    // MARK: Periodic observer (NEW: removed by tearDown)
+
+    @Test func tearDownRemovesThePeriodicTimeObserver() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.setPeriodicTimeHandler(interval: 0.1) { _ in }
+        #expect(adapter.hasPeriodicObserver, "registering a handler installs the observer")
+        adapter.load(url: url)
+        adapter.tearDown()
+        #expect(!adapter.hasPeriodicObserver, "NEW: tearDown must remove the periodic time observer")
+        adapter.tearDown()  // a second teardown with no observer is safe
+        #expect(!adapter.hasPeriodicObserver)
+    }
+
+    /// Guards the design: removing the observer on tearDown must not lose the handler for the next load
+    /// (AnalysisViewModel tears down and then loads the next session through the same PlaybackModel/adapter).
+    @Test func theNextLoadAfterTearDownReinstallsThePeriodicObserver() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.setPeriodicTimeHandler(interval: 0.1) { _ in }
+        adapter.load(url: url)
+        adapter.tearDown()
+        adapter.load(url: url)
+        #expect(adapter.hasPeriodicObserver, "load after tearDown must observe again with the registered handler")
+        adapter.tearDown()
+    }
+
+    @Test func thePeriodicHandlerFiresAgainAfterTearDownAndReload() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let box = ShotBox()
+        adapter.setPeriodicTimeHandler(interval: 0.05) { _ in box.shot?.fire(true) }
+        adapter.load(url: url)
+        adapter.tearDown()
+        adapter.load(url: url)
+        let shot = OneShot()
+        box.shot = shot
+        adapter.play()
+        await awaitShot(shot, "a periodic tick after tearDown + load + play", timeout: .seconds(5))
+        adapter.tearDown()
+    }
+
+    // MARK: Playback state (NEW: timeControlStatus KVO)
+
+    @Test func thePlayersStatusIsReportedThroughThePlaybackStateHandler() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let box = StateBox()
+        adapter.setPlaybackStateHandler { isPlaying in box.report(isPlaying) }
+        adapter.load(url: url)
+        let playing = box.expect(true)
+        adapter.play()
+        let sawPlaying = await awaitShot(playing, "the handler to report playing (timeControlStatus KVO)", timeout: .seconds(3))
+        if sawPlaying {
+            let paused = box.expect(false)
+            adapter.pause()
+            await awaitShot(paused, "the handler to report paused", timeout: .seconds(3))
+        }
+        adapter.tearDown()
+    }
+
+    // MARK: Status KVO lifecycle (review FAIL gap 3; `hasStatusObservation` is a test seam)
+
+    @Test func loadWithAStateHandlerInstallsTheStatusObservation() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.setPlaybackStateHandler { _ in }
+        adapter.load(url: url)
+        #expect(adapter.hasStatusObservation, "after load the timeControlStatus KVO is installed")
+        adapter.tearDown()
+    }
+
+    @Test func tearDownRemovesTheStatusObservation() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.setPlaybackStateHandler { _ in }
+        adapter.load(url: url)
+        adapter.tearDown()
+        #expect(!adapter.hasStatusObservation, "NEW: tearDown must invalidate the timeControlStatus KVO")
+        adapter.tearDown()  // idempotent
+        #expect(!adapter.hasStatusObservation)
+    }
+
+    @Test func theNextLoadAfterTearDownReinstallsTheStatusObservation() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.setPlaybackStateHandler { _ in }
+        adapter.load(url: url)
+        adapter.tearDown()
+        adapter.load(url: url)
+        #expect(adapter.hasStatusObservation, "load after tearDown must observe again with the registered handler")
+        adapter.tearDown()
+    }
+
+    @Test func theStateHandlerReportsPlayingAgainAfterTearDownAndReload() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let box = StateBox()
+        adapter.setPlaybackStateHandler { isPlaying in box.report(isPlaying) }
+        adapter.load(url: url)
+        let first = box.expect(true)
+        adapter.play()
+        let ok = await awaitShot(first, "playing before tearDown", timeout: .seconds(3))
+        try #require(ok)
+        adapter.tearDown()
+        adapter.load(url: url)
+        let again = box.expect(true)
+        adapter.play()
+        await awaitShot(again, "the handler to report playing after tearDown + load + play", timeout: .seconds(3))
+        adapter.tearDown()
+    }
+
+    // MARK: Unplayable item (review FAIL gap 4, lead-approved d)
+
+    /// Verified headless on macOS (Darwin 25): an AVPlayerItem for random bytes in a .mov goes to
+    /// `.failed` (AVFoundationErrorDomain -11829 "Cannot Open") within ~1 s, while the AVPlayer stays at
+    /// rate 1 / `.waitingToPlayAtSpecifiedRate` forever, which the adapter currently reports as "playing".
+    /// The test first confirms the item really failed, so an environment that cannot fail it shows up as a
+    /// setup failure, not as an adapter verdict.
+    @Test func anUnplayableItemReportsPausedAndFailure() async throws {
+        let url = try writeGarbageMovie()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let adapter = AVPlayerAdapter()
+        let log = StateLog()
+        adapter.setPlaybackStateHandler { log.states.append($0) }
+        let failed = OneShot()
+        adapter.setItemFailureHandler { failed.fire(true) }
+        adapter.load(url: url)
+        let item = try #require(adapter.player.currentItem)
+        adapter.play()
+        let itemFailed = await waitForItemFailure(item)
+        try #require(itemFailed, "setup: AVFoundation did not fail the garbage item (environment)")
+        await awaitShot(failed, "NEW: the item failure handler (AVPlayerItem.status == .failed)", timeout: .seconds(3))
+        #expect(log.states.last == false,
+                "NEW: a failed item must be reported as not playing; reports were \(log.states), timeControlStatus \(adapter.player.timeControlStatus.rawValue)")
+        adapter.tearDown()
+    }
+
+    @Test func aPlaybackModelOnAnUnplayableItemEndsUnavailableAndNotPlaying() async throws {
+        let url = try writeGarbageMovie()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let adapter = AVPlayerAdapter()
+        let model = PlaybackModel(player: adapter, buildTimeline: { _ in .mismatch })
+        model.load(session: Fixtures.session(url: url))
+        let item = try #require(adapter.player.currentItem)
+        let ready = await waitForPlayback(model, "ready (plain video)") { $0.isReady || $0 == .unavailable }
+        try #require(ready)
+        model.play()  // a no-op if the failure already arrived; otherwise the "stuck playing" case
+        let itemFailed = await waitForItemFailure(item)
+        try #require(itemFailed, "setup: AVFoundation did not fail the garbage item (environment)")
+        let unavailable = await waitForPlayback(model, "NEW: unavailable after the item failed") { $0 == .unavailable }
+        #expect(unavailable, "NEW: got \(model.state)")
+        #expect(!model.isPlaying, "NEW: a failed item must not leave the model playing")
+        #expect(adapter.player.rate == 0,
+                "the model's pause on failure must stop the real AVPlayer (it otherwise stays at rate 1); rate \(adapter.player.rate)")
+        model.tearDown()
+    }
+
+    /// Loading an unplayable item and immediately replacing it with a valid clip: the failure handler never
+    /// fires and the valid clip still reports "playing" (the adapter did not mark the new item failed).
+    /// Limitation (verified headless, macOS Darwin 25): once replaced, the garbage AVPlayerItem never reaches
+    /// `.failed` (waited 5 s), so this does NOT deterministically exercise the in-flight generation guard in
+    /// `itemDidFail(generation:)`; it guards against the failure being attributed to / suppressing the new item.
+    @Test func aFailureFromAReplacedItemIsDropped() async throws {
+        let garbage = try writeGarbageMovie()
+        defer { try? FileManager.default.removeItem(at: garbage.deletingLastPathComponent()) }
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let box = StateBox()
+        adapter.setPlaybackStateHandler { isPlaying in box.report(isPlaying) }
+        var failures = 0
+        adapter.setItemFailureHandler { failures += 1 }
+        adapter.load(url: garbage)
+        let replaced = try #require(adapter.player.currentItem)
+        adapter.load(url: url)
+        try #require(adapter.player.currentItem !== replaced, "setup: load(url:) must replace the item")
+        // Bounded settle time for any failure report of the replaced item to hop to the main actor. Not a
+        // race the test depends on: on the success path nothing fires either way.
+        try await Task.sleep(for: .seconds(2))
+        #expect(failures == 0, "a failure of a replaced item must not reach the failure handler; fired \(failures)x")
+        let playing = box.expect(true)
+        adapter.play()
+        await awaitShot(playing, "the valid clip to report playing (the adapter must not mark it failed)", timeout: .seconds(3))
+        adapter.tearDown()
+    }
+
+    /// Waits (KVO, watchdog only on failure) until `item.status == .failed`. Not the code under test.
+    private func waitForItemFailure(_ item: AVPlayerItem) async -> Bool {
+        let shot = OneShot()
+        let observation = item.observe(\.status, options: [.initial, .new]) { i, _ in
+            if i.status == .failed { shot.fire(true) }
+        }
+        let ok = await awaitShot(shot, "AVPlayerItem.status == .failed", timeout: .seconds(5))
+        observation.invalidate()
+        return ok
+    }
+}
+
+/// 4 KiB of random bytes named .mov in a fresh temp directory (the caller removes the directory).
+private func writeGarbageMovie() throws -> URL {
+    let url = try Fixtures.tempDirectory().appendingPathComponent("broken.mov")
+    var generator = SystemRandomNumberGenerator()
+    let bytes = (0..<4096).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+    try Data(bytes).write(to: url)
+    return url
+}
+
+@MainActor
+private final class StateLog {
+    var states: [Bool] = []
+}
+
+@MainActor
+private final class ShotBox {
+    var shot: OneShot?
+}
+
+@MainActor
+private final class StateBox {
+    private var waiters: [(value: Bool, shot: OneShot)] = []
+    func expect(_ value: Bool) -> OneShot {
+        let shot = OneShot()
+        waiters.append((value, shot))
+        return shot
+    }
+    func report(_ isPlaying: Bool) {
+        let hit = waiters.filter { $0.value == isPlaying }
+        waiters.removeAll { $0.value == isPlaying }
+        hit.forEach { $0.shot.fire(true) }
+    }
+}

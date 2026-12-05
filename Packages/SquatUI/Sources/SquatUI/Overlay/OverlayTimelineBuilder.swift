@@ -9,6 +9,9 @@ enum OverlayBuildResult: Sendable, Equatable {
     /// The recomputed analysis differs from `session.report.analysis`, or the trace frame times differ
     /// from `session.candidates.times`: draw NO overlay (plain video).
     case mismatch
+    /// The build's task was cancelled (a superseding load or teardown); the result must never change state.
+    /// `build(session:)` returns it when it sees `Task.isCancelled` at one of its checkpoints.
+    case cancelled
 }
 
 /// Pure, nonisolated, synchronous builder (D2). Callers run it off the main actor.
@@ -34,11 +37,20 @@ enum OverlayTimelineBuilder {
     /// 4. `timeOffset = session.candidates.originalStartTime`; `verdictsSuppressed` = frontViewSuspected;
     ///    `markers = OverlayMarkerPolicy.markers(for: analysis, spans: trace.repSpans(), timeOffset:)`.
     /// Ambiguous / no subject (`poseFrames` all empty): `.ready` with every frame empty and no markers.
+    ///
+    /// Cancellation: returns `.cancelled` as soon as it sees `Task.isCancelled` (of the task it runs in) at a
+    /// checkpoint: before the recompute, after `poseFrames`, after `analyzeWithTrace`, and every
+    /// `cancellationCheckInterval` frames while building the overlay frames. SquatCore's `analyzeWithTrace`
+    /// itself is not interruptible, so a cancellation that lands during it takes effect when it returns.
     static func build(session: AnalysisSession) -> OverlayBuildResult {
+        guard !Task.isCancelled else { return .cancelled }
         let configuration = session.analyzerConfiguration
         let poseFrames = session.selection.poseFrames(for: session.choice, in: session.candidates)
+        guard !Task.isCancelled else { return .cancelled }
+        // Not interruptible (SquatCore): runs to completion even if the task is cancelled meanwhile.
         let (analysis, trace) = SquatAnalyzer(configuration: configuration)
             .analyzeWithTrace(frames: poseFrames, imageAspectRatio: session.candidates.imageAspectRatio)
+        guard !Task.isCancelled else { return .cancelled }
         guard analysis == session.report.analysis else { return .mismatch }
         guard trace.frames.map(\.time) == session.candidates.times, trace.frames.count == poseFrames.count else {
             return .mismatch
@@ -51,18 +63,26 @@ enum OverlayTimelineBuilder {
         // frame stepping work; nothing is drawn and there are no markers.
         if poseFrames.allSatisfy({ $0.keypoints.isEmpty }) {
             let empty = session.candidates.times.map { OverlayFrame(time: $0) }
-            return .ready(OverlayTimeline(frames: empty, markers: [], timeOffset: offset, verdictsSuppressed: suppressed))
+            return .ready(OverlayTimeline(
+                frames: empty, markers: [], timeOffset: offset, verdictsSuppressed: suppressed))
         }
 
         let valid = configuration.validConfidence
-        let frames = trace.frames.enumerated().map { i, f in
-            overlayFrame(
+        var frames: [OverlayFrame] = []
+        frames.reserveCapacity(trace.frames.count)
+        for (i, f) in trace.frames.enumerated() {
+            if i % cancellationCheckInterval == 0, Task.isCancelled { return .cancelled }
+            frames.append(overlayFrame(
                 f, index: i, raw: poseFrames[i].keypoints, trace: trace, configuration: configuration,
-                validConfidence: valid, linesAllowed: !suppressed)
+                validConfidence: valid, linesAllowed: !suppressed))
         }
         let markers = OverlayMarkerPolicy.markers(for: analysis, spans: trace.repSpans(), timeOffset: offset)
-        return .ready(OverlayTimeline(frames: frames, markers: markers, timeOffset: offset, verdictsSuppressed: suppressed))
+        return .ready(OverlayTimeline(
+            frames: frames, markers: markers, timeOffset: offset, verdictsSuppressed: suppressed))
     }
+
+    /// How many frames the frame loop builds between `Task.isCancelled` checks.
+    static let cancellationCheckInterval = 256
 
     // MARK: - One frame
 
@@ -70,7 +90,8 @@ enum OverlayTimelineBuilder {
         _ f: FrameTrace, index: Int, raw: [Joint: Keypoint], trace: AnalysisTrace,
         configuration: SquatAnalyzer.Configuration, validConfidence: Double, linesAllowed: Bool
     ) -> OverlayFrame {
-        var out = OverlayFrame(time: f.time, isHole: f.isHole, hasDetection: !raw.isEmpty, phase: f.phase, repIndex: f.repIndex)
+        var out = OverlayFrame(
+            time: f.time, isHole: f.isHole, hasDetection: !raw.isEmpty, phase: f.phase, repIndex: f.repIndex)
         guard !f.isHole else { return out }
 
         func passes(_ k: Keypoint?) -> Bool { (k?.confidence ?? -1) >= validConfidence }
@@ -82,7 +103,8 @@ enum OverlayTimelineBuilder {
             let chain = SkeletonTopology.chain(side: side)
             for joint in chain {
                 guard let k = raw[joint], passes(k) else { continue }
-                out.joints.append(OverlayJoint(joint: joint, point: NormalizedPoint(x: k.x, y: k.y), isMeasuredSide: measured))
+                out.joints.append(OverlayJoint(
+                    joint: joint, point: NormalizedPoint(x: k.x, y: k.y), isMeasuredSide: measured))
             }
             for (a, b) in zip(chain, chain.dropFirst()) {
                 guard let ka = raw[a], let kb = raw[b], passes(ka), passes(kb) else { continue }
