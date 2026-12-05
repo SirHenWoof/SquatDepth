@@ -62,15 +62,8 @@ public struct AnalysisTrace: Sendable, Equatable {
         var bottomIndex: [Int: Int] = [:]
         for r in reps {
             guard let lo = first[r], let hi = last[r] else { continue }
-            // Only measurable frames can be the bottom key frame; a rep whose whole bottom phase is a
-            // hole gets a `.hole` key frame instead. `ref` (hole or not) anchors hole-run selection.
-            var best: Int?, ref: Int?
-            for i in lo...hi where frames[i].phase == .bottom && frames[i].repIndex == r {
-                if ref == nil { ref = i }
-                if frames[i].isHole { continue }
-                guard let b = best else { best = i; continue }
-                if let y = frames[i].smoothedHipY, y < (frames[b].smoothedHipY ?? .infinity) { best = i }
-            }
+            // A rep whose whole bottom phase is a hole gets a `.hole` key frame instead of `.bottom`.
+            let (best, ref) = bottomFrame(rep: r, from: lo, through: hi)
             bottomIndex[r] = best ?? ref ?? lo
             add(lo, .descentStart); add(hi, .ascentEnd)
             if let b = best { add(b, .bottom) }
@@ -96,6 +89,21 @@ public struct AnalysisTrace: Sendable, Equatable {
         return chosen.keys.sorted().compactMap { idx in
             chosen[idx].map { KeyFrame(frameIndex: idx, time: frames[idx].time, reason: $0) }
         }
+    }
+
+    /// The `.bottom` key-frame rule for rep `r` within frames `lo...hi` (shared by `keyFrames()` and
+    /// `repSpans()`): `best` is the lowest smoothed hip among NON-hole bottom-phase frames of the rep,
+    /// earliest on ties (nil if every bottom-phase frame is a hole); `ref` is the first bottom-phase
+    /// frame, hole or not (anchors hole-run selection in `keyFrames()`).
+    func bottomFrame(rep r: Int, from lo: Int, through hi: Int) -> (best: Int?, ref: Int?) {
+        var best: Int?, ref: Int?
+        for i in lo...hi where frames[i].phase == .bottom && frames[i].repIndex == r {
+            if ref == nil { ref = i }
+            if frames[i].isHole { continue }
+            guard let b = best else { best = i; continue }
+            if let y = frames[i].smoothedHipY, y < (frames[b].smoothedHipY ?? .infinity) { best = i }
+        }
+        return (best, ref)
     }
 
     static func empty(frames: [PoseFrame]) -> AnalysisTrace {
@@ -131,7 +139,7 @@ public struct AnalysisTrace: Sendable, Equatable {
             let hole = !(hipX[i].isFinite && hipY[i].isFinite && kneeX[i].isFinite && kneeY[i].isFinite
                 && ankleX[i].isFinite && ankleY[i].isFinite)
             var d: Double?
-            if hipY[i].isFinite, kneeY[i].isFinite { d = (kneeY[i] + c.topOfKneeOffset * thigh - hipY[i]) / thigh }
+            if hipY[i].isFinite, kneeY[i].isFinite { d = (SquatAnalyzer.kneeReferenceY(smoothedKneeY: kneeY[i], thighLength: thigh, configuration: c) - hipY[i]) / thigh }
             out.append(FrameTrace(
                 time: frames[i].time,
                 hip: frames[i].keypoints[joints.0], knee: frames[i].keypoints[joints.1], ankle: frames[i].keypoints[joints.2],

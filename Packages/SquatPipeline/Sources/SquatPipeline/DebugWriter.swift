@@ -222,7 +222,11 @@ public enum DebugWriter {
         return Item(
             keyFrame: k, fileName: fileName, frame: fr, shoulder: shoulder, lines: lines, holeLine: holeLine,
             baselineY: t.baselineY,
-            kneeLineY: fr.smoothedKneeY.map { $0 + c.topOfKneeOffset * t.thighLength } ?? fr.knee?.y,
+            // Deliberately NOT `depthLineY`: the debug PNG still draws the line on hole frames (from the
+            // smoothed knee if any, else the raw knee) so a hole key frame shows where the line would be.
+            kneeLineY: fr.smoothedKneeY.map {
+                SquatAnalyzer.kneeReferenceY(smoothedKneeY: $0, thighLength: t.thighLength, configuration: c)
+            } ?? fr.knee?.y,
             hipLineY: fr.smoothedHipY ?? fr.hip?.y,
             validConfidence: c.validConfidence,
             tracks: drawnTracks(frameIndex: k.frameIndex, selection: debug.selection),
@@ -383,9 +387,7 @@ public enum DebugWriter {
             let radius = max(4, h / 200) * (t.chosen ? 1.4 : 1)
             ctx.setLineCap(.round)
             for side in [Side.left, .right] {
-                let l = side == .left
-                let chain = [t.joints[l ? .leftShoulder : .rightShoulder], t.joints[l ? .leftHip : .rightHip],
-                             t.joints[l ? .leftKnee : .rightKnee], t.joints[l ? .leftAnkle : .rightAnkle]]
+                let chain = SkeletonTopology.chain(side: side).map { t.joints[$0] }
                 for (a, b) in zip(chain, chain.dropFirst()) {
                     guard let a, let b else { continue }
                     if t.chosen {  // dark underlay keeps the white line visible on light backgrounds
@@ -457,9 +459,7 @@ public enum DebugWriter {
         } else if let kps = s.keypoints {
             let sides: [Side] = s.side.map { [$0] } ?? [.left, .right]
             for side in sides {
-                let l = side == .left
-                chains.append([kps[l ? .leftShoulder : .rightShoulder], kps[l ? .leftHip : .rightHip],
-                               kps[l ? .leftKnee : .rightKnee], kps[l ? .leftAnkle : .rightAnkle]])
+                chains.append(SkeletonTopology.chain(side: side).map { kps[$0] })
             }
             if s.side == nil {
                 // Joints outside the four chains (nose, neck) are still drawn as points.

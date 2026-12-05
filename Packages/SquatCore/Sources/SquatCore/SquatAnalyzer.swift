@@ -208,7 +208,7 @@ public struct SquatAnalyzer: Sendable {
             if measurable {
                 angle = Geometry.angleDegrees(vertex: (kneeX[b], kneeY[b]), a: (hipX[b], hipY[b]), b: (ankleX[b], ankleY[b]))
                 // d > 0: hip below the depth line (y up, so below = smaller y).
-                let d = (kneeY[b] + c.topOfKneeOffset * thigh - hipY[b]) / thigh
+                let d = (Self.kneeReferenceY(smoothedKneeY: kneeY[b], thighLength: thigh, configuration: c) - hipY[b]) / thigh
                 if d >= c.depthBand { verdict = .pass } else if d <= -c.depthBand { verdict = .fail }
             }
             if let a = angle, a > c.maxRepKneeAngleDegrees { continue }
