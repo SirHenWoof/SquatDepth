@@ -194,3 +194,26 @@ extension ViewSmokeTests {
         smoke(RootView(viewModel: model, store: importer), "idle after reset")
     }
 }
+
+// MARK: - Milestone 5 (P5): RootView while choosing a person. Until P9 the branch is a placeholder that calls
+// `model.dismissChoice()` on appear; smoke only (no test executes `.onAppear`, so its effect is not pinned).
+
+extension ViewSmokeTests {
+    @Test func rootViewRendersWhileChoosingAPerson() async throws {
+        let importer = FakeImporter()
+        let analyzer = FakeAnalyzer()
+        let model = AnalysisViewModel(analyzer: analyzer, importer: importer,
+                                      playback: PlaybackModel(player: FakePlayer(), buildTimeline: { _ in .mismatch }))
+        let amb = PersonScenes.session(PersonScenes.ambiguousCandidates, url: importer.copyURL(1))
+        try #require(amb.selection.status == .ambiguous && amb.selection.pickableTracks().count >= 2, "setup")
+        model.importVideo(from: URL(fileURLWithPath: "/fake/source.mov"))
+        await analyzer.waitForCalls(1)
+        analyzer.complete(amb)
+        let ok = await waitForPhase(model, "person picker") { $0.isChoosingPerson || $0.session != nil }
+        try #require(ok && model.phase.isChoosingPerson, "setup: an ambiguous run opens the picker")
+        smoke(RootView(viewModel: model, store: importer), "choosing a person (from an ambiguous run)")
+        await model.waitForInFlightWork()
+        model.reset()
+        smoke(RootView(viewModel: model, store: importer), "idle after reset from the picker")
+    }
+}

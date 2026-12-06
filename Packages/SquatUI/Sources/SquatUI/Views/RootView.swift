@@ -83,7 +83,9 @@ public struct RootView: View {
         case .cancelled:
             CancelledView(onChooseAnother: model.reset)
         case .choosingPerson:
-            EmptyView()  // TODO(engineer): P9 PersonPickerView (compile-only stub).
+            // Temporary until the picker view (P9): leave the picker at once, so an ambiguous clip
+            // shows today's results-with-banner screen instead of a blank one.
+            Color.clear.onAppear { model.dismissChoice() }
         }
     }
 }

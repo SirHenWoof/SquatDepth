@@ -57,6 +57,10 @@ import Observation
 ///   Updated by the player's ~10 Hz periodic time handler, and immediately by `seek` / `jump` / `step` (to
 ///   the seek target), `pause` and the end of playback (to `player.currentTime()`); 0 after `load` /
 ///   `tearDown`. The overlay reads `overlayTime()` each display frame instead (D10).
+/// - `replaceSession(_:)` (milestone 5, P5): same clip, another person. Keeps the player item (no `player.load`,
+///   `player.tearDown` or `player.play`), pauses if playing, and rebuilds the overlay for the new session off the
+///   main actor (`.loading` meanwhile), superseding any build in flight; the result follows the `load` rule. A
+///   build finishing after `tearDown()` is discarded. A no-op in `.idle` / `.unavailable`.
 /// - `waitForPendingBuild()`: test seam; suspends until every build this model started has finished and its
 ///   result has been applied or discarded.
 @MainActor @Observable
@@ -93,8 +97,12 @@ final class PlaybackModel {
     @ObservationIgnored let player: any PlayerControlling
     @ObservationIgnored private let buildTimeline: @Sendable (AnalysisSession) -> OverlayBuildResult
 
-    /// Identifies the load whose build result may still be applied. Bumped by every load and teardown.
+    /// Identifies the build whose result may still be applied. Bumped by every load, `replaceSession`, teardown and
+    /// item failure.
     @ObservationIgnored private var generation = 0
+    /// Identifies the load (player item) whose asset duration may still be applied. Bumped by every load, teardown
+    /// and item failure, but NOT by `replaceSession` (same item).
+    @ObservationIgnored private var loadGeneration = 0
     /// A scrubber drag is in progress (between `beginScrubbing()` in `.ready` and `endScrubbing()`).
     @ObservationIgnored private var isScrubbing = false
     /// Playback was running when the current drag began (resume on `endScrubbing()`).
@@ -197,14 +205,20 @@ final class PlaybackModel {
 
         player.load(url: url)
         state = .loading
-        fallbackDuration = session.candidates.times.last.map { $0 + session.candidates.originalStartTime }
-            .flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        fallbackDuration = Self.fallbackDuration(for: session)
 
-        let current = generation
+        let load = loadGeneration
         durationTask = Task { [weak self] in
-            guard let duration = await self?.player.itemDuration(), let self, self.generation == current else { return }
+            guard let duration = await self?.player.itemDuration(), let self, self.loadGeneration == load else { return }
             self.assetDuration = duration
         }
+        startBuild(for: session)
+    }
+
+    /// Runs `buildTimeline(session)` off the main actor for the current `generation`; its result is applied only
+    /// while that generation is still current (see `apply(_:generation:)`).
+    private func startBuild(for session: AnalysisSession) {
+        let current = generation
         let build = buildTimeline
         builds[current] = Task { [weak self] in
             // Detached: the build is synchronous CPU work and must not run on the main actor. A detached task
@@ -219,6 +233,32 @@ final class PlaybackModel {
             self.apply(result, generation: current)
             self.builds[current] = nil
         }
+    }
+
+    /// Same clip, different subject (milestone 5, P5): keeps the player item (no `player.load`, no teardown) and
+    /// only rebuilds the overlay timeline for `session` off the main actor, superseding any build in flight.
+    /// Contract: Tests/SquatUITests/PlaybackReplaceSessionTests.swift.
+    ///
+    /// - `.ready` / `.loading`: pauses if playing (one `player.pause()`, never a `play`), cancels any build in flight
+    ///   (its late result is discarded), `state = .loading`, overlay off until the new build lands; then the same
+    ///   rule as `load` (`.ready(t)` with the overlay on when `t` has a detection, else `.ready(nil)`). The asset
+    ///   duration and the playhead are kept (same item); the fallback duration follows the new session.
+    /// - `.idle` / `.unavailable`: nothing to rebuild for (no item, or it cannot play); a no-op.
+    func replaceSession(_ session: AnalysisSession) {
+        switch state {
+        case .idle, .unavailable:
+            return
+        case .loading, .ready:
+            break
+        }
+        if isPlaying { pause() }
+        invalidateBuilds()
+        isScrubbing = false
+        resumeAfterScrub = false
+        isOverlayEnabled = false
+        state = .loading
+        fallbackDuration = Self.fallbackDuration(for: session)
+        startBuild(for: session)
     }
 
     func tearDown() {
@@ -243,13 +283,27 @@ final class PlaybackModel {
 
     /// Invalidates every in-flight build: cancels its task (forwarded into the detached build, which returns
     /// `.cancelled` at its next checkpoint) and bumps `generation` so any result that still arrives is discarded.
+    /// Also forgets a drag in progress and abandons the current load's duration lookup.
     private func supersedeBuilds() {
-        generation += 1
+        invalidateBuilds()
+        loadGeneration += 1
         isScrubbing = false
         resumeAfterScrub = false
-        for task in builds.values { task.cancel() }
         durationTask?.cancel()
         durationTask = nil
+    }
+
+    /// Cancels every build in flight and bumps `generation` so a late result is discarded; keeps the load's
+    /// duration lookup (used alone by `replaceSession`, which keeps the item).
+    private func invalidateBuilds() {
+        generation += 1
+        for task in builds.values { task.cancel() }
+    }
+
+    /// Player time of the last analysed frame of `session`, when finite and positive.
+    private static func fallbackDuration(for session: AnalysisSession) -> TimeInterval? {
+        session.candidates.times.last.map { $0 + session.candidates.originalStartTime }
+            .flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
     }
 
     private func apply(_ result: OverlayBuildResult, generation built: Int) {

@@ -72,5 +72,10 @@ func waitForPhase(
 extension Phase {
     var progressValue: Double? { if case let .processing(p) = self { p } else { nil } }
     var session: AnalysisSession? { if case let .results(s) = self { s } else { nil } }
+    /// The session only in `.results` (same as `session`; explicit for the person-choice tests).
+    var resultsSession: AnalysisSession? { session }
+    var isChoosingPerson: Bool { if case .choosingPerson = self { true } else { false } }
+    /// `returnTo` of `.choosingPerson` (outer nil = not choosing; inner nil = reached from an ambiguous run).
+    var choiceReturnTo: AnalysisSession?? { if case let .choosingPerson(_, r) = self { r } else { nil } }
     var failure: AnalysisFailure? { if case let .failed(f) = self { f } else { nil } }
 }
