@@ -136,9 +136,17 @@ public struct SquatAnalyzer: Sendable {
 
         // Thigh length (aspect-corrected hip-knee distance): median over the set. A median is
         // robust to noise and to foreshortening at the bottom, so depth is scale-stable.
+        // Per-frame samples come from `FrontViewRule.thighLength`, the definition shared with the live framing
+        // guide. It scales x per point exactly as `JointTrack` does, so samples are bit-identical to the former
+        // inline distance; the only difference is that a sample whose distance overflows to infinity (possible
+        // only for aspect ratios near Double's limit) is now dropped instead of entering the median.
+        let (hipJoint, kneeJoint): (Joint, Joint) = side == .left ? (.leftHip, .leftKnee) : (.rightHip, .rightKnee)
         var thighs: [Double] = []
         for i in 0..<n where t.hip.valid[i] && t.knee.valid[i] {
-            thighs.append(Geometry.distance(dx: t.hip.x[i] - t.knee.x[i], dy: t.hip.y[i] - t.knee.y[i]))
+            if let hip = frames[i].keypoints[hipJoint], let knee = frames[i].keypoints[kneeJoint],
+               let s = FrontViewRule.thighLength(hip: hip, knee: knee, aspect: aspect) {
+                thighs.append(s)
+            }
         }
         guard let thigh = Geometry.median(thighs), thigh.isFinite, thigh > 1e-6 else { return insufficient }
 
