@@ -36,7 +36,7 @@ struct CopyLintTests {
             files += items.filter { $0.pathExtension == "swift" }
         }
         for name in ["ResultsFormatter.swift", "ResultsPresentation.swift", "OverlayFormatter.swift", "OverlayPresentation.swift",
-                     "PersonPickerPresentation.swift"] {
+                     "PersonPickerPresentation.swift", "FramingFormatter.swift"] {
             files.append(sources.appendingPathComponent("Presentation/\(name)"))
         }
         // Milestone 5: any further Presentation/PersonPicker*.swift (e.g. a P8 layout file placed here) is scanned too.
@@ -96,6 +96,27 @@ struct CopyLintTests {
             }
         }
         // Each file once (a duplicated entry would double-report offences).
+        #expect(scanned.count == paths.count, "duplicate entries in the scan list")
+    }
+
+    /// Milestone 5, C10: FramingFormatter.swift is scanned (and must exist); the recorder views (C12) are covered by
+    /// the whole-directory Views scan, whatever exists now or later.
+    @Test func recorderFilesAreScanned() throws {
+        let scanned = Self.filesToScan()
+        let paths = Set(scanned.map(\.standardizedFileURL.path))
+        let formatter = Self.sources.appendingPathComponent("Presentation/FramingFormatter.swift")
+        #expect(paths.contains(formatter.standardizedFileURL.path), "FramingFormatter.swift must be scanned")
+        #expect(FileManager.default.fileExists(atPath: formatter.path), "FramingFormatter.swift must exist")
+        let views = Self.sources.appendingPathComponent("Views")
+        let items = try FileManager.default.contentsOfDirectory(at: views, includingPropertiesForKeys: nil)
+        let recorderViews = ["CameraPreview.swift", "FramingBanner.swift", "PermissionDeniedView.swift"]
+        for item in items where item.pathExtension == "swift"
+            && (item.lastPathComponent.hasPrefix("Recorder") || recorderViews.contains(item.lastPathComponent)) {
+            #expect(paths.contains(item.standardizedFileURL.path), "Views/\(item.lastPathComponent) must be in the lint scan")
+        }
+        // Planted future files would be picked up: the Views scan is a directory listing, not a name list.
+        #expect(scanned.filter { $0.pathComponents.contains("Views") }.count
+            == items.filter { $0.pathExtension == "swift" }.count)
         #expect(scanned.count == paths.count, "duplicate entries in the scan list")
     }
 

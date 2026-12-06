@@ -130,6 +130,78 @@ public enum Copy {
     public static let rechoosingLabel = analyzing
     /// Accessibility hint on a picker list button for a person who is not in the shared picture (P9).
     public static let personNotInPictureHint = "Not in this picture."
+    // Live framing guide (Milestone 5, C10). Advice only (D4): nothing here may imply recording is blocked.
+    // Titles are short headlines readable at about 3 m; details are one short sentence of advice.
+    public static let framingWaitingTitle = "Getting ready..."
+    public static let framingWaitingDetail = "Stand where the camera can see you."
+    public static let framingReadyTitle = "Ready"
+    public static let framingReadyDetail = "Your whole body is in view."
+    public static let framingNoPersonTitle = "No one in view"
+    public static let framingNoPersonDetail = "Step into the frame."
+    public static let framingCutOffTitle = "Body cut off"
+    public static let framingCutOffDetail = "Get your whole body in the frame."
+    public static let framingTooFarTitle = "Too far"
+    public static let framingTooFarDetail = "Move closer to the camera."
+    public static let framingTooCloseTitle = "Too close"
+    public static let framingTooCloseDetail = "Step back from the camera."
+    public static let framingFacingCameraTitle = "Turn sideways"
+    public static let framingFacingCameraDetail = "Side-on or 45\u{00B0} gives the best depth reading."
+    public static let framingOtherPersonTitle = "Someone else in view"
+    public static let framingOtherPersonDetail = "Ask others to step out of view."
+    public static let framingPoorVisibilityTitle = "Hard to see you"
+    public static let framingPoorVisibilityDetail = "Add light or move out of shadow."
+    public static let framingPhoneTiltedTitle = "Phone tilted"
+    public static let framingPhoneTiltedDetail = "Level the phone."
+    /// One SF Symbol per framing status (distinct, so colour is never the only signal).
+    public static let framingSymbolWaiting = "hourglass"
+    public static let framingSymbolReady = "checkmark.circle.fill"
+    public static let framingSymbolNoPerson = "person.fill.questionmark"
+    public static let framingSymbolCutOff = "viewfinder"
+    public static let framingSymbolTooFar = "plus.magnifyingglass"
+    public static let framingSymbolTooClose = "minus.magnifyingglass"
+    public static let framingSymbolFacingCamera = "arrow.turn.up.right"
+    public static let framingSymbolOtherPerson = "person.2.fill"
+    public static let framingSymbolPoorVisibility = "lightbulb.fill"
+    public static let framingSymbolPhoneTilted = "level"
+
+    // Recorder (Milestone 5, C10)
+    public static let recordButton = "Record"
+    public static let recordHint = "Starts a countdown, then records your set."
+    public static let stopButton = "Stop"
+    public static let stopHint = "Stops the recording."
+    public static let switchCamera = "Switch camera"
+    public static let switchCameraHint = "Switches between the front and back cameras."
+    /// Accessibility label of the elapsed-time readout (the value is `FramingFormatter.formatElapsed`).
+    public static let recordingElapsedLabel = "Recording time"
+    /// Shown at 4:30 (D6: the cap is 5 minutes).
+    public static let recordingTimeWarning = "30 seconds left"
+    public static let recordingTooShortTitle = "Recording too short"
+    // Camera permission
+    public static let cameraDeniedTitle = "Camera access is off"
+    public static let cameraDeniedMessage =
+        "To record a set, allow camera access in Settings. You can also import a video you've already filmed."
+    public static let openSettings = "Open Settings"
+    public static let importInstead = "Import a video instead"
+    public static let cameraRestrictedTitle = "Camera access is restricted"
+    public static let cameraRestrictedMessage =
+        "Camera access is restricted on this device, so recording isn't available. You can still import a video."
+    // Interrupted recording
+    public static let recordingInterruptedTitle = "Recording interrupted"
+    public static let recordingInterruptedMessage =
+        "The recording stopped early. You can analyze what was recorded or discard it."
+    public static let analyzeRecorded = "Analyze what was recorded"
+    public static let discardRecording = "Discard"
+
+    /// "Starting in 3".
+    public static func countdownLabel(_ remaining: Int) -> String {
+        "Starting in \(remaining)"
+    }
+    /// Framing banner accessibility label: title then detail. "Too far. Move closer to the camera."; a title that
+    /// already ends in "." (e.g. "Getting ready...") is followed by a single space, never a doubled period.
+    public static func framingAccessibilityLabel(title: String, detail: String) -> String {
+        title.hasSuffix(".") ? "\(title) \(detail)" : "\(title). \(detail)"
+    }
+
     /// "Person 2".
     public static func personLabel(_ number: Int) -> String { "Person \(number)" }
     /// "Person 2, on the right" / "Person 2, in the centre" / "Person 1, on the left";
