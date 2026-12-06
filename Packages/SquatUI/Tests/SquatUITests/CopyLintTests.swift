@@ -35,8 +35,18 @@ struct CopyLintTests {
         if let items = try? fm.contentsOfDirectory(at: views, includingPropertiesForKeys: nil) {
             files += items.filter { $0.pathExtension == "swift" }
         }
-        for name in ["ResultsFormatter.swift", "ResultsPresentation.swift", "OverlayFormatter.swift", "OverlayPresentation.swift"] {
+        for name in ["ResultsFormatter.swift", "ResultsPresentation.swift", "OverlayFormatter.swift", "OverlayPresentation.swift",
+                     "PersonPickerPresentation.swift"] {
             files.append(sources.appendingPathComponent("Presentation/\(name)"))
+        }
+        // Milestone 5: any further Presentation/PersonPicker*.swift (e.g. a P8 layout file placed here) is scanned too.
+        // Views/PersonPicker*.swift (P9) are covered by the whole-directory Views scan above.
+        let presentation = sources.appendingPathComponent("Presentation")
+        if let items = try? fm.contentsOfDirectory(at: presentation, includingPropertiesForKeys: nil) {
+            for item in items where item.pathExtension == "swift" && item.lastPathComponent.hasPrefix("PersonPicker")
+                && !files.contains(where: { $0.lastPathComponent == item.lastPathComponent }) {
+                files.append(item)
+            }
         }
         // Milestone 4: the overlay model carries no wording at all (strings come from OverlayFormatter / Copy).
         let overlay = sources.appendingPathComponent("Overlay")
@@ -69,6 +79,26 @@ struct CopyLintTests {
         }
     }
 
+    /// Milestone 5, P6: the picker presentation is scanned (and must exist), and so is every PersonPicker* file in
+    /// Presentation/ and Views/ that exists now or is added later (P8/P9).
+    @Test func personPickerFilesAreScanned() throws {
+        let scanned = Self.filesToScan()
+        let paths = Set(scanned.map(\.standardizedFileURL.path))
+        let presentationFile = Self.sources.appendingPathComponent("Presentation/PersonPickerPresentation.swift")
+        #expect(paths.contains(presentationFile.standardizedFileURL.path), "PersonPickerPresentation.swift must be scanned")
+        #expect(FileManager.default.fileExists(atPath: presentationFile.path), "PersonPickerPresentation.swift must exist")
+        let fm = FileManager.default
+        for dir in ["Presentation", "Views"] {
+            let url = Self.sources.appendingPathComponent(dir)
+            let items = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+            for item in items where item.pathExtension == "swift" && item.lastPathComponent.hasPrefix("PersonPicker") {
+                #expect(paths.contains(item.standardizedFileURL.path), "\(dir)/\(item.lastPathComponent) must be in the lint scan")
+            }
+        }
+        // Each file once (a duplicated entry would double-report offences).
+        #expect(scanned.count == paths.count, "duplicate entries in the scan list")
+    }
+
     @Test func scannerFlagsProseAndIgnoresNonProse() {
         #expect(Self.proseLiterals(in: #"Text("Depth met")"#) == ["Depth met"])
         #expect(Self.proseLiterals(in: #"let s = "Hello""#) == ["Hello"])
@@ -77,6 +107,9 @@ struct CopyLintTests {
         #expect(Self.proseLiterals(in: #"let s = """#).isEmpty)
         #expect(Self.proseLiterals(in: #"let s = "\u{00B0}""#).isEmpty)
         #expect(Self.proseLiterals(in: #"Text("Hi there") // copy-ok"#).isEmpty)
+        // Curly quotes inside a literal neither end it nor hide it (M5 P6: the ambiguous banner quotes the button).
+        #expect(Self.proseLiterals(in: "Text(\"Tap \u{201C}Change person\u{201D} to choose\")")
+            == ["Tap \u{201C}Change person\u{201D} to choose"])
         #expect(Self.proseLiterals(in: #"// "Depth met" in a comment"#).isEmpty)
     }
 

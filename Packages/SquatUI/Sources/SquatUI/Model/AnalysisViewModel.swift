@@ -81,7 +81,7 @@ public final class AnalysisViewModel {
     /// True only in `.results` when the session has >= 2 pickable tracks.
     public var canChangePerson: Bool {
         guard case .results(let session) = phase else { return false }
-        return Self.hasPersonChoice(session)
+        return session.selection.offersPersonChoice
     }
 
     /// "Change person" on results: pauses playback, then `.changePerson`. No-op unless `canChangePerson`.
@@ -124,11 +124,6 @@ public final class AnalysisViewModel {
         PosePipeline.report(
             from: session.candidates, selection: session.selection, choice: choice,
             analyzer: SquatAnalyzer(configuration: session.analyzerConfiguration))
-    }
-
-    /// Whether the person picker can be offered for `session` (>= 2 pickable tracks).
-    private static func hasPersonChoice(_ session: AnalysisSession) -> Bool {
-        session.selection.pickableTracks().count >= 2
     }
 
     /// Applies a re-run's report while `run` is still current and the picker is still open.
@@ -232,7 +227,7 @@ public final class AnalysisViewModel {
             for await value in stream { receive(progress: value, run: run) }
             let session = try await analysis
             if isCurrent(run) {
-                if session.selection.status == .ambiguous, Self.hasPersonChoice(session) {
+                if session.selection.status == .ambiguous, session.selection.offersPersonChoice {
                     apply(.needsPersonChoice(session))  // playback loads on pick or dismiss
                 } else {
                     apply(.finished(session))

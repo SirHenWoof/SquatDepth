@@ -32,8 +32,13 @@ public enum ResultsFormatter {
     ///   - minRepConfidence: Below this an uncertain rep's reason is "low confidence".
     ///     Reason order for uncertain reps: angle nil -> missing data; confidence < minRepConfidence ->
     ///     low confidence; else near knee line.
+    ///   - choice: The subject choice the analysis was computed for (milestone 5, P6). A manual choice
+    ///     (anything but `.automatic`) with insufficientData shows the untrackable banner whatever the status
+    ///     (the status describes the automatic outcome), and sets `choiceNote`. `canChangePerson` is
+    ///     `selection.offersPersonChoice` (>= 2 pickable tracks); the ambiguous banner only names "Change person" when offered.
     public static func present(
-        analysis: AnalysisResult, selection: SubjectSelection, minRepConfidence: Double = 0.5
+        analysis: AnalysisResult, selection: SubjectSelection, choice: SubjectChoice = .automatic,
+        minRepConfidence: Double = 0.5
     ) -> ResultsPresentation {
         let frontView = analysis.warnings.contains(.frontViewSuspected)
         let rows = analysis.reps.enumerated().map { index, rep in
@@ -46,9 +51,16 @@ public enum ResultsFormatter {
         if analysis.warnings.contains(.lowOverallConfidence) {
             banners.append(.init(kind: .lowConfidence, message: Copy.lowConfidenceBanner))
         }
+        let isManualChoice = choice != .automatic
+        let canChangePerson = selection.offersPersonChoice
         if analysis.warnings.contains(.insufficientData) {
             switch selection.status {
-            case .ambiguous: banners.append(.init(kind: .ambiguousSubject, message: Copy.ambiguousBanner))
+            case _ where isManualChoice:
+                banners.append(.init(kind: .untrackable, message: Copy.untrackableBanner))
+            case .ambiguous:
+                banners.append(.init(
+                    kind: .ambiguousSubject,
+                    message: canChangePerson ? Copy.ambiguousBanner : Copy.ambiguousBannerNoChoice))
             case .none: banners.append(.init(kind: .noSubject, message: Copy.noSubjectBanner))
             case .chosen: banners.append(.init(kind: .untrackable, message: Copy.untrackableBanner))
             }
@@ -67,13 +79,15 @@ public enum ResultsFormatter {
         var footnotes: [String] = []
         if analysis.reps.isEmpty { footnotes.append(Copy.zeroRepFootnote) }
         footnotes.append(Copy.hipCreaseNote)
-        return ResultsPresentation(summary: summary, banners: banners, rows: rows, footnotes: footnotes)
+        return ResultsPresentation(
+            summary: summary, banners: banners, rows: rows, footnotes: footnotes,
+            choiceNote: isManualChoice ? Copy.manualChoiceNote : nil, canChangePerson: canChangePerson)
     }
 
-    /// Convenience over `present(analysis:selection:minRepConfidence:)` using the session's own values.
+    /// Convenience over `present(analysis:selection:choice:minRepConfidence:)` using the session's own values.
     public static func present(_ session: AnalysisSession) -> ResultsPresentation {
         present(
-            analysis: session.report.analysis, selection: session.selection,
+            analysis: session.report.analysis, selection: session.selection, choice: session.choice,
             minRepConfidence: session.analyzerConfiguration.minRepConfidence)
     }
 

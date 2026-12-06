@@ -21,8 +21,12 @@ public enum Copy {
     public static let frontViewBanner =
         "This looks filmed from the front or back, so these results are less reliable than from a side view. For the best results, film from the side or at 45 degrees."
     public static let lowConfidenceBanner = "The app had trouble seeing your joints, so results may be unreliable."
+    /// Ambiguous automatic run where "Change person" is offered (>= 2 pickable); names that button.
     public static let ambiguousBanner =
-        "Several people are in the frame and we can't tell who's lifting. Try a clip with only the lifter in view. Choosing a person will come in a later version."
+        "Several people were in view and the app couldn't tell who was lifting. Tap “Change person” to choose who to analyze."
+    /// Ambiguous automatic run where "Change person" is NOT offered (< 2 pickable); must not mention it.
+    public static let ambiguousBannerNoChoice =
+        "Several people were in view and the app couldn't tell who was lifting. Try a clip with only the lifter in view."
     public static let noSubjectBanner = "We couldn't find a person squatting."
     public static let untrackableBanner = "We couldn't track your legs well enough to measure."
 
@@ -104,6 +108,30 @@ public enum Copy {
     public static let repMarkersLabel = "Rep markers"
     /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
     public static let showInVideo = "Show in video"
+
+    // Person picker (Milestone 5, P6).
+    /// Shown on results when the user chose who to analyze (any choice other than automatic).
+    public static let manualChoiceNote = "You chose who to analyze."
+    public static let changePersonButton = "Change person"
+    public static let personPickerTitle = "Who's lifting?"
+    public static let personPickerInstructions = "Tap the person to analyze."
+    public static let noneOfTheseButton = "None of these"
+    public static let pickerImageUnavailable = "Couldn't load a frame from the video. Choose from the list."
+    /// Re-running on a chosen person reads the same as the first run.
+    public static let rechoosingLabel = analyzing
+    /// "Person 2".
+    public static func personLabel(_ number: Int) -> String { "Person \(number)" }
+    /// "Person 2, on the right" / "Person 2, in the centre" / "Person 1, on the left";
+    /// nil position -> just `personLabel(number)`.
+    public static func personAccessibilityLabel(_ number: Int, position: PersonPickerPresentation.Position?) -> String {
+        let label = personLabel(number)
+        switch position {
+        case nil: return label
+        case .left?: return "\(label), on the left"
+        case .centre?: return "\(label), in the centre"
+        case .right?: return "\(label), on the right"
+        }
+    }
 
     /// Visible time readout: "0:01.5 / 0:10.0" (times already formatted).
     public static func playbackTime(current: String, duration: String) -> String { "\(current) / \(duration)" }

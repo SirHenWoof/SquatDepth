@@ -248,7 +248,10 @@ struct ResultsFormatterTests {
     @Test func insufficientDataMessageDependsOnSelectionStatus() {
         let ambiguous = present([], warnings: [.insufficientData], status: .ambiguous)
         #expect(ambiguous.banners.map(\.kind) == [.ambiguousSubject])
-        #expect(ambiguous.banners.first?.message == "Several people are in the frame and we can't tell who's lifting. Try a clip with only the lifter in view. Choosing a person will come in a later version.")
+        // M5 P6: this selection has no pickable tracks, so "Change person" is not offered and the banner must not
+        // point at it (the picker version is pinned in ResultsFormatterPersonChoiceTests).
+        #expect(ambiguous.banners.first?.message == Copy.ambiguousBannerNoChoice)
+        #expect(!ambiguous.canChangePerson)
 
         let none = present([], warnings: [.insufficientData], status: .none)
         #expect(none.banners.map(\.kind) == [.noSubject])

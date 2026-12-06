@@ -8,12 +8,23 @@ public struct ResultsPresentation: Sendable, Equatable {
     public var rows: [RepRow]
     /// Always contains `Copy.hipCreaseNote`; also `Copy.zeroRepFootnote` (no count) when there are no reps.
     public var footnotes: [String]
+    /// `Copy.manualChoiceNote` when the user chose who to analyze (`choice != .automatic`); nil otherwise.
+    /// (Milestone 5, P6.)
+    public var choiceNote: String?
+    /// "Change person" is offered: the session has >= 2 pickable tracks (`selection.pickableTracks()`), whatever
+    /// the status or choice (D14). Same rule as `AnalysisViewModel.canChangePerson` in `.results`.
+    public var canChangePerson: Bool
 
-    public init(summary: String, banners: [Banner], rows: [RepRow], footnotes: [String]) {
+    public init(
+        summary: String, banners: [Banner], rows: [RepRow], footnotes: [String], choiceNote: String? = nil,
+        canChangePerson: Bool = false
+    ) {
         self.summary = summary
         self.banners = banners
         self.rows = rows
         self.footnotes = footnotes
+        self.choiceNote = choiceNote
+        self.canChangePerson = canChangePerson
     }
 
     public struct Banner: Sendable, Equatable {
