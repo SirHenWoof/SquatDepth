@@ -13,12 +13,14 @@ Bundle ID: `com.fradin.SquatDepth` (confirm before signing). Camera angle assume
   - `VisionPoseProvider` (VNDetectHumanBodyPoseRequest; Vision coords are already bottom-left, y-up).
   - `VideoProcessor` (AVAssetReader, orientation normalized, downsampled to ~1280px, ~30 fps cap by timestamp, streaming, progress, cancellation).
   - Fixture harness library and the `squat-cli` macOS executable (`swift run squat-cli <video>`).
+  - Person picking: `SubjectSelection.pickableTracks()` (eligible or squatting tracks, top 6 by score, left to right), `pickerFrame(for:in:)`, and `PosePipeline.report(from:selection:choice:analyzer:)` re-runs a chosen track on the stored candidates without re-linking.
   - Fixtures: videos are local-only and gitignored (`Fixtures/videos/`); labels (`Fixtures/labels/*.json`) and `Fixtures/manifest.json` (name, size, SHA-256) are committed.
 - `Packages/SquatUI` (iOS 18 + macOS 15, swift-tools 6.0; `swift test` without a simulator): all SwiftUI and app logic.
-  - Model: `Phase` + pure `PhaseReducer`, `AnalysisSession`, `AnalysisFailure` + `FailureMapping`, `@MainActor @Observable AnalysisViewModel`.
-  - Services: `VideoAnalyzing` + `LiveVideoAnalyzer`, `VideoImporter`, `VideoStore`, `SecurityScopeAccessing`.
-  - Presentation: `ResultsFormatter`, `ResultsPresentation`, `Copy` (the single home for user-facing strings, enforced by the copy-lint test).
-  - Views: read only `ResultsPresentation`.
+  - Model: `Phase` (incl. `.choosingPerson(session, returnTo:)`) + pure `PhaseReducer`, `AnalysisSession`, `AnalysisFailure` + `FailureMapping`, `@MainActor @Observable AnalysisViewModel` (`changePerson`/`choosePerson`/`dismissChoice`), `PlaybackModel` (`.rebuilding` while a new person's overlay is built).
+  - Services: `VideoAnalyzing` + `LiveVideoAnalyzer`, `VideoImporter`, `VideoStore`, `SecurityScopeAccessing`, `FrameImageProviding` (upright still frame at a player time).
+  - Presentation: `ResultsFormatter`, `ResultsPresentation`, `PersonPickerPresentation`, `Copy` (the single home for user-facing strings, enforced by the copy-lint test).
+  - Overlay: `OverlayTimeline`/`OverlayGeometry`, `PersonPickerLayout` (picker outlines, 44 pt hit targets, nearest-anchor hit test).
+  - Views: read only presentation types.
 - App target `SquatDepth`: thin shell (`@main`, assets, Info.plist keys); depends only on `Packages/SquatUI` (SquatCore + SquatPipeline arrive transitively).
 - Vision's hip approximates the hip crease; document in UI.
 
@@ -38,8 +40,11 @@ swift run --package-path Packages/SquatPipeline squat-cli --fixtures --strict
 # frames.csv ends with chosen_track; summary.txt has a selection line and a per-track table; PNGs draw every candidate track in its own colour (chosen = thick white, id label above the head)
 # summary.txt/CLI add a `selection note: only 1 of N tracks eligible` line when a lone eligible track was chosen among several; guard: a lone eligible track loses to .ambiguous if an ineligible track squats >= minSquatMotion and >= 1.5x as much
 swift run --package-path Packages/SquatPipeline squat-cli --debug Fixtures/videos/<clip>.mov
+# summary.txt adds `pickable: [...]` and `picker frame: F (t=...s) present [...] missing {id: frame}` when >= 2 tracks are pickable; PNG 'chosen' = the analyzed track (auto, or --track N)
+# Analyze a chosen track (ONE video; not with a directory or --fixtures; ids from --debug/summary.txt; an unknown id exits 1 listing them). Adds `choice: track N (manual)` (JSON "choice": {"track": N}); with --debug the PNGs and frames.csv follow N while the stdout Subject line is labelled (automatic) and the summary table column `auto`
+swift run --package-path Packages/SquatPipeline squat-cli --track N Fixtures/videos/<clip>.mov
 # Add --sample N (1...60) for N evenly spaced skeleton-annotated frames (sample_NNN_fNNNN.png), even with no reps
-swift test --package-path Packages/SquatUI
+swift test --package-path Packages/SquatUI   # add --no-parallel when the machine is loaded (timing-based waits)
 # Build the app (no signing)
 xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 ```
@@ -52,7 +57,7 @@ xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination '
 - Imports are copied to `tmp/SquatDepthImports/<uuid>/` (excluded from backup), swept at launch, deleted on new import/reset/failure. A cancelled run keeps its copy until reset, new import or next launch. Photos picks are staged, then copied again.
 - `PosePipeline.reportWithSelection` returns the report plus the automatic selection. `AnalysisSession` keeps candidates, selection, choice, report and analyzerConfiguration for the milestone 4 overlay.
 - Progress covers stage 1 only, then indeterminate "Analyzing...".
-- Choosing a person is not implemented: an ambiguous scene is a dead end.
+- Person picker: an ambiguous run with >= 2 pickable people goes straight to the picker (one frame with numbered, coloured outlines, thumbnails for people not in that frame, a button list that is the VoiceOver path, "None of these" back to the banner results). Results show "Change person" whenever >= 2 are pickable (`SubjectSelection.offersPersonChoice`); a pick re-runs on stored candidates (no decode), last pick wins, and the video stays on screen (`.rebuilding`: overlay off, seek/play disabled) until the new overlay lands. Positions/numbers come from median position over the clip, not the frame shown.
 - Idle timer stays disabled while importing/processing or while a Photos export is loading.
 - Backgrounding the app mid-run is UNHANDLED (no scenePhase handling, no auto-cancel); behaviour must be device-verified.
 
@@ -62,13 +67,13 @@ xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination '
 - Small focused commits, one feature at a time.
 - Keep analysis logic pure and UI-free so it is unit-testable.
 - Flag anything needing a real device (camera capture, performance).
-- Device-only, not yet verified: PhotosPicker export (large/HDR/iCloud videos, cancelling it); Files picker security-scoped URLs from iCloud Drive and `.movie` coverage; idle timer and background/return mid-run; responsiveness, memory and thermals on a 2-5 minute clip; nothing left in the app tmp folder after reset/cancel/failure/relaunch; VoiceOver (one element per rep, banner announcements); largest Dynamic Type; Reduce Motion and Differentiate Without Color; runtime effect of `.task`/`.onChange`/`.onAppear` (no test executes them; smoke tests only render); real rear-view, multi-person and corrupt/non-video files.
+- Device-only, not yet verified: PhotosPicker export (large/HDR/iCloud videos, cancelling it); Files picker security-scoped URLs from iCloud Drive and `.movie` coverage; idle timer and background/return mid-run; responsiveness, memory and thermals on a 2-5 minute clip; nothing left in the app tmp folder after reset/cancel/failure/relaunch; VoiceOver (one element per rep, banner announcements); largest Dynamic Type; Reduce Motion and Differentiate Without Color; runtime effect of `.task`/`.onChange`/`.onAppear` (no test executes them; smoke tests only render); real rear-view, multi-person and corrupt/non-video files. Person picker: frame-grab time and HDR tone-mapping on 4K/HEVC/HDR clips; leaving the picker mid-load stops the generator; picture lines up with outlines (portrait, landscape, rotated, front camera); tap accuracy for small/distant/overlapping people and inside the ScrollView; VoiceOver (one element per person, "Not in this picture." hint, dimmed while re-choosing); largest Dynamic Type; the Change person -> pick loop and the `.rebuilding` look; ambiguous clip -> pick/none/reset during a re-run with nothing left in tmp; up to 6 people and people entering/leaving; backgrounding with the picker open.
 - Ask before any hard-to-reverse architectural decision.
 
 ## Workflow per feature
 planner (tasks + acceptance criteria) -> tester (failing tests first) -> engineer implements -> tester runs full suite -> reviewer (pass/fail) -> user approves -> commit. Nothing merges to main without a reviewer pass. Agents live in `.claude/agents/`.
 
 ## Milestones
-Status: M3 code complete, pending device verification (verified only by package builds/tests and a simulator-target build; nothing run on a device or simulator).
+Status: M4 and the depth rules are on main and were checked on the user's iPhone. M5 in progress on `feature/recording-m5`: the person picker (after analysis) is code complete, pending device verification; recording (camera, framing guide) not started.
 
 1 SquatAnalyzer + synthetic-data tests. 2 VideoProcessor + VisionPoseProvider on a fixture video (console). 3 Basic SwiftUI import/process/results. 4 Overlay playback. 5 Recording with framing guide + angle check. 6 Polish: errors, long-video perf, history.
