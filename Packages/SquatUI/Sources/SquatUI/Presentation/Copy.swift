@@ -47,6 +47,15 @@ public enum Copy {
         "We couldn't copy that video into the app. Make sure it's downloaded and available, then try again."
     public static let failureUnexpected = "Something went wrong while analyzing the video. Please try again."
 
+    // Recording failures (M5 C8)
+    /// Must name `RecordingLimits.defaultMinClipDuration` (pinned by RecordingFailureTests).
+    public static let recordingFailureTooShort = "The recording was too short to analyze. Record at least 2 seconds."
+    public static let recordingFailureWriterFailed = "The recording couldn't be saved. Please try again."
+    public static let recordingFailureCameraUnavailable =
+        "The camera isn't available right now. Close any other app using it, then try again."
+    public static let recordingFailureLowStorage = "Not enough free space to record. Free up some space and try again."
+    public static let recordingFailureConfigurationFailed = "The camera couldn't be set up. Please try again."
+
     // Progress / controls
     public static let preparingVideo = "Preparing video..."
     public static let analyzing = "Analyzing..."
