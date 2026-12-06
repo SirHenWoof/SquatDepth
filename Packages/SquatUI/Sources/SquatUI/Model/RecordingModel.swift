@@ -79,6 +79,10 @@ import Synchronization
 //   configuring, else `.cameraUnavailable`.
 // - Switching the camera restarts the framing guide (`guideStatus` back to `.waiting`).
 // - `stopPreview()` on close only when the camera was set up (permission granted).
+// - C13 failed camera switch: a `runtimeError` after `switchCamera()` and before the camera's next `.configured`
+//   reverts `cameraPosition` to the camera that was working (and restarts the guide); the next `retry()` always calls
+//   `configure(position:)` + `startPreview()` with it, even if the session reports running (the controller's last
+//   configure was the failed camera). Several switches before a `.configured` revert to the last confirmed camera.
 
 @MainActor @Observable
 public final class RecordingModel {
@@ -147,6 +151,10 @@ public final class RecordingModel {
     @ObservationIgnored private var heldHandOver: URL?
     /// The guide settings last sent to the camera (the controller starts at the preview rate, active).
     @ObservationIgnored private var sentGuide = GuideSetting(interval: LiveFrameGate.previewInterval, isActive: true)
+    /// The last camera confirmed by `.configured` while a switch away from it awaits its own `.configured`.
+    @ObservationIgnored private var switchedFrom: CameraPosition?
+    /// A failed switch was reverted: the next restart must configure the working camera again.
+    @ObservationIgnored private var needsReconfigure = false
 
     public init(
         camera: any CameraCapturing,
@@ -280,9 +288,10 @@ public final class RecordingModel {
     private func restartCamera() {
         guard phase == .configuring else { return }
         cameraActive = true
-        if camera.isSessionRunning {
+        if camera.isSessionRunning, !needsReconfigure {
             send(.configured)
         } else {
+            needsReconfigure = false
             camera.configure(position: cameraPosition)
             camera.startPreview()
         }
@@ -312,10 +321,25 @@ public final class RecordingModel {
     /// Previewing only: toggles front/back and reconfigures.
     public func switchCamera() {
         guard phase == .previewing else { return }
+        if switchedFrom == nil { switchedFrom = cameraPosition }
         cameraPosition = cameraPosition == .front ? .back : .front
+        if cameraPosition == switchedFrom { switchedFrom = nil }  // back on the confirmed camera
+        restartGuide()
+        camera.configure(position: cameraPosition)
+    }
+
+    private func restartGuide() {
         guide = FramingGuide(configuration: framing)
         guideStatus = .waiting
-        camera.configure(position: cameraPosition)
+    }
+
+    /// A `runtimeError` while a switch is unconfirmed: the switch failed, go back to the camera that worked.
+    private func revertFailedSwitch() {
+        guard let previous = switchedFrom else { return }
+        switchedFrom = nil
+        cameraPosition = previous
+        needsReconfigure = true
+        restartGuide()
     }
 
     public func scenePhaseChanged(_ scenePhase: ScenePhase) {
@@ -341,6 +365,7 @@ public final class RecordingModel {
         guard phase != .closed else { return }
         switch event {
         case .configured:
+            switchedFrom = nil
             if phase == .previewInterrupted, resumeOnConfigured, !captureInterrupted, !sceneBackgrounded {
                 resumeOnConfigured = false
                 send(.interruptionEnded)
@@ -393,6 +418,7 @@ public final class RecordingModel {
             interruptionSourceEnded()
 
         case .runtimeError:
+            revertFailedSwitch()
             switch phase {
             case .configuring:
                 send(.failed(.configurationFailed))

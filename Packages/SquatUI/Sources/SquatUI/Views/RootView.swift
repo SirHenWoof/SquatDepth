@@ -11,37 +11,120 @@ extension Phase {
     }
 }
 
+/// Remembers a staged copy (a Photos pick or an in-app recording) until the model has copied it, then discards it
+/// exactly once. A reference, so the URL survives between `.onChange` calls (and is testable without a view).
+@MainActor
+final class StagedImportTracker {
+    private let model: AnalysisViewModel
+    private let store: any VideoStore
+    private(set) var stagedClip: URL?
+
+    init(model: AnalysisViewModel, store: any VideoStore) {
+        self.model = model
+        self.store = store
+    }
+
+    /// Remembers a staged copy, then imports it.
+    func handlePick(_ url: URL, isStaged: Bool) {
+        if isStaged { stagedClip = url }
+        model.importVideo(from: url)
+    }
+
+    /// Discards the staged copy once the phase is no longer `.importing` (the model's own copy exists by then).
+    func phaseDidChange(_ phase: Phase) {
+        guard phase != .importing, let staged = stagedClip else { return }
+        stagedClip = nil
+        store.discard(staged)
+    }
+}
+
 /// Owns the view model and switches screens on its phase.
 public struct RootView: View {
     @State private var model: AnalysisViewModel
     private let store: any VideoStore
     @Binding private var isBusy: Bool
     @State private var didSweep = false
-    /// Photos picks arrive as a staged copy in the workspace; it is discarded once the model has copied it.
-    @State private var stagedClip: URL?
+    /// Photos picks and recordings arrive as a staged copy in the workspace; discarded once the model has copied it.
+    /// @State-held so a re-created RootView (the app re-renders it whenever `isBusy` changes) keeps the same one.
+    @State private var staged: StagedImportTracker
+    /// The recorder cover (C13). @State-held for the same reason: re-creating it would drop an open recorder.
+    @State private var recorderState: RecorderPresenter
     /// True while ImportView exports a Photos pick; counts as busy alongside the phase.
     @State private var isLoadingPhoto = false
+    @Environment(\.scenePhase) private var scenePhase
     /// Loads the person picker's still frames (P9).
     let frameImages: any FrameImageProviding
 
-    /// Production wiring: live analyzer and file-system importer.
-    /// - Parameter isBusy: Mirrors "importing or processing" so the app shell can keep the screen awake.
+    /// Production wiring: live analyzer, file-system importer and (iOS) the live camera recorder.
+    /// - Parameter isBusy: Mirrors "importing, processing, a Photos export or the recorder" so the app shell can keep
+    ///   the screen awake.
     public init(isBusy: Binding<Bool> = .constant(false)) {
         let importer = VideoImporter()
+        #if os(iOS)
+        let makeRecorder: RecorderPresenter.Factory? = Self.liveRecorderFactory(store: importer)
+        #else
+        let makeRecorder: RecorderPresenter.Factory? = nil
+        #endif
         self.init(
             viewModel: AnalysisViewModel(analyzer: LiveVideoAnalyzer(), importer: importer),
-            store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider())
+            store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder)
     }
 
-    /// Injection seam for tests and previews.
+    /// Injection seam for tests and previews. `makeRecorder` builds the recorder (C13); nil hides "Record a set".
     init(
         viewModel: AnalysisViewModel, store: any VideoStore, isBusy: Binding<Bool> = .constant(false),
-        frameImages: any FrameImageProviding = LiveFrameImageProvider()
+        frameImages: any FrameImageProviding = LiveFrameImageProvider(),
+        makeRecorder: RecorderPresenter.Factory? = nil
     ) {
+        let staged = StagedImportTracker(model: viewModel, store: store)
+        _staged = State(initialValue: staged)
+        _recorderState = State(initialValue: RecorderPresenter(factory: makeRecorder, onRecorded: { url in
+            staged.handlePick(url, isStaged: true)
+        }))
         self.frameImages = frameImages
         _model = State(initialValue: viewModel)
         self.store = store
         _isBusy = isBusy
+    }
+
+    #if os(iOS)
+    /// The live recorder: LiveCamera (CaptureSessionController) and the system services. Device-only at run time.
+    static func liveRecorderFactory(store: any VideoStore) -> RecorderPresenter.Factory {
+        { onRecorded in
+            let camera = LiveCamera()
+            let model = RecordingModel(
+                camera: camera, authorizer: SystemCameraAuthorizer(), store: store,
+                storage: VolumeStorageChecker(url: Self.recordingStorageDirectory),
+                backgroundTasks: BackgroundTaskLedger.uiKit(), clock: SystemRecordingClock(), onRecorded: onRecorded)
+            return RecorderSetup(model: model, preview: CameraPreview(source: camera.previewSource))
+        }
+    }
+    #endif
+
+    // MARK: M5 C13 seams (RecorderWiringTests)
+
+    /// The recorder cover; its `onRecorded` runs the staged `handlePick(url, isStaged: true)` path.
+    var recorder: RecorderPresenter { recorderState }
+
+    /// Where `VolumeStorageChecker` measures free space: an EXISTING directory on the workspace's volume (tmp), never
+    /// the imports folder, which may not exist yet.
+    static var recordingStorageDirectory: URL { FileManager.default.temporaryDirectory }
+
+    /// busy = importing/processing OR a Photos export in flight OR the open recorder is busy.
+    static func busy(phase: Phase, isLoadingPhoto: Bool, recorderBusy: Bool) -> Bool {
+        phase.isBusy || isLoadingPhoto || recorderBusy
+    }
+
+    /// ImportView's `onPick` (and the recorder's hand-over): remembers a staged copy, then imports it.
+    func handlePick(_ url: URL, isStaged: Bool) {
+        staged.handlePick(url, isStaged: isStaged)
+    }
+
+    /// The `.onChange(of: model.phase)` body: updates busy and discards a staged copy once the phase leaves
+    /// `.importing`.
+    func phaseDidChange(_ phase: Phase) {
+        updateBusy(phase: phase)
+        staged.phaseDidChange(phase)
     }
 
     public var body: some View {
@@ -52,12 +135,26 @@ public struct RootView: View {
                 store.sweepStaleImports()
             }
             .onChange(of: model.phase) { _, phase in
-                updateBusy(phase: phase)
-                if phase != .importing, let staged = stagedClip {
-                    stagedClip = nil
-                    store.discard(staged)
+                phaseDidChange(phase)
+            }
+            .onChange(of: recorder.isBusy) { _, _ in
+                updateBusy(phase: model.phase)
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                recorder.scenePhaseChanged(newPhase)
+            }
+            #if os(iOS)
+            .fullScreenCover(isPresented: $recorderState.isPresented) {
+                ZStack {
+                    // `dismiss()` drops the setup before the cover animates out: keep the empty cover black
+                    // (the recorder's own background) so closing does not flash white.
+                    Color.black.ignoresSafeArea()
+                    if let setup = recorder.setup {
+                        RecorderView(model: setup.model, preview: setup.preview, onClose: { recorder.dismiss() })
+                    }
                 }
             }
+            #endif
     }
 
     /// P9: the picker shown in `.choosingPerson` (nil in every other phase). Contract: PersonPickerViewTests.
@@ -70,21 +167,20 @@ public struct RootView: View {
             onChoose: { model.choosePerson($0) }, onNoneOfThese: { model.dismissChoice() })
     }
 
-    /// busy = importing/processing OR a Photos export in flight. Backgrounding mid-run is not handled.
+    /// Backgrounding mid-analysis is not handled (the recorder handles its own scene changes).
     private func updateBusy(phase: Phase) {
-        isBusy = phase.isBusy || isLoadingPhoto
+        isBusy = Self.busy(phase: phase, isLoadingPhoto: isLoadingPhoto, recorderBusy: recorder.isBusy)
     }
 
     @ViewBuilder private var screen: some View {
         switch model.phase {
         case .idle:
             ImportView(store: store, onPick: { url, isStaged in
-                if isStaged { stagedClip = url }
-                model.importVideo(from: url)
+                handlePick(url, isStaged: isStaged)
             }, onLoadingChange: { loading in
                 isLoadingPhoto = loading
                 updateBusy(phase: model.phase)
-            })
+            }, recorder: recorder)
         case .importing:
             ProcessingView(progress: nil, onCancel: model.cancel)
         case .processing(let progress):

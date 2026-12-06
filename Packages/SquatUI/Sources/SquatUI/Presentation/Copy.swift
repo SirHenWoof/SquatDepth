@@ -192,6 +192,51 @@ public enum Copy {
     public static let analyzeRecorded = "Analyze what was recorded"
     public static let discardRecording = "Discard"
 
+    // Recorder views and wiring (Milestone 5, C12/C13)
+    /// ImportView button that opens the recorder.
+    public static let recordSet = "Record a set"
+    public static let recordSetHint = "Opens the camera to film your set from the side."
+    public static let tryAgain = "Try again"
+    public static let close = "Close"
+    /// Failed-screen title for every failure except `.tooShort` (which uses `recordingTooShortTitle`).
+    public static let recordingFailedTitle = "Recording failed"
+    /// Configuring (and checking permission, if shown).
+    public static let startingCamera = "Starting the camera..."
+    /// Finishing (the writer is saving the clip).
+    public static let savingRecording = "Saving the recording..."
+    /// Preview interrupted (call, Siri, another app using the camera, backgrounding).
+    public static let cameraPausedTitle = "Camera paused"
+    public static let cameraPausedMessage = "The camera will come back when it is available again."
+    /// Finished: brief note before the cover closes and analysis starts.
+    public static let recordingSaved = "Recording saved. Starting the analysis..."
+    /// Countdown-length picker label.
+    public static let countdownLengthLabel = "Countdown"
+    /// Countdown cancel button hint (the button label is `cancel`).
+    public static let cancelCountdownHint = "Cancels the countdown without recording."
+
+    /// Countdown-length picker option, e.g. "5 s". Must contain the number.
+    public static func countdownOption(_ seconds: Int) -> String {
+        "\(seconds) s"
+    }
+
+    /// Record button accessibility value naming the countdown length, e.g. "5-second countdown". Must contain the number.
+    public static func recordButtonValue(countdownSeconds: Int) -> String {
+        "\(countdownSeconds)-second countdown"
+    }
+
+    /// Spoken elapsed time for VoiceOver: "4 minutes, 30 seconds", "1 minute, 1 second", "1 minute", "59 seconds",
+    /// "0 seconds". Whole seconds rounded DOWN (as `FramingFormatter.formatElapsed`); minutes not capped; negative, NaN
+    /// or infinite -> "0 seconds". A zero part is omitted unless the whole value is zero.
+    public static func spokenDuration(_ seconds: Double) -> String {
+        let whole = seconds.isFinite && seconds > 0 ? Int(min(seconds, 1e9).rounded(.down)) : 0
+        let minutes = whole / 60
+        let rest = whole % 60
+        var parts: [String] = []
+        if minutes > 0 { parts.append(minutes == 1 ? "1 minute" : "\(minutes) minutes") }
+        if rest > 0 || minutes == 0 { parts.append(rest == 1 ? "1 second" : "\(rest) seconds") }
+        return parts.joined(separator: ", ")
+    }
+
     /// "Starting in 3".
     public static func countdownLabel(_ remaining: Int) -> String {
         "Starting in \(remaining)"

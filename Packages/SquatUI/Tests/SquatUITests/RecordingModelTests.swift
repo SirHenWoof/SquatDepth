@@ -498,3 +498,81 @@ struct RecordingModelTests {
         #expect(!h.model.isBusy, "finished")
     }
 }
+
+// MARK: - C13 model tweak: a failed camera switch reverts `cameraPosition`
+//
+// CONTRACT: a `runtimeError` that arrives after `switchCamera()` and before the camera's next `.configured` means the
+// switch failed: `cameraPosition` goes back to the camera that was working, so Retry reconfigures THAT camera
+// (always calling `configure(position:)` with it, even when the session reports running, because the controller's
+// last configure was the failed camera). A `runtimeError` after the switch was confirmed by `.configured` changes
+// nothing about the position. FAILING FIRST: the model does not revert yet.
+
+extension RecordingModelTests {
+    @Test func aFailedSwitchToTheBackCameraRevertsToTheFront() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        try #require(h.model.cameraPosition == .back, "setup")
+        h.model.handle(.runtimeError)
+        #expect(h.model.phase == .failed(.cameraUnavailable))
+        #expect(h.model.cameraPosition == .front, "back to the camera that worked")
+    }
+
+    @Test func retryAfterAFailedSwitchReconfiguresTheWorkingCamera() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        h.model.handle(.runtimeError)
+        h.camera.isSessionRunning = false
+        h.camera.clearCalls()
+        h.model.retry()
+        #expect(h.camera.calls.contains(.configure(.front)))
+        #expect(!h.camera.calls.contains(.configure(.back)), "never the camera that just failed")
+        h.model.handle(.configured)
+        #expect(h.model.phase == .previewing)
+        #expect(h.model.cameraPosition == .front)
+    }
+
+    @Test func retryAfterAFailedSwitchReconfiguresEvenIfTheSessionReportsRunning() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        h.model.handle(.runtimeError)
+        h.camera.isSessionRunning = true
+        h.camera.clearCalls()
+        h.model.retry()
+        #expect(h.camera.calls.contains(.configure(.front)),
+                "the controller was last configured for the failed camera: set the working one up again")
+        h.model.handle(.configured)
+        #expect(h.model.phase == .previewing)
+    }
+
+    @Test func aFailedSwitchBackToTheFrontRevertsToTheBack() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        h.model.handle(.configured)  // the back camera works
+        try #require(h.model.cameraPosition == .back && h.model.phase == .previewing, "setup")
+        h.model.switchCamera()
+        try #require(h.model.cameraPosition == .front, "setup")
+        h.model.handle(.runtimeError)
+        #expect(h.model.cameraPosition == .back)
+    }
+
+    @Test func aRuntimeErrorAfterAConfirmedSwitchKeepsThePosition() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        h.model.handle(.configured)
+        h.model.handle(.runtimeError)
+        #expect(h.model.phase == .failed(.cameraUnavailable))
+        #expect(h.model.cameraPosition == .back, "the switch had succeeded; this failure is not the switch's")
+    }
+
+    @Test func aRuntimeErrorWithoutASwitchKeepsTheFront() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.handle(.runtimeError)
+        #expect(h.model.cameraPosition == .front)
+    }
+}

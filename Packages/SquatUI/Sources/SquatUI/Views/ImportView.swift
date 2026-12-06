@@ -10,6 +10,15 @@ struct ImportView: View {
     /// Reports whether a Photos export is in flight (true) or not (false), so the shell can keep the screen awake.
     /// Always reports false when the view disappears.
     var onLoadingChange: (Bool) -> Void = { _ in }
+    /// M5 C13: the recorder cover. "Record a set" shows only when `recorder?.isAvailable == true`.
+    var recorder: RecorderPresenter? = nil
+
+    var showsRecordButton: Bool { recorder?.isAvailable == true }
+    var recordSetLabel: String { Copy.recordSet }
+    var recordSetHint: String { Copy.recordSetHint }
+    /// Opens the recorder cover (`recorder?.open()`). The cover itself (fullScreenCover + RecorderView) lives in
+    /// RootView, so it outlives this screen.
+    func openRecorder() { recorder?.open() }
 
     @State private var photoItem: PhotosPickerItem?
     @State private var loadTask: Task<Void, Never>?
@@ -30,7 +39,18 @@ struct ImportView: View {
         .onDisappear { onLoadingChange(false) }
     }
 
+    /// Scrolls so all three buttons stay reachable at the largest Dynamic Type sizes; at normal sizes the content
+    /// fills the height (minHeight) so the Spacers still centre it.
     private var content: some View {
+        GeometryReader { proxy in
+            ScrollView {
+                importContent
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+        }
+    }
+
+    private var importContent: some View {
         VStack(spacing: 20) {
             Spacer()
             Text(Copy.appTitle)
@@ -49,6 +69,15 @@ struct ImportView: View {
                     }
             }
             Spacer()
+            if showsRecordButton {
+                Button(action: openRecorder) {
+                    Label(recordSetLabel, systemImage: "video.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityLabel(recordSetLabel)
+                .accessibilityHint(recordSetHint)
+            }
             PhotosPicker(selection: $photoItem, matching: .videos) {
                 Text(Copy.chooseFromPhotos).frame(maxWidth: .infinity)
             }
@@ -80,7 +109,6 @@ struct ImportView: View {
             }
         }
         .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func startPhotoLoad(_ item: PhotosPickerItem) {
