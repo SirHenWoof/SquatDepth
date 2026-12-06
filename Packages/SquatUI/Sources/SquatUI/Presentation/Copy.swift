@@ -119,6 +119,8 @@ public enum Copy {
     public static let pickerImageUnavailable = "Couldn't load a frame from the video. Choose from the list."
     /// Re-running on a chosen person reads the same as the first run.
     public static let rechoosingLabel = analyzing
+    /// Accessibility hint on a picker list button for a person who is not in the shared picture (P9).
+    public static let personNotInPictureHint = "Not in this picture."
     /// "Person 2".
     public static func personLabel(_ number: Int) -> String { "Person \(number)" }
     /// "Person 2, on the right" / "Person 2, in the centre" / "Person 1, on the left";

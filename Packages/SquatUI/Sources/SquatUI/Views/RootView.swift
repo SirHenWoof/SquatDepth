@@ -21,6 +21,8 @@ public struct RootView: View {
     @State private var stagedClip: URL?
     /// True while ImportView exports a Photos pick; counts as busy alongside the phase.
     @State private var isLoadingPhoto = false
+    /// Loads the person picker's still frames (P9).
+    let frameImages: any FrameImageProviding
 
     /// Production wiring: live analyzer and file-system importer.
     /// - Parameter isBusy: Mirrors "importing or processing" so the app shell can keep the screen awake.
@@ -28,11 +30,15 @@ public struct RootView: View {
         let importer = VideoImporter()
         self.init(
             viewModel: AnalysisViewModel(analyzer: LiveVideoAnalyzer(), importer: importer),
-            store: importer, isBusy: isBusy)
+            store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider())
     }
 
     /// Injection seam for tests and previews.
-    init(viewModel: AnalysisViewModel, store: any VideoStore, isBusy: Binding<Bool> = .constant(false)) {
+    init(
+        viewModel: AnalysisViewModel, store: any VideoStore, isBusy: Binding<Bool> = .constant(false),
+        frameImages: any FrameImageProviding = LiveFrameImageProvider()
+    ) {
+        self.frameImages = frameImages
         _model = State(initialValue: viewModel)
         self.store = store
         _isBusy = isBusy
@@ -52,6 +58,16 @@ public struct RootView: View {
                     store.discard(staged)
                 }
             }
+    }
+
+    /// P9: the picker shown in `.choosingPerson` (nil in every other phase). Contract: PersonPickerViewTests.
+    var personPicker: PersonPickerView? {
+        guard case .choosingPerson(let session, let returnTo) = model.phase else { return nil }
+        return PersonPickerView(
+            presentation: PersonPickerPresentation(session: session, returnsToResults: returnTo != nil),
+            selection: session.selection, contentAspect: session.candidates.imageAspectRatio,
+            videoURL: session.videoURL, isRechoosing: model.isRechoosing, frameImages: frameImages,
+            onChoose: { model.choosePerson($0) }, onNoneOfThese: { model.dismissChoice() })
     }
 
     /// busy = importing/processing OR a Photos export in flight. Backgrounding mid-run is not handled.
@@ -77,15 +93,14 @@ public struct RootView: View {
             ResultsView(
                 presentation: ResultsFormatter.present(session), playback: model.playback,
                 topOfKneeOffset: session.analyzerConfiguration.topOfKneeOffset,
-                contentAspect: session.candidates.imageAspectRatio, onChooseAnother: model.reset)
+                contentAspect: session.candidates.imageAspectRatio, onChooseAnother: model.reset,
+                onChangePerson: model.canChangePerson ? { model.changePerson() } : nil)
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:
             CancelledView(onChooseAnother: model.reset)
         case .choosingPerson:
-            // Temporary until the picker view (P9): leave the picker at once, so an ambiguous clip
-            // shows today's results-with-banner screen instead of a blank one.
-            Color.clear.onAppear { model.dismissChoice() }
+            if let picker = personPicker { picker }
         }
     }
 }

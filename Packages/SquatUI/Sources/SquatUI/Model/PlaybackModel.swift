@@ -59,8 +59,12 @@ import Observation
 ///   `tearDown`. The overlay reads `overlayTime()` each display frame instead (D10).
 /// - `replaceSession(_:)` (milestone 5, P5): same clip, another person. Keeps the player item (no `player.load`,
 ///   `player.tearDown` or `player.play`), pauses if playing, and rebuilds the overlay for the new session off the
-///   main actor (`.loading` meanwhile), superseding any build in flight; the result follows the `load` rule. A
-///   build finishing after `tearDown()` is discarded. A no-op in `.idle` / `.unavailable`.
+///   main actor, superseding any build in flight; the result follows the `load` rule. From `.ready` (or an
+///   earlier rebuild) the state is `.rebuilding` meanwhile (P9: the video stays visible, overlay off, no seek /
+///   scrub / jump / step); from `.loading` it stays `.loading` (the video was not showing yet). A build finishing
+///   after `tearDown()` is discarded. A no-op in `.idle` / `.unavailable`.
+/// - `canSeek` is true only in `.ready` (with or without a timeline); `isRebuildingOverlay` only in `.rebuilding`,
+///   which ends when the build lands (any result), on `tearDown()` and on an item failure.
 /// - `waitForPendingBuild()`: test seam; suspends until every build this model started has finished and its
 ///   result has been applied or discarded.
 @MainActor @Observable
@@ -68,6 +72,9 @@ final class PlaybackModel {
     enum State: Sendable, Equatable {
         case idle
         case loading
+        /// `replaceSession` is rebuilding the overlay over a video that is already showing (P9): the video stays
+        /// visible, the overlay is off and seeking is disabled until the new build lands.
+        case rebuilding
         /// nil timeline = plain video, overlay disabled (mismatch, ambiguous / no subject).
         case ready(OverlayTimeline?)
         /// The working copy is gone ("Video unavailable"); results stay.
@@ -93,6 +100,13 @@ final class PlaybackModel {
     /// True only with an overlay timeline (`.ready(non-nil)`): rep jumps and frame steps need analysed frames.
     /// When false the views hide the "Show in video" buttons rather than offering a control that does nothing.
     var canJumpToReps: Bool { timeline != nil }
+
+    /// P9: true while `replaceSession` rebuilds the overlay over a video that is already showing (the video stays
+    /// visible, overlay off, controls visible, seeking disabled). Contract: PlaybackRebuildTests.
+    var isRebuildingOverlay: Bool { state == .rebuilding }
+
+    /// P9: seeking (scrubber, `seek`, `beginScrubbing`) is possible: true only in `.ready`. Contract: PlaybackRebuildTests.
+    var canSeek: Bool { isReady }
 
     @ObservationIgnored let player: any PlayerControlling
     @ObservationIgnored private let buildTimeline: @Sendable (AnalysisSession) -> OverlayBuildResult
@@ -141,7 +155,7 @@ final class PlaybackModel {
         switch state {
         case .idle, .unavailable:
             return
-        case .loading, .ready:
+        case .loading, .rebuilding, .ready:
             supersedeBuilds()
             player.pause()
             state = .unavailable
@@ -239,8 +253,9 @@ final class PlaybackModel {
     /// only rebuilds the overlay timeline for `session` off the main actor, superseding any build in flight.
     /// Contract: Tests/SquatUITests/PlaybackReplaceSessionTests.swift.
     ///
-    /// - `.ready` / `.loading`: pauses if playing (one `player.pause()`, never a `play`), cancels any build in flight
-    ///   (its late result is discarded), `state = .loading`, overlay off until the new build lands; then the same
+    /// - `.ready` / `.rebuilding` / `.loading`: pauses if playing (one `player.pause()`, never a `play`), cancels any
+    ///   build in flight (its late result is discarded), `state = .rebuilding` (`.loading` stays `.loading`: the
+    ///   video was not showing yet), overlay off until the new build lands; then the same
     ///   rule as `load` (`.ready(t)` with the overlay on when `t` has a detection, else `.ready(nil)`). The asset
     ///   duration and the playhead are kept (same item); the fallback duration follows the new session.
     /// - `.idle` / `.unavailable`: nothing to rebuild for (no item, or it cannot play); a no-op.
@@ -248,7 +263,7 @@ final class PlaybackModel {
         switch state {
         case .idle, .unavailable:
             return
-        case .loading, .ready:
+        case .loading, .rebuilding, .ready:
             break
         }
         if isPlaying { pause() }
@@ -256,7 +271,7 @@ final class PlaybackModel {
         isScrubbing = false
         resumeAfterScrub = false
         isOverlayEnabled = false
-        state = .loading
+        if state != .loading { state = .rebuilding }
         fallbackDuration = Self.fallbackDuration(for: session)
         startBuild(for: session)
     }
@@ -307,7 +322,7 @@ final class PlaybackModel {
     }
 
     private func apply(_ result: OverlayBuildResult, generation built: Int) {
-        guard built == generation, state == .loading else { return }
+        guard built == generation, state == .loading || state == .rebuilding else { return }
         switch result {
         case .cancelled:
             // Never a state change: not plain video, just a build that stopped early.

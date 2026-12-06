@@ -8,7 +8,9 @@ import SwiftUI
 /// Contract (pinned by PlaybackViewContractTests):
 /// - `content`: `.idle`/`.loading` -> `.loading`; `.unavailable` -> `.unavailable(message:)` with the
 ///   "Video unavailable" text from `Copy` (results stay below); `.ready(nil)` -> `.video(showsOverlay: false)`
-///   (plain video, toggle disabled); `.ready(t)` -> `.video(showsOverlay: playback.isOverlayEnabled)`.
+///   (plain video, toggle disabled); `.ready(t)` -> `.video(showsOverlay: playback.isOverlayEnabled)`;
+///   `.rebuilding` (P9, a person change over a video already showing) -> `.video(showsOverlay: false)`: the video
+///   stays visible, the controls stay, and seeking is off (`canSeek`) until the new overlay lands.
 /// - `overlayPresentation`: `OverlayFormatter.present(t, topOfKneeOffset:)` in `.ready(t)`, else nil.
 /// - `legend`: `overlayPresentation?.legend` only while the overlay is shown, else nil.
 /// - `viewCaveat`: `overlayPresentation?.viewCaveat` only while the overlay is shown, else nil (front/rear
@@ -48,10 +50,13 @@ struct PlaybackSection: View {
         switch playback.state {
         case .idle, .loading: .loading
         case .unavailable: .unavailable(message: Copy.videoUnavailable)
-        case .ready(nil): .video(showsOverlay: false)
+        case .ready(nil), .rebuilding: .video(showsOverlay: false)
         case .ready: .video(showsOverlay: playback.isOverlayEnabled)
         }
     }
+
+    /// P9: `playback.canSeek` (the scrubber is disabled while the overlay rebuilds). Contract: PlaybackRebuildTests.
+    var canSeek: Bool { playback.canSeek }
 
     var overlayPresentation: OverlayPresentation? {
         guard let timeline else { return nil }
@@ -164,7 +169,7 @@ struct PlaybackSection: View {
 
 /// Sizes its content to the proposed width (or `maximumHeight * aspect` without one) and
 /// `min(width / aspect, maximumHeight, proposed height)`, then gives the content exactly that size.
-private struct VideoBoxLayout: Layout {
+struct VideoBoxLayout: Layout {
     let aspect: Double
     let maximumHeight: CGFloat
 
@@ -214,7 +219,7 @@ private struct ControlsHost: View {
         PlaybackControls(
             isPlaying: playback.isPlaying, currentTime: playback.currentTime, duration: playback.duration ?? 0,
             canStepFrames: playback.canJumpToReps, isOverlayAvailable: playback.canJumpToReps,
-            isOverlayEnabled: playback.isOverlayEnabled,
+            isOverlayEnabled: playback.isOverlayEnabled, canSeek: playback.canSeek,
             onPlayPause: { playback.isPlaying ? playback.pause() : playback.play() },
             onSeek: { playback.seek(toPlayerTime: $0) },
             onStep: { playback.step($0) },

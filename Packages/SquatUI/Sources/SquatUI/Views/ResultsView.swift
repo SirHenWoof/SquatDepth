@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The results screen. Order, top to bottom: summary, caveat banners, inline player (`PlaybackSection`, only
+/// The results screen. Order, top to bottom: summary, caveat banners, the person-choice note and "Change person"
+/// (milestone 5, only when offered), inline player (`PlaybackSection`, only
 /// with a `playback` model), rep rows, footnotes. The summary and the honesty banners come first so they are
 /// on screen without scrolling even when a portrait clip makes the player tall. Each row offers "Show in
 /// video" while `playback.canJumpToReps`; it scrolls so the player's top is visible. Without a `playback`
@@ -14,13 +15,24 @@ struct ResultsView: View {
     /// `session.candidates.imageAspectRatio` (upright width / height).
     var contentAspect: Double
     var onChooseAnother: () -> Void
+    /// P9: "Change person" action (`model.changePerson`); nil = no button. Contract: PersonPickerViewTests.
+    var onChangePerson: (() -> Void)?
+
+    /// P9: the button shows iff `presentation.canChangePerson` and `onChangePerson` is set.
+    var showsChangePersonButton: Bool { presentation.canChangePerson && onChangePerson != nil }
+    /// P9: `Copy.changePersonButton`.
+    var changePersonLabel: String { Copy.changePersonButton }
+    /// P9: `presentation.choiceNote`, shown on screen when non-nil.
+    var choiceNoteText: String? { presentation.choiceNote }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         presentation: ResultsPresentation, playback: PlaybackModel? = nil, topOfKneeOffset: Double = 0,
-        contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void
+        contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void,
+        onChangePerson: (() -> Void)? = nil
     ) {
+        self.onChangePerson = onChangePerson
         self.presentation = presentation
         self.playback = playback
         self.topOfKneeOffset = topOfKneeOffset
@@ -105,6 +117,44 @@ struct ResultsView: View {
                 .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityElement(children: .combine)
             }
+
+            if choiceNoteText != nil || showsChangePersonButton {
+                personChoice
+            }
+        }
+    }
+
+    /// "You chose who to analyze." and the "Change person" button (milestone 5).
+    private var personChoice: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                choiceNote
+                Spacer(minLength: 0)
+                changePersonButton
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                choiceNote
+                changePersonButton
+            }
+        }
+    }
+
+    @ViewBuilder private var choiceNote: some View {
+        if let note = choiceNoteText {
+            Label(note, systemImage: "person.crop.circle.badge.checkmark")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(note)
+        }
+    }
+
+    @ViewBuilder private var changePersonButton: some View {
+        if showsChangePersonButton, let onChangePerson {
+            Button(changePersonLabel, systemImage: "person.2", action: onChangePerson)
+                .buttonStyle(.bordered)
+                .accessibilityLabel(changePersonLabel)
         }
     }
 

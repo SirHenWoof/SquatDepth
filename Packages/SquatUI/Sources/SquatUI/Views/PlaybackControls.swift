@@ -19,6 +19,8 @@ import SwiftUI
 ///   drag position rather than `currentTime`, so late playhead updates cannot pull the thumb back.
 /// - The scrubber's accessibility value is "<current> of <duration>" (`Copy.playbackPosition`); a visible
 ///   readout shows the same times. With no usable duration (0, negative, NaN) the scrubber is disabled.
+/// - P9: `isScrubberEnabled == canSeek && usable duration`; while `!canSeek` (the overlay is rebuilding after a
+///   person change) the scrubber and play/pause stay visible but disabled (the model ignores them meanwhile).
 /// - `currentTime` comes from `PlaybackModel.currentTime` (~10 Hz while playing, immediate on seeks), so these
 ///   controls do not re-render every display frame.
 struct PlaybackControls: View {
@@ -36,6 +38,8 @@ struct PlaybackControls: View {
     /// An overlay timeline exists (`.ready(non-nil)`).
     let isOverlayAvailable: Bool
     let isOverlayEnabled: Bool
+    /// P9: `PlaybackModel.canSeek`; false disables the scrubber (overlay rebuilding). Contract: PlaybackRebuildTests.
+    var canSeek: Bool = true
     var onPlayPause: () -> Void
     var onSeek: (TimeInterval) -> Void
     var onStep: (OverlayTimeline.Direction) -> Void
@@ -44,7 +48,7 @@ struct PlaybackControls: View {
 
     init(
         isPlaying: Bool, currentTime: TimeInterval, duration: TimeInterval, canStepFrames: Bool,
-        isOverlayAvailable: Bool, isOverlayEnabled: Bool,
+        isOverlayAvailable: Bool, isOverlayEnabled: Bool, canSeek: Bool = true,
         onPlayPause: @escaping () -> Void = {}, onSeek: @escaping (TimeInterval) -> Void = { _ in },
         onStep: @escaping (OverlayTimeline.Direction) -> Void = { _ in }, onToggleOverlay: @escaping () -> Void = {},
         onScrubbingChanged: @escaping (Bool) -> Void = { _ in }
@@ -55,6 +59,7 @@ struct PlaybackControls: View {
         self.canStepFrames = canStepFrames
         self.isOverlayAvailable = isOverlayAvailable
         self.isOverlayEnabled = isOverlayEnabled
+        self.canSeek = canSeek
         self.onPlayPause = onPlayPause
         self.onSeek = onSeek
         self.onStep = onStep
@@ -70,6 +75,10 @@ struct PlaybackControls: View {
         canStepFrames ? Set(Control.allCases) : [.playPause, .scrubber, .overlayToggle]
     }
     var isOverlayToggleEnabled: Bool { isOverlayAvailable }
+    /// P9: `canSeek` and a usable duration. Contract: PlaybackRebuildTests.
+    var isScrubberEnabled: Bool { canSeek && scrubberUpperBound > 0 }
+    /// P9: play/pause is disabled while the overlay rebuilds (`!canSeek`). Contract: PlaybackRebuildTests.
+    var isPlayPauseEnabled: Bool { canSeek }
     var playPauseLabel: String { isPlaying ? Copy.pause : Copy.play }
     var previousFrameLabel: String { Copy.previousFrame }
     var nextFrameLabel: String { Copy.nextFrame }
@@ -122,6 +131,7 @@ struct PlaybackControls: View {
     private var scrubber: some View {
         let upper = scrubberUpperBound
         let usable = upper > 0
+        let enabled = isScrubberEnabled
         return Slider(
             value: Binding(
                 get: { displayedValue },
@@ -141,7 +151,7 @@ struct PlaybackControls: View {
                 onScrubbingChanged(false)
             }
         }
-        .disabled(!usable)
+        .disabled(!enabled)
         .accessibilityLabel(scrubberLabel)
         .accessibilityValue(Copy.playbackPosition(current: currentText, duration: durationText))
     }
@@ -155,6 +165,7 @@ struct PlaybackControls: View {
 
     private var playPauseButton: some View {
         controlButton(playPauseLabel, systemImage: isPlaying ? "pause.fill" : "play.fill", action: onPlayPause)
+            .disabled(!isPlayPauseEnabled)
     }
 
     private var previousFrameButton: some View {

@@ -195,8 +195,8 @@ extension ViewSmokeTests {
     }
 }
 
-// MARK: - Milestone 5 (P5): RootView while choosing a person. Until P9 the branch is a placeholder that calls
-// `model.dismissChoice()` on appear; smoke only (no test executes `.onAppear`, so its effect is not pinned).
+// MARK: - Milestone 5 (P5, P9): RootView while choosing a person renders `PersonPickerView` (fake frame provider).
+// Routing and the removed auto-dismiss placeholder are pinned in PersonPickerViewTests (RootViewPersonPickerTests).
 
 extension ViewSmokeTests {
     @Test func rootViewRendersWhileChoosingAPerson() async throws {
@@ -211,7 +211,8 @@ extension ViewSmokeTests {
         analyzer.complete(amb)
         let ok = await waitForPhase(model, "person picker") { $0.isChoosingPerson || $0.session != nil }
         try #require(ok && model.phase.isChoosingPerson, "setup: an ambiguous run opens the picker")
-        smoke(RootView(viewModel: model, store: importer), "choosing a person (from an ambiguous run)")
+        smoke(RootView(viewModel: model, store: importer, frameImages: FakeFrameImageProvider()),
+              "choosing a person (from an ambiguous run)")
         await model.waitForInFlightWork()
         model.reset()
         smoke(RootView(viewModel: model, store: importer), "idle after reset from the picker")
