@@ -7,8 +7,9 @@ import SquatPipeline
 enum CLI {
     static let usage = """
         usage: squat-cli [--json] [--] <video-or-directory>
+               squat-cli [--json] --track <id> [--] <video>
                squat-cli --fixtures [--strict] [--] [Fixtures-directory]
-               squat-cli --debug [--sample <N>] [--out <dir>] [--] <video>
+               squat-cli --debug [--sample <N>] [--out <dir>] [--track <id>] [--] <video>
 
         options:
           --json       machine-readable output on stdout
@@ -21,6 +22,8 @@ enum CLI {
                        sample_NNN_fNNNN.png, even when no reps are detected
           --out <dir>  (with --debug) output folder; generated files in it (frames.csv, summary.txt,
                        index.html, keyframe_NNN_fNNNN_<reason>.png, sample_NNN_fNNNN.png) are replaced
+          --track <id> analyze track <id> (an integer; ids are listed by --debug and in summary.txt) of ONE
+                       video instead of the automatic choice; not with a directory or --fixtures
           --           end of options (for paths starting with '-')
           -h, --help   show this help
         """
@@ -47,6 +50,7 @@ enum CLI {
         var json = false, fixtures = false, strict = false, debug = false
         var outDir: String?
         var sampleCount: Int?
+        var track: TrackID?
         var positional: [String] = []
         var optionsEnded = false
         var args = arguments[...]
@@ -62,6 +66,11 @@ enum CLI {
                     printError("--sample needs an integer from 1 to 60\n\(usage)"); return 2
                 }
                 sampleCount = n
+            case "--track":
+                guard let value = args.popFirst(), let id = TrackID(value) else {
+                    printError("--track needs an integer track id\n\(usage)"); return 2
+                }
+                track = id
             case "--": optionsEnded = true
             case "--json": json = true
             case "--fixtures": fixtures = true
@@ -85,16 +94,76 @@ enum CLI {
 
         if outDir != nil && !debug { printError("--out only applies with --debug\n\(usage)"); return 2 }
         if sampleCount != nil && !debug { printError("--sample only applies with --debug\n\(usage)"); return 2 }
+        if track != nil {
+            // Track ids are per clip, so --track needs exactly one video; checked before any video work.
+            if fixtures { printError("--track does not apply with --fixtures (track ids are per clip)\n\(usage)"); return 2 }
+            var isDir: ObjCBool = false
+            if positional.count == 1, FileManager.default.fileExists(atPath: positional[0], isDirectory: &isDir), isDir.boolValue {
+                printError("--track takes a single video file, not a directory\n\(usage)"); return 2
+            }
+        }
         if debug {
             guard !fixtures, !json, positional.count == 1, let path = positional.first else { printError(usage); return 2 }
-            return await runDebug(path: path, out: outDir, sampleCount: sampleCount ?? 0)
+            return await runDebug(path: path, out: outDir, sampleCount: sampleCount ?? 0, track: track)
         }
         if fixtures {
             guard positional.count <= 1 else { printError(usage); return 2 }
             return await runFixtures(directory: positional.first, strict: strict, json: json)
         }
         guard positional.count == 1, let path = positional.first else { printError(usage); return 2 }
+        if let track { return await runManualTrack(path: path, track: track, json: json) }
         return await runAnalysis(path: path, json: json)
+    }
+
+    // MARK: - Manual track (--track N)
+
+    /// One decode, one `SubjectSelection.select`, then the chosen track is analyzed with the selection as
+    /// built (never relinked or rescored). Exit 1 with no reps for an id the selection does not know.
+    private static func runManualTrack(path: String, track: TrackID, json: Bool) async -> Int32 {
+        guard FileManager.default.fileExists(atPath: path) else {
+            printError("no such file: \(path)")
+            return 1
+        }
+        let file = URL(fileURLWithPath: path)
+        do {
+            let started = ContinuousClock.now
+            let (set, selection) = try await candidatesAndSelection(file)
+            if let message = ManualTrackOutput.unknownTrackMessage(track, in: selection) {
+                printError(message)
+                return 1
+            }
+            var report = PosePipeline.report(from: set, selection: selection, choice: .track(track), analyzer: SquatAnalyzer())
+            report.diagnostics.processingTime = seconds(since: started)
+            if json {
+                var item = JSONReport(file: file.lastPathComponent, report: report, error: nil)
+                item.choice = .track(track)
+                emitJSON(.single(item))
+            } else {
+                printHuman(file: file, report: report, showName: false, choice: track)
+                print(notice)
+            }
+            return 0
+        } catch is CancellationError {
+            printError("\ncancelled")
+            return 130
+        } catch {
+            printError("\(file.lastPathComponent): \(describe(error, file: file))")
+            return 1
+        }
+    }
+
+    /// Stage 1 (decode + Vision, with progress) and the single automatic selection over its tracks.
+    private static func candidatesAndSelection(_ file: URL) async throws -> (CandidateSet, SubjectSelection) {
+        let set = try await withProgress(file) { continuation in
+            try await PosePipeline.detectCandidates(videoAt: file, progress: continuation)
+        }
+        return (set, SubjectSelection.select(from: set))
+    }
+
+    /// Wall-clock seconds since `start`, so `processed in` with --track covers decoding as it does without.
+    private static func seconds(since start: ContinuousClock.Instant) -> Double {
+        let e = start.duration(to: .now)
+        return Double(e.components.seconds) + Double(e.components.attoseconds) / 1e18
     }
 
     // MARK: - Analysis
@@ -155,7 +224,7 @@ enum CLI {
 
     // MARK: - Debug bundle
 
-    private static func runDebug(path: String, out: String?, sampleCount: Int) async -> Int32 {
+    private static func runDebug(path: String, out: String?, sampleCount: Int, track: TrackID?) async -> Int32 {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
             printError("no such file: \(path)")
@@ -174,12 +243,25 @@ enum CLI {
             outURL = URL(fileURLWithPath: "Fixtures/debug/\(clip)", isDirectory: true).standardizedFileURL
         }
         do {
-            let debug = try await withProgress(file) { continuation in
-                try await PosePipeline.debugReport(videoAt: file, progress: continuation)
+            let debug: DebugReport
+            if let track {
+                let started = ContinuousClock.now
+                let (set, selection) = try await candidatesAndSelection(file)
+                if let message = ManualTrackOutput.unknownTrackMessage(track, in: selection) {
+                    printError(message)
+                    return 1
+                }
+                var d = PosePipeline.debugReport(from: set, selection: selection, choice: .track(track), analyzer: SquatAnalyzer())
+                d.report.diagnostics.processingTime = seconds(since: started)
+                debug = d
+            } else {
+                debug = try await withProgress(file) { continuation in
+                    try await PosePipeline.debugReport(videoAt: file, progress: continuation)
+                }
             }
             let output = try await DebugWriter.write(debug, clipName: clip, videoURL: file, outputDirectory: outURL, sampleCount: sampleCount)
-            printHuman(file: file, report: debug.report, showName: false)
-            printSelection(debug.selection)
+            printHuman(file: file, report: debug.report, showName: false, choice: track)
+            printSelection(debug.selection, automaticLabel: track != nil)
             if sampleCount > 0 {
                 print("Wrote \(output.samplePNGs.count) sample PNGs.")
                 if output.samplePNGs.count < sampleCount {
@@ -253,9 +335,10 @@ enum CLI {
 
     // MARK: - Human output
 
-    private static func printHuman(file: URL, report: PipelineReport, showName: Bool) {
+    private static func printHuman(file: URL, report: PipelineReport, showName: Bool, choice: TrackID? = nil) {
         let a = report.analysis, d = report.diagnostics
         print(showName ? "== \(file.lastPathComponent) ==" : "Video: \(file.lastPathComponent)")
+        if let choice { print(ManualTrackOutput.choiceLine(track: choice)) }
         if a.reps.isEmpty {
             print("Reps: none detected")
         } else {
@@ -279,18 +362,21 @@ enum CLI {
     }
 
     /// Subject-selection summary for --debug (the plain report/--json shapes do not carry the selection).
-    private static func printSelection(_ sel: SubjectSelection) {
-        print(selectionText(sel))
+    private static func printSelection(_ sel: SubjectSelection, automaticLabel: Bool) {
+        print(selectionText(sel, automaticLabel: automaticLabel))
     }
 
     /// Pure formatter behind `printSelection` (no trailing newline).
-    static func selectionText(_ sel: SubjectSelection) -> String {
+    /// `automaticLabel` (with --track): the line says `Subject (automatic):` because the selection, its status
+    /// and the `*` describe the automatic outcome, not the manual track that was analyzed.
+    static func selectionText(_ sel: SubjectSelection, automaticLabel: Bool = false) -> String {
         let n = sel.tracks.count
+        let subject = automaticLabel ? "Subject (automatic):" : "Subject:"
         var lines: [String] = []
         switch sel.status {
-        case .chosen: lines.append("Subject: chosen track \(sel.autoChoice.map(String.init) ?? "?") of \(n) tracks")
-        case .ambiguous: lines.append("Subject: ambiguous (\(n) tracks, none chosen automatically)")
-        case .none: lines.append("Subject: none (\(n) tracks)")
+        case .chosen: lines.append("\(subject) chosen track \(sel.autoChoice.map(String.init) ?? "?") of \(n) tracks")
+        case .ambiguous: lines.append("\(subject) ambiguous (\(n) tracks, none chosen automatically)")
+        case .none: lines.append("\(subject) none (\(n) tracks)")
         }
         if sel.loneEligibleOfMany { lines.append("selection note: only 1 of \(n) tracks eligible") }
         for t in sel.tracks.sorted(by: { $0.id < $1.id }) {
@@ -344,6 +430,8 @@ enum CLI {
         var diagnostics: Diagnostics?
         var error: String?
         var notice: String = CLI.notice
+        /// Only set with --track; nil is omitted by the synthesized encoder, so output without it is unchanged.
+        var choice: ManualTrackOutput.JSONChoice?
 
         init(file: String, report: PipelineReport?, error: String?) {
             self.file = file

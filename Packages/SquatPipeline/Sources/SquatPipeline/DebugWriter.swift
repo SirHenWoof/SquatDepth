@@ -82,7 +82,8 @@ public enum DebugWriter {
         func k(_ p: Keypoint?) -> String { "\(f(p?.x)),\(f(p?.y)),\(f(p?.confidence, 3))" }
         var s = "index,time,hip_x,hip_y,hip_conf,knee_x,knee_y,knee_conf,ankle_x,ankle_y,ankle_conf,"
             + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex,chosen_track\n"
-        let chosen = debug.selection.autoChoice.flatMap { id in debug.selection.tracks.first { $0.id == id } }
+        // The highlighted track follows the run's choice (`--track N`), not the automatic one.
+        let chosen = highlightedTrack(debug).flatMap { id in debug.selection.tracks.first { $0.id == id } }
         for (i, fr) in debug.trace.frames.enumerated() {
             s += "\(i),\(f(fr.time, 4)),\(k(fr.hip)),\(k(fr.knee)),\(k(fr.ankle)),"
             s += "\(f(fr.smoothedHipY)),\(f(fr.smoothedKneeY)),\(f(fr.smoothedAnkleY)),\(f(fr.depthD)),"
@@ -97,10 +98,14 @@ public enum DebugWriter {
     static func summary(_ debug: DebugReport, clipName: String, keyFrames: [KeyFrame]) -> String {
         let t = debug.trace, c = debug.configuration, a = debug.report.analysis, d = debug.report.diagnostics
         var s = "clip: \(clipName)\n"
+        if case let .track(id) = debug.choice { s += ManualTrackOutput.choiceLine(track: id) + "\n" }
         s += "frames: \(t.frames.count) (\(d.framesWithLegDetected) with whole leg, detection rate \(String(format: "%.0f%%", d.detectionRate * 100)))\n"
         s += "aspect ratio (w/h): \(String(format: "%.4f", debug.imageAspectRatio))\n"
         s += "side: \(a.sideUsed.map { $0 == .left ? "left" : "right" } ?? "none")\n"
-        s += selectionSummary(debug.selection)
+        // Under a manual choice the `*` column still marks autoChoice, so it is headed `auto` (the manual track
+        // is the one drawn "N *" in the PNGs); `.automatic` keeps the historical `chosen`.
+        s += selectionSummary(debug.selection, markColumn: { if case .track = debug.choice { "auto" } else { "chosen" } }())
+        s += pickerSummary(debug)
         s += String(format: "thighLength: %.5f (aspect-corrected hip-knee, image-height units)\n", t.thighLength)
         s += String(format: "baselineY: %.5f (standing hip y, y-up)\n", t.baselineY)
         s += String(format: "minExcursion: %.5f (= %.2f thigh lengths)\n", t.minExcursion, c.minExcursion)
@@ -133,7 +138,7 @@ public enum DebugWriter {
         return s
     }
 
-    static func selectionSummary(_ sel: SubjectSelection) -> String {
+    static func selectionSummary(_ sel: SubjectSelection, markColumn: String = "chosen") -> String {
         let m = sel.tracks.count
         var s: String
         switch sel.status {
@@ -146,7 +151,7 @@ public enum DebugWriter {
         }
         if sel.loneEligibleOfMany { s += "selection note: only 1 of \(m) tracks eligible\n" }
         if sel.tracks.isEmpty { return s + "tracks: none\n" }
-        s += "tracks:\n  id  frames  validCoverage  squatMotion  score  eligible  chosen\n"
+        s += "tracks:\n  id  frames  validCoverage  squatMotion  score  eligible  \(markColumn)\n"
         for track in sel.tracks.sorted(by: { $0.id < $1.id }) {
             guard let sc = sel.scores[track.id] else {
                 s += "  \(track.id)  \(track.detections.count)  n/a  n/a  n/a  n/a  \(track.id == sel.autoChoice ? "*" : "-")\n"
@@ -158,6 +163,30 @@ public enum DebugWriter {
         return s
     }
 
+    /// The track drawn/flagged as chosen: `selection.resolve(choice)` (nil for an unknown manual id).
+    static func highlightedTrack(_ debug: DebugReport) -> TrackID? {
+        debug.selection.resolve(debug.choice)
+    }
+
+    /// `pickable:` and `picker frame:` lines, only when the picker would be offered (>= 2 pickable tracks).
+    /// Independent of `choice`. The clip length is the kept-frame count (same index space as the track
+    /// detections), which `poseFrames` has whenever it was built from the CandidateSet.
+    static func pickerSummary(_ debug: DebugReport) -> String {
+        let sel = debug.selection
+        let pickable = sel.pickableTracks()
+        guard pickable.count >= 2 else { return "" }
+        let frameCount = debug.poseFrames.isEmpty ? debug.trace.frames.count : debug.poseFrames.count
+        func list(_ ids: [TrackID]) -> String { "[" + ids.map(String.init).joined(separator: ", ") + "]" }
+        var s = "pickable: \(list(pickable))\n"
+        guard let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount) else { return s }
+        let time: Double? = pf.frameIndex < debug.poseFrames.count ? debug.poseFrames[pf.frameIndex].time
+            : (pf.frameIndex < debug.trace.frames.count ? debug.trace.frames[pf.frameIndex].time : nil)
+        let missing = pf.missing.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
+        s += "picker frame: \(pf.frameIndex) (t=\(time.map { String(format: "%.3f", $0) } ?? "?")s) "
+            + "present \(list(pf.present)) missing {\(missing)}\n"
+        return s
+    }
+
     /// One track's raw detection on one frame, with how to draw it.
     struct DrawnTrack: Sendable {
         var id: TrackID
@@ -165,10 +194,10 @@ public enum DebugWriter {
         var joints: [Joint: Keypoint]
     }
 
-    static func drawnTracks(frameIndex: Int, selection: SubjectSelection) -> [DrawnTrack] {
+    static func drawnTracks(frameIndex: Int, selection: SubjectSelection, highlighted: TrackID?) -> [DrawnTrack] {
         // Non-chosen first so the chosen skeleton is drawn on top.
         selection.tracks.compactMap { t in
-            t.detections[frameIndex].map { DrawnTrack(id: t.id, chosen: t.id == selection.autoChoice, joints: $0.joints) }
+            t.detections[frameIndex].map { DrawnTrack(id: t.id, chosen: t.id == highlighted, joints: $0.joints) }
         }.sorted { ($0.chosen ? 1 : 0, $0.id) < ($1.chosen ? 1 : 0, $1.id) }
     }
 
@@ -229,7 +258,7 @@ public enum DebugWriter {
             } ?? fr.knee?.y,
             hipLineY: fr.smoothedHipY ?? fr.hip?.y,
             validConfidence: c.validConfidence,
-            tracks: drawnTracks(frameIndex: k.frameIndex, selection: debug.selection),
+            tracks: drawnTracks(frameIndex: k.frameIndex, selection: debug.selection, highlighted: highlightedTrack(debug)),
             hasSelection: !debug.selection.tracks.isEmpty, detail: detail)
     }
 
@@ -290,7 +319,7 @@ public enum DebugWriter {
         return SampleItem(
             frameIndex: frameIndex, fileName: String(format: "sample_%03d_f%04d.png", number + 1, frameIndex), time: fr.time,
             keypoints: kps, side: debug.trace.sideUsed, validConfidence: debug.configuration.validConfidence,
-            tracks: drawnTracks(frameIndex: frameIndex, selection: debug.selection),
+            tracks: drawnTracks(frameIndex: frameIndex, selection: debug.selection, highlighted: highlightedTrack(debug)),
             hasSelection: !debug.selection.tracks.isEmpty)
     }
 

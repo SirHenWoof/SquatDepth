@@ -47,11 +47,16 @@ public struct DebugReport: Sendable, Equatable {
     public var configuration: SquatAnalyzer.Configuration
     /// Subject tracks, scores and status behind `poseFrames` (additive; `.empty` when not computed).
     public var selection: SubjectSelection
+    /// Who `poseFrames` belong to (milestone 5, P3: `squat-cli --debug --track N`). `.automatic` means
+    /// `selection.autoChoice`. The debug writer highlights `selection.resolve(choice)`, not `autoChoice`.
+    /// Contract: Tests/SquatPipelineTests/CLITrackChoiceTests.swift.
+    public var choice: SubjectChoice
 
     public init(report: PipelineReport, trace: AnalysisTrace, poseFrames: [PoseFrame],
                 imageAspectRatio: Double, configuration: SquatAnalyzer.Configuration,
-                selection: SubjectSelection = .empty) {
+                selection: SubjectSelection = .empty, choice: SubjectChoice = .automatic) {
         self.selection = selection
+        self.choice = choice
         self.report = report
         self.trace = trace
         self.poseFrames = poseFrames
@@ -195,6 +200,25 @@ public enum PosePipeline {
     ) -> PipelineReport {
         let started = ContinuousClock.now
         return makeReport(selection.poseFrames(for: choice, in: set), set: set, analyzer: analyzer, started: started)
+    }
+
+    /// Debug counterpart of `report(from:selection:choice:analyzer:)` (milestone 5, P3): never links or
+    /// scores; `selection` is kept unchanged and `choice` is recorded so the debug writer follows it.
+    /// Contract: Tests/SquatPipelineTests/CLITrackChoiceTests.swift.
+    public static func debugReport(
+        from set: CandidateSet,
+        selection: SubjectSelection,
+        choice: SubjectChoice,
+        analyzer: SquatAnalyzer = SquatAnalyzer()
+    ) -> DebugReport {
+        let started = ContinuousClock.now
+        let frames = selection.poseFrames(for: choice, in: set)
+        let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        let diag = diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started)
+        return DebugReport(
+            report: PipelineReport(analysis: analysis, diagnostics: diag),
+            trace: trace, poseFrames: frames, imageAspectRatio: set.imageAspectRatio,
+            configuration: analyzer.configuration, selection: selection, choice: choice)
     }
 
     private static func report(
