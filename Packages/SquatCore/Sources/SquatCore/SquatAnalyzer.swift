@@ -316,19 +316,11 @@ public struct SquatAnalyzer: Sendable {
         var measurable = 0, front = 0
         var ratios: [Double] = []
         for f in frames {
-            var seps: [Double] = []
-            for (l, r) in [(Joint.leftShoulder, Joint.rightShoulder), (.leftHip, .rightHip)] {
-                if let a = f.keypoints[l], let b = f.keypoints[r],
-                   a.confidence >= c.validConfidence, b.confidence >= c.validConfidence,
-                   a.x.isFinite, b.x.isFinite {
-                    seps.append(abs(a.x - b.x) * aspect / thigh)
-                }
-            }
-            guard !seps.isEmpty else { continue }
+            guard let ratio = FrontViewRule.separationRatio(
+                keypoints: f.keypoints, aspect: aspect, thigh: thigh, validConfidence: c.validConfidence) else { continue }
             measurable += 1
-            let ratio = seps.reduce(0, +) / Double(seps.count)
             if collectRatios { ratios.append(ratio) }
-            if ratio > c.frontViewRatio { front += 1 }
+            if FrontViewRule.isFrontOn(ratio: ratio, configuration: c) { front += 1 }
         }
         let suspected = measurable >= c.minFrames && Double(front) / Double(measurable) > c.frontViewFrameFraction
         return (suspected, measurable > 0 ? Double(front) / Double(measurable) : nil, Geometry.median(ratios))
