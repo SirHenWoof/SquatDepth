@@ -13,6 +13,14 @@ public struct PersonDetection: Sendable, Equatable {
     public init(joints: [SquatCore.Joint: Keypoint]) {
         self.joints = joints
     }
+
+    /// The tracking anchor of this detection in Vision-normalized coordinates (origin bottom-left, y up):
+    /// the mean of the hips, else the knees, else the shoulders/neck, else the ankles (first group with any
+    /// joint present). nil when none of those joints is present. Same rule the tracker links people with;
+    /// values are not validated (a non-finite joint gives a non-finite anchor).
+    public var anchor: (x: Double, y: Double)? {
+        SubjectTracking.anchor(of: joints).map { ($0.x, $0.y) }
+    }
 }
 
 /// Pixel-free result of stage 1: every candidate person per kept frame, plus timing and aspect.
