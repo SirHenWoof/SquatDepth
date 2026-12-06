@@ -201,8 +201,11 @@ public struct VideoProcessor: Sendable {
         progress: AsyncStream<Double>.Continuation?,
         handler: FrameHandler
     ) async throws -> VideoProcessingResult {
-        var converter = FrameConverter(transform: transform, maxLongestSide: max(maxLongestSide, 16),
-                                   renderColorSpace: isHDR ? CGColorSpace(name: CGColorSpace.sRGB) : nil)
+        // Orientation + downscale (UprightDownscaler.swift). Pass-through allowed: offline buffers are only
+        // held for the handler call, and keeping the reader's buffer keeps SDR pixels byte-stable.
+        var converter = UprightDownscaler(transform: transform, maxLongestSide: max(maxLongestSide, 16),
+                                          renderColorSpace: isHDR ? CGColorSpace(name: CGColorSpace.sRGB) : nil,
+                                          allowsPassThrough: true)
         let fps = maxFrameRate > 0 ? maxFrameRate : 1  // properties are mutable: re-validate
         let minGap = (1.0 / fps) * 0.95  // 5% tolerance for jittery gaps just under 1/fps
         let trackStart = trackRange.start.seconds
@@ -281,79 +284,4 @@ public struct VideoProcessor: Sendable {
 private final class ReaderBox: @unchecked Sendable {
     let reader: AVAssetReader
     init(_ reader: AVAssetReader) { self.reader = reader }
-}
-
-// MARK: - Orientation + downscale
-
-/// Applies preferredTransform and downscales in a single Core Image render into pooled buffers.
-/// Single-owner (used from one task), hence a plain struct with mutating lazy setup.
-private struct FrameConverter {
-    let transform: CGAffineTransform
-    let maxLongestSide: Int
-    /// nil keeps the legacy (unmanaged) render used for SDR sources; sRGB is used for HDR sources.
-    let renderColorSpace: CGColorSpace?
-    private let context = CIContext(options: [.cacheIntermediates: false])
-    private var pool: CVPixelBufferPool?
-    private var matrix = CGAffineTransform.identity
-    private var passThrough = false
-    private(set) var outputSize: (width: Int, height: Int)?
-
-    init(transform: CGAffineTransform, maxLongestSide: Int, renderColorSpace: CGColorSpace?) {
-        self.renderColorSpace = renderColorSpace
-        self.transform = transform
-        self.maxLongestSide = maxLongestSide
-    }
-
-    /// Sizes are derived from the first real buffer, so aspect ratio always matches delivered frames.
-    private mutating func prepare(width: Int, height: Int) throws {
-        // Display size = bounds of the stored frame after the preferredTransform (top-left coordinates).
-        let rect = CGRect(x: 0, y: 0, width: width, height: height).applying(transform)
-        let dispW = rect.width, dispH = rect.height
-        guard dispW >= 1, dispH >= 1 else { throw VideoProcessorError.unreadable }
-        let longest = max(dispW, dispH)
-        let scale = min(1.0, Double(maxLongestSide) / longest)  // never upscale
-        let outW = max(1, Int((dispW * scale).rounded()))
-        let outH = max(1, Int((dispH * scale).rounded()))
-        outputSize = (outW, outH)
-        passThrough = transform.isIdentity && outW == width && outH == height
-        guard !passThrough else { return }
-
-        // Core Image is bottom-left/y-up while preferredTransform is top-left/y-down: flip into
-        // top-left space, apply the transform, move the result to the origin, flip back, then scale.
-        func flip(_ h: CGFloat) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h) }
-        matrix = flip(CGFloat(height))
-            .concatenating(transform)
-            .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-            .concatenating(flip(dispH))
-            .concatenating(CGAffineTransform(scaleX: CGFloat(outW) / dispW, y: CGFloat(outH) / dispH))
-
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey: outW,
-            kCVPixelBufferHeightKey: outH,
-            kCVPixelBufferIOSurfacePropertiesKey: [String: Any](),
-        ]
-        var newPool: CVPixelBufferPool?
-        guard CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &newPool) == kCVReturnSuccess else {
-            throw VideoProcessorError.unreadable
-        }
-        pool = newPool
-    }
-
-    mutating func convert(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
-        if outputSize == nil {
-            try prepare(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source))
-        }
-        if passThrough { return source }
-        guard let pool, let size = outputSize else { throw VideoProcessorError.unreadable }
-        var out: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else {
-            throw VideoProcessorError.unreadable
-        }
-        // clampedToExtent: bilinear sampling at the border must not blend with transparent pixels.
-        let image = CIImage(cvPixelBuffer: source).clampedToExtent().transformed(by: matrix)
-        context.render(image, to: out, bounds: CGRect(x: 0, y: 0, width: size.width, height: size.height),
-                       colorSpace: renderColorSpace)
-        return out
-    }
 }
