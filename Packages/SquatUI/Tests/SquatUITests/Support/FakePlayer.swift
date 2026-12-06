@@ -276,6 +276,7 @@ final class OrderRecordingImporter: VideoImporting, @unchecked Sendable {
         inner.discard(clip)
     }
     func sweepStaleImports() { inner.sweepStaleImports() }
+    func makeRecordingDestination() throws -> URL { try inner.makeRecordingDestination() }
 }
 
 /// Scriptable build closure for `PlaybackModel`. Records, per call, the session and whether it ran on the

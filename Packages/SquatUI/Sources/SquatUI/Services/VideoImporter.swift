@@ -22,6 +22,11 @@ public protocol VideoStore: Sendable {
     func discard(_ clip: URL)
     /// Launch sweep: removes every stale import directory in the workspace.
     func sweepStaleImports()
+    /// M5 C7: a fresh `<workspace>/<uuid>/recording.mov` for `ClipWriter`. The `<uuid>` directory exists and is
+    /// excluded from backup; the file itself does NOT exist yet (ClipWriter refuses existing files). The
+    /// recording is a staged copy: `discard` and `sweepStaleImports` remove it like any import, and it is
+    /// passed through `importVideo(from:)` (then discarded) exactly like a Photos pick.
+    func makeRecordingDestination() throws -> URL
 }
 
 /// Copies a picked video into the workspace.
@@ -99,6 +104,27 @@ public struct VideoImporter: VideoImporting {
         else { return }
         try? FileManager.default.removeItem(at: directory)
     }
+
+    public func makeRecordingDestination() throws -> URL {
+        let fileManager = FileManager.default
+        let directory = workspaceDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            // Creates the workspace too when missing; throws when something (e.g. a file) blocks the path.
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            throw VideoImportError.copyFailed
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableDirectory = directory
+        // Best effort, as for imports: the temporary directory is not backed up anyway.
+        try? mutableDirectory.setResourceValues(values)
+        // The file is deliberately not created: ClipWriter refuses existing files.
+        return directory.appendingPathComponent(Self.recordingFileName, isDirectory: false)
+    }
+
+    /// File name of an in-app recording inside its `<uuid>` directory.
+    static let recordingFileName = "recording.mov"
 
     public func sweepStaleImports() {
         let fileManager = FileManager.default

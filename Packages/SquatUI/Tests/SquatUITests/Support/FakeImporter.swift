@@ -4,6 +4,7 @@ import Testing
 
 /// `VideoImporting` fake. By default returns `/fake/imports/clip-N.mov` immediately. With `hold = true`,
 /// `importVideo` suspends until `release()` (or throws `CancellationError` if its task is cancelled).
+/// `makeRecordingDestination` returns `/fake/imports/rec-N/recording.mov` (or throws `recordingDestinationError`).
 final class FakeImporter: VideoImporting, @unchecked Sendable {
     private let lock = NSLock()
     private var _sources: [URL] = []
@@ -70,4 +71,28 @@ final class FakeImporter: VideoImporting, @unchecked Sendable {
 
     func discard(_ clip: URL) { lock.withLock { _discarded.append(clip) } }
     func sweepStaleImports() { lock.withLock { _sweeps += 1 } }
+
+    // MARK: Recording destinations (M5 C7)
+
+    private var _recordingDestinations: [URL] = []
+    private var _recordingDestinationError: Error?
+
+    /// Every URL handed out by `makeRecordingDestination`, in order.
+    var recordingDestinations: [URL] { lock.withLock { _recordingDestinations } }
+    /// When set, `makeRecordingDestination` throws it (and hands nothing out).
+    var recordingDestinationError: Error? {
+        get { lock.withLock { _recordingDestinationError } }
+        set { lock.withLock { _recordingDestinationError = newValue } }
+    }
+    /// `/fake/imports/rec-N/recording.mov` (N from 1). Nothing is created on disk.
+    func recordingURL(_ n: Int) -> URL { URL(fileURLWithPath: "/fake/imports/rec-\(n)/recording.mov") }
+
+    func makeRecordingDestination() throws -> URL {
+        try lock.withLock {
+            if let error = _recordingDestinationError { throw error }
+            let url = recordingURL(_recordingDestinations.count + 1)
+            _recordingDestinations.append(url)
+            return url
+        }
+    }
 }
