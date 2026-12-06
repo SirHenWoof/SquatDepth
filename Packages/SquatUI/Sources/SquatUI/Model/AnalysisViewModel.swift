@@ -9,7 +9,7 @@ import Observation
 ///   order, ending in `.results`, `.failed` (mapped via `FailureMapping`) or `.cancelled`.
 /// - `cancel()` is synchronous: while importing/processing it sets `.cancelled` immediately and cancels the
 ///   task; a result that arrives afterwards (or from a superseded run) is discarded. No-op otherwise.
-/// - `reset()` from results/failed/cancelled discards the working copy and returns to `.idle`.
+/// - `reset()` from results/failed/cancelled/choosingPerson discards the working copy and returns to `.idle`.
 /// - The working copy is discarded on new import, reset and failure, always after `playback.tearDown()`.
 /// - Results load `playback` with the session (the overlay is built off the main actor).
 @MainActor @Observable
@@ -74,7 +74,7 @@ public final class AnalysisViewModel {
         }
     }
 
-    /// Returns to idle from a terminal phase.
+    /// Returns to idle from a terminal phase or the person picker.
     public func reset() {
         switch phase {
         case .importing, .processing:

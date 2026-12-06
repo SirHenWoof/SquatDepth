@@ -15,6 +15,9 @@ public enum Phase: Sendable, Equatable {
     case failed(AnalysisFailure)
     /// The user cancelled (importing or processing).
     case cancelled
+    /// The user is choosing which person to analyze. `returnTo` is nil when reached from an ambiguous
+    /// run, and the previous results session when reached from results ("Change person").
+    case choosingPerson(AnalysisSession, returnTo: AnalysisSession?)
 }
 
 /// Inputs to the pure phase state machine.
@@ -26,15 +29,22 @@ public enum PhaseEvent: Sendable, Equatable {
     /// Stage-1 progress. Valid only from `.processing`; clamped to 0...1 (NaN ignored); never lowers
     /// the current progress.
     case progress(Double)
-    /// Analysis finished. Valid only from `.processing` -> `.results`.
+    /// Analysis finished. Valid from `.processing` and `.choosingPerson` -> `.results`.
     case finished(AnalysisSession)
     /// An error ended the run. Valid from `.importing` and `.processing` -> `.failed`.
     case failed(AnalysisFailure)
     /// Cancellation. Valid from `.importing` and `.processing` -> `.cancelled`.
     case cancelled
-    /// Back to `.idle`. Valid from `.idle`, `.results`, `.failed`, `.cancelled`; IGNORED while
+    /// Back to `.idle`. Valid from `.idle`, `.results`, `.failed`, `.cancelled`, `.choosingPerson`; IGNORED while
     /// `.importing`/`.processing` (cancel first).
     case reset
+    /// The run was ambiguous; the user must pick a person. Valid only from `.processing`
+    /// -> `.choosingPerson(session, returnTo: nil)`.
+    case needsPersonChoice(AnalysisSession)
+    /// "Change person" on results. Valid only from `.results(s)` -> `.choosingPerson(s, returnTo: s)`.
+    case changePerson
+    /// Leave the picker without choosing. Valid only from `.choosingPerson(s, r)` -> `.results(r ?? s)`.
+    case dismissChoice
 }
 
 /// Pure, total phase transition function. Invalid (phase, event) pairs return the phase unchanged.
@@ -49,14 +59,20 @@ public enum PhaseReducer {
         case let (.processing(current), .progress(value)):
             guard !value.isNaN else { return phase }
             return .processing(progress: max(current, min(max(value, 0), 1)))
-        case (.processing, .finished(let session)):
+        case (.processing, .finished(let session)), (.choosingPerson, .finished(let session)):
             return .results(session)
         case (.importing, .failed(let failure)), (.processing, .failed(let failure)):
             return .failed(failure)
         case (.importing, .cancelled), (.processing, .cancelled):
             return .cancelled
-        case (.idle, .reset), (.results, .reset), (.failed, .reset), (.cancelled, .reset):
+        case (.idle, .reset), (.results, .reset), (.failed, .reset), (.cancelled, .reset), (.choosingPerson, .reset):
             return .idle
+        case (.processing, .needsPersonChoice(let session)):
+            return .choosingPerson(session, returnTo: nil)
+        case (.results(let session), .changePerson):
+            return .choosingPerson(session, returnTo: session)
+        case let (.choosingPerson(session, returnTo), .dismissChoice):
+            return .results(returnTo ?? session)
         default:
             return phase
         }

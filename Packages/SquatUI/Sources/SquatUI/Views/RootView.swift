@@ -6,6 +6,7 @@ extension Phase {
         switch self {
         case .importing, .processing: true
         case .idle, .results, .failed, .cancelled: false
+        case .choosingPerson: false
         }
     }
 }
@@ -81,6 +82,8 @@ public struct RootView: View {
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:
             CancelledView(onChooseAnother: model.reset)
+        case .choosingPerson:
+            EmptyView()  // TODO(engineer): P9 PersonPickerView (compile-only stub).
         }
     }
 }
