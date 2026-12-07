@@ -40,6 +40,8 @@ public enum Copy {
 
     // Failures
     public static let chooseAnotherVideo = "Choose another video"
+    /// TODO(engineer): T1.7 -> "Free up space".
+    public static let freeUpSpace = ""
     public static let failureFileMissing = "We couldn't find that video. It may have been moved or deleted."
     public static let failureUnreadable = "That file couldn't be opened as a video. It may be damaged or in an unsupported format."
     public static let failureNoVideoTrack = "That file doesn't contain any video."

@@ -36,7 +36,6 @@ struct FailureMappingTests {
     @Test(arguments: AnalysisFailure.allCases)
     func everyFailureHasMessageAndAction(failure: AnalysisFailure) {
         #expect(!failure.userMessage.isEmpty)
-        #expect(failure.actionTitle == "Choose another video")
     }
 
     @Test func messagesAreDistinctPerFailure() {

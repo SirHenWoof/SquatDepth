@@ -29,6 +29,20 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
     }
     /// Title of the recovery action ("Choose another video"). Never empty.
     public var actionTitle: String { Copy.chooseAnotherVideo }
+
+    /// The action that fits this failure. `hasRetainedCopy` is true when the working copy of the video is still kept.
+    /// TODO(engineer): T1.7 (notEnoughSpace -> freeUpSpace; tryAgain only where a retained copy helps; else chooseAnotherVideo).
+    public func recovery(hasRetainedCopy: Bool) -> FailureRecovery { .chooseAnotherVideo }
+}
+
+/// The recovery action offered on the failure screen.
+public enum FailureRecovery: Sendable, Equatable, CaseIterable {
+    case chooseAnotherVideo
+    case freeUpSpace
+    case tryAgain
+
+    /// Button title from `Copy`. TODO(engineer): T1.7.
+    public var title: String { Copy.chooseAnotherVideo }
 }
 
 /// What an error thrown by the services means for the phase machine.
