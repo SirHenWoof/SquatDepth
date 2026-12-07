@@ -10,6 +10,7 @@ enum CLI {
                squat-cli [--json] [--timing] --track <id> [--] <video>
                squat-cli --fixtures [--strict] [--] [Fixtures-directory]
                squat-cli --debug [--sample <N>] [--out <dir>] [--track <id>] [--] <video>
+               squat-cli --replay [--json | --debug [--out <dir>]] [--track <id>] [--] <file.squatdiag>
 
         options:
           --json       machine-readable output on stdout
@@ -27,6 +28,10 @@ enum CLI {
                        index.html, keyframe_NNN_fNNNN_<reason>.png, sample_NNN_fNNNN.png) are replaced
           --track <id> analyze track <id> (an integer; ids are listed by --debug and in summary.txt) of ONE
                        video instead of the automatic choice; not with a directory or --fixtures
+          --replay     re-analyze a .squatdiag diagnostics file (keypoints exported by the app; no video)
+                       with its stored analyzer configuration and person choice; --track overrides the
+                       choice; --debug writes frames.csv, summary.txt and index.html only (no PNGs);
+                       not with --fixtures, --timing or --sample
           --           end of options (for paths starting with '-')
           -h, --help   show this help
         """
@@ -50,7 +55,7 @@ enum CLI {
 
     /// Returns the process exit code: 0 ok, 1 error or fixture failure, 2 usage, 130 cancelled.
     static func run(arguments: [String]) async -> Int32 {
-        var json = false, fixtures = false, strict = false, debug = false, timing = false
+        var json = false, fixtures = false, strict = false, debug = false, timing = false, replay = false
         var outDir: String?
         var sampleCount: Int?
         var track: TrackID?
@@ -61,6 +66,7 @@ enum CLI {
             if optionsEnded { positional.append(a); continue }
             switch a {
             case "--debug": debug = true
+            case "--replay": replay = true
             case "--out":
                 guard let value = args.popFirst() else { printError("--out needs a directory\n\(usage)"); return 2 }
                 outDir = value
@@ -96,6 +102,18 @@ enum CLI {
         }
         if strict && !fixtures { printError("warning: --strict only applies with --fixtures; ignored") }
 
+        if replay {
+            // Checked before any file work: usage errors exit 2 whether or not the file exists.
+            if fixtures || timing || sampleCount != nil {
+                printError("--replay does not apply with --fixtures, --timing or --sample\n\(usage)"); return 2
+            }
+            if outDir != nil && !debug { printError("--out only applies with --debug\n\(usage)"); return 2 }
+            if debug && json { printError("--debug does not apply with --json\n\(usage)"); return 2 }
+            guard positional.count == 1, let path = positional.first else {
+                printError("--replay takes exactly one .squatdiag file\n\(usage)"); return 2
+            }
+            return runReplay(path: path, json: json, debug: debug, out: outDir, track: track)
+        }
         if outDir != nil && !debug { printError("--out only applies with --debug\n\(usage)"); return 2 }
         if sampleCount != nil && !debug { printError("--sample only applies with --debug\n\(usage)"); return 2 }
         if track != nil {
@@ -120,6 +138,98 @@ enum CLI {
         guard positional.count == 1, let path = positional.first else { printError(usage); return 2 }
         if let track { return await runManualTrack(path: path, track: track, json: json, timing: timing) }
         return await runAnalysis(path: path, json: json, timing: timing)
+    }
+
+    // MARK: - Replay (--replay file.squatdiag)
+
+    /// Re-analyzes a `.squatdiag` file: no video, so no decode and no progress. One `SubjectSelection.select`
+    /// on the stored candidates, then the stored configuration and choice (or `--track`). Every bad input
+    /// (missing, directory, unreadable, empty, wrong magic, truncated, corrupt, newer version) is exit 1 with
+    /// one line on stderr naming the file and nothing on stdout.
+    private static func runReplay(path: String, json: Bool, debug: Bool, out: String?, track: TrackID?) -> Int32 {
+        let url = URL(fileURLWithPath: path)
+        let name = url.lastPathComponent
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
+            printError("\(name): no such file: \(path)"); return 1
+        }
+        guard !isDir.boolValue else { printError("\(name): is a directory, not a .squatdiag file"); return 1 }
+        let file: DiagnosticsFile
+        do {
+            file = try DiagnosticsFileCodec.decode(try Data(contentsOf: url))
+        } catch let e as DiagnosticsFileError {
+            printError("\(name): \(describeDiagnostics(e))"); return 1
+        } catch {
+            printError("\(name): could not read the file (\(error.localizedDescription))"); return 1
+        }
+
+        let started = ContinuousClock.now
+        let selection = file.replaySelection()
+        // The stored track is checked too: a stale/foreign id would otherwise analyze nobody and look like "no reps".
+        let choice = file.effectiveChoice(trackOverride: track)
+        if case let .track(id) = choice, let message = ManualTrackOutput.unknownTrackMessage(id, in: selection) {
+            printError(message); return 1
+        }
+        if file.pipelineVersion != PipelineVersion.current {
+            printError("warning: \(name) was exported with pipeline version \(file.pipelineVersion); this build is \(PipelineVersion.current), results may differ")
+        }
+        if DiagnosticsSelectionSummary(selection) != file.selection {
+            printError("warning: \(name): the automatic selection differs from the one recorded at export")
+        }
+        var d = file.debugReport(trackOverride: track, selection: selection)
+        d.report.diagnostics.processingTime = seconds(since: started)
+        // Manual choice line: a `.point` choice is shown as the track it resolves to.
+        let manualTrack: TrackID? = switch choice {
+        case .automatic: nil
+        case let .track(id): id
+        case .point: selection.resolve(choice)
+        }
+        let versions = "Replay: exported by app \(file.appVersion), pipeline version \(file.pipelineVersion)"
+
+        if debug {
+            let clip = url.deletingPathExtension().lastPathComponent
+            let outURL = debugOutputDirectory(out: out, clip: clip)
+            do {
+                _ = try DebugWriter.writeWithoutImages(d, clipName: clip, outputDirectory: outURL)
+            } catch {
+                printError("\(name): could not write debug output (\(error.localizedDescription))"); return 1
+            }
+            printHuman(file: url, report: d.report, showName: false, choice: manualTrack)
+            printSelection(d.selection, automaticLabel: manualTrack != nil)
+            print(versions)
+            print(DebugWriter.imagesSkippedNote)
+            print("Debug output: \(outURL.path)")
+            return 0
+        }
+        if json {
+            var item = JSONReport(file: name, report: d.report, error: nil)
+            item.choice = manualTrack.map { .track($0) }
+            emitJSON(.single(item))
+        } else {
+            printHuman(file: url, report: d.report, showName: false, choice: manualTrack)
+            print(versions)
+            print(notice)
+        }
+        return 0
+    }
+
+    private static func describeDiagnostics(_ e: DiagnosticsFileError) -> String {
+        switch e {
+        case .badMagic: "not a .squatdiag diagnostics file"
+        case .truncated: "diagnostics file is truncated (incomplete copy?)"
+        case let .unsupportedVersion(v): "diagnostics file format version \(v) is newer than this build reads"
+        case .corrupt: "diagnostics file is corrupt"
+        }
+    }
+
+    /// `--out` if given, else `<repo>/Fixtures/debug/<clip>/` (gitignored).
+    private static func debugOutputDirectory(out: String?, clip: String) -> URL {
+        if let out { return URL(fileURLWithPath: out, isDirectory: true).standardizedFileURL }
+        if let fixtures = locateFixtures() {
+            return fixtures.appendingPathComponent("debug/\(clip)", isDirectory: true).standardizedFileURL
+        }
+        printError("warning: Fixtures/ not found; default output folder is relative to the current directory and may not be gitignored")
+        return URL(fileURLWithPath: "Fixtures/debug/\(clip)", isDirectory: true).standardizedFileURL
     }
 
     // MARK: - Manual track (--track N)
@@ -256,15 +366,7 @@ enum CLI {
         guard !isDir.boolValue else { printError("--debug takes a single video file, not a directory"); return 2 }
         let file = URL(fileURLWithPath: path)
         let clip = file.deletingPathExtension().lastPathComponent
-        let outURL: URL
-        if let out {
-            outURL = URL(fileURLWithPath: out, isDirectory: true).standardizedFileURL
-        } else if let fixtures = locateFixtures() {
-            outURL = fixtures.appendingPathComponent("debug/\(clip)", isDirectory: true).standardizedFileURL
-        } else {
-            printError("warning: Fixtures/ not found; default output folder is relative to the current directory and may not be gitignored")
-            outURL = URL(fileURLWithPath: "Fixtures/debug/\(clip)", isDirectory: true).standardizedFileURL
-        }
+        let outURL = debugOutputDirectory(out: out, clip: clip)
         do {
             let debug: DebugReport
             if let track {
