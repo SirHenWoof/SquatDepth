@@ -287,7 +287,7 @@ struct PersonPickerView: View {
     private static let maximumImageHeight: CGFloat = 420
     private static let maximumImageHeightLargeText: CGFloat = 240
     /// Card picture aspect (width / height), the `PersonCardCrop` aspect.
-    private static let cardAspect: CGFloat = 3.0 / 4.0
+    private static let cardAspect = CGFloat(PersonCardCrop.cardAspect)
     /// In the 1-column (accessibility size) grid a card is capped so a few still fit on screen.
     private static let maximumSingleColumnCardWidth: CGFloat = 280
 
@@ -350,7 +350,6 @@ struct PersonPickerView: View {
                 cardFace(item)
             }
             .buttonStyle(.plain)
-            .disabled(!item.isEnabled)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.accessibilityLabel)
             .accessibilityHint(item.accessibilityHint)
@@ -359,6 +358,8 @@ struct PersonPickerView: View {
             .accessibilityAction(named: Copy.seeFullFrameButton) {
                 if perform(.named(Copy.seeFullFrameButton), for: item.id) != nil { openFullFrame(item.id) }
             }
+            // After the accessibility element is formed, so VoiceOver still reports it as dimmed while re-choosing.
+            .disabled(!item.isEnabled)
             // The named action above is the VoiceOver path; this visible button would duplicate it.
             Button(seeFullFrameLabel) { openFullFrame(item.id) }
                 .font(.callout)
