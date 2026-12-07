@@ -243,7 +243,7 @@ extension SubjectSelection {
     }
 
     /// Person-box height in frame `f`; 0 when the box is missing or not finite (ranks last, never crashes).
-    private static func personHeight(_ track: SubjectTrack, frame f: Int) -> Double {
+    static func personHeight(_ track: SubjectTrack, frame f: Int) -> Double {
         guard let box = track.boxes[f]?.person else { return 0 }
         let h = box.maxY - box.minY
         return h.isFinite ? h : 0
