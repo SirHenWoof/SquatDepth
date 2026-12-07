@@ -576,3 +576,45 @@ extension RecordingModelTests {
         #expect(h.model.cameraPosition == .front)
     }
 }
+
+// MARK: - T4.6 rapid double switch: A -> B -> A, the second switch fails
+
+extension RecordingModelTests {
+    @Test func aRapidDoubleSwitchWhoseSecondSwitchFailsRevertsToTheLastConfirmedCamera() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()  // front -> back, unconfirmed
+        h.model.switchCamera()  // back -> front, still before any .configured
+        try #require(h.model.cameraPosition == .front, "setup")
+        h.model.handle(.runtimeError)
+        #expect(h.model.phase == .failed(.cameraUnavailable))
+        #expect(h.model.cameraPosition == .front, "the last confirmed camera")
+        h.camera.isSessionRunning = true
+        h.camera.clearCalls()
+        h.model.retry()
+        #expect(h.camera.calls.contains(.configure(.front)))
+        #expect(!h.camera.calls.contains(.configure(.back)))
+    }
+
+    @Test func aRapidTripleSwitchThatFailsRevertsToTheLastConfirmedCamera() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        h.model.switchCamera()
+        h.model.switchCamera()  // front -> back -> front -> back
+        try #require(h.model.cameraPosition == .back, "setup")
+        h.model.handle(.runtimeError)
+        #expect(h.model.cameraPosition == .front, "the last confirmed camera, not the intermediate one")
+    }
+
+    @Test func aRapidDoubleSwitchFromTheBackRevertsToTheConfirmedBack() async throws {
+        let h = RecorderHarness()
+        try await h.previewing()
+        h.model.switchCamera()
+        h.model.handle(.configured)  // back confirmed
+        h.model.switchCamera()
+        h.model.switchCamera()  // back -> front -> back
+        h.model.handle(.runtimeError)
+        #expect(h.model.cameraPosition == .back)
+    }
+}
