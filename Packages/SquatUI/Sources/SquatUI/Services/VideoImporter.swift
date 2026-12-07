@@ -40,6 +40,8 @@ public protocol VideoImporting: VideoStore {
 /// Import failure (maps to `AnalysisFailure.couldNotImport`).
 public enum VideoImportError: Error, Equatable {
     case copyFailed
+    /// TODO(engineer): thrown when free space < source size, or the copy hits `CocoaError.fileWriteOutOfSpace`.
+    case insufficientSpace
 }
 
 /// File-system importer. Workspace = `baseDirectory/SquatDepthImports`; each import gets a fresh
@@ -50,12 +52,20 @@ public struct VideoImporter: VideoImporting {
 
     public let baseDirectory: URL
     public let scope: any SecurityScopeAccessing
+    /// TODO(engineer): free-space check before copying (free >= source size passes; boundary inclusive).
+    public let storage: any StorageChecking
+    /// Copy primitive (injectable so tests can simulate `CocoaError.fileWriteOutOfSpace`).
+    public let copyItem: @Sendable (URL, URL) throws -> Void
 
     /// - Parameter baseDirectory: Defaults to the app's temporary directory.
     public init(
         baseDirectory: URL = FileManager.default.temporaryDirectory,
-        scope: any SecurityScopeAccessing = SystemSecurityScope()
+        scope: any SecurityScopeAccessing = SystemSecurityScope(),
+        storage: any StorageChecking = VolumeStorageChecker(url: FileManager.default.temporaryDirectory),
+        copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
     ) {
+        self.storage = storage
+        self.copyItem = copyItem
         self.baseDirectory = baseDirectory
         self.scope = scope
     }

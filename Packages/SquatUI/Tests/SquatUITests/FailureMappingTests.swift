@@ -52,3 +52,22 @@ struct FailureMappingTests {
         #expect(AnalysisFailure.unexpected.userMessage == Copy.failureUnexpected)
     }
 }
+
+@Suite("FailureMapping not enough space (T1.1)")
+struct NotEnoughSpaceMappingTests {
+    @Test func insufficientSpaceMapsToNotEnoughSpace() {
+        #expect(FailureMapping.outcome(for: VideoImportError.insufficientSpace) == .failure(.notEnoughSpace))
+    }
+
+    @Test func copyFailedStillMapsToCouldNotImport() {
+        #expect(FailureMapping.outcome(for: VideoImportError.copyFailed) == .failure(.couldNotImport))
+    }
+
+    @Test func notEnoughSpaceMessageIsRealAndMentionsSpace() {
+        let message = AnalysisFailure.notEnoughSpace.userMessage
+        #expect(message == Copy.failureNotEnoughSpace)
+        #expect(!message.isEmpty)
+        #expect(message.lowercased().contains("space"))
+        #expect(message != AnalysisFailure.couldNotImport.userMessage)
+    }
+}

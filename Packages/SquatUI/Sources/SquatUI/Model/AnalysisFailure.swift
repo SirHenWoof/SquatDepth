@@ -11,6 +11,8 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
     case noVideoTrack
     /// `VideoImportError` (copy into the workspace failed).
     case couldNotImport
+    /// TODO(engineer): `VideoImportError.insufficientSpace`.
+    case notEnoughSpace
     /// Anything else.
     case unexpected
 
@@ -21,6 +23,7 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
         case .unreadable: Copy.failureUnreadable
         case .noVideoTrack: Copy.failureNoVideoTrack
         case .couldNotImport: Copy.failureCouldNotImport
+        case .notEnoughSpace: Copy.failureNotEnoughSpace
         case .unexpected: Copy.failureUnexpected
         }
     }

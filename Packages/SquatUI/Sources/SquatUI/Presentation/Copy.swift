@@ -45,6 +45,8 @@ public enum Copy {
     public static let failureNoVideoTrack = "That file doesn't contain any video."
     public static let failureCouldNotImport =
         "We couldn't copy that video into the app. Make sure it's downloaded and available, then try again."
+    /// TODO(engineer): real copy (mention freeing up space).
+    public static let failureNotEnoughSpace = ""
     public static let failureUnexpected = "Something went wrong while analyzing the video. Please try again."
 
     // Recording failures (M5 C8)
