@@ -211,15 +211,21 @@ public enum DebugWriter {
         let missing = pf.missing.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
         s += "picker frame: \(pf.frameIndex) (t=\(time.map { String(format: "%.3f", $0) } ?? "?")s) "
             + "present \(list(pf.present)) missing {\(missing)}\n"
+        s += pickerBasisLine(pf) + "\n"
         return s
     }
 
     /// The `picker basis:` summary line for T4.3 (no trailing newline).
     /// `.mostPeople` -> `picker basis: most people present`;
     /// `.strongestRep(track: 1, window: 40...80)` -> `picker basis: strongest rep of track 1 (frames 40-80)`.
-    /// TODO(engineer): T4.3. Also emit it from `pickerSummary` right after the `picker frame:` line.
+    /// Emitted by `pickerSummary` right after the `picker frame:` line.
     static func pickerBasisLine(_ pf: PickerFrame) -> String {
-        ""
+        switch pf.basis {
+        case .mostPeople:
+            return "picker basis: most people present"
+        case let .strongestRep(track, window):
+            return "picker basis: strongest rep of track \(track) (frames \(window.lowerBound)-\(window.upperBound))"
+        }
     }
 
     /// One track's raw detection on one frame, with how to draw it.
