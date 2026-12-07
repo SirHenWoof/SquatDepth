@@ -1,4 +1,5 @@
 import Foundation
+import SquatPipeline
 
 /// Abstraction over security-scoped resource access (injectable so tests can count calls).
 public protocol SecurityScopeAccessing: Sendable {
@@ -32,16 +33,33 @@ public protocol VideoStore: Sendable {
 /// Copies a picked video into the workspace.
 public protocol VideoImporting: VideoStore {
     /// Copies `source` to `<base>/SquatDepthImports/<uuid>/<source filename>` and returns the copy.
-    /// Throws `VideoImportError.copyFailed` on any I/O failure and `CancellationError` when the calling
-    /// task is already cancelled (nothing is left behind in either case).
+    /// Throws `VideoImportError.insufficientSpace` when the volume has less free space than the source needs
+    /// (checked before copying) or the copy runs out of space, `VideoImportError.copyFailed` on any other I/O
+    /// failure, and `CancellationError` when the calling task is cancelled (nothing is left behind in any case).
     func importVideo(from source: URL) async throws -> URL
 }
 
-/// Import failure (maps to `AnalysisFailure.couldNotImport`).
+/// Import failure (`copyFailed` maps to `AnalysisFailure.couldNotImport`, `insufficientSpace` to `.notEnoughSpace`).
 public enum VideoImportError: Error, Equatable {
     case copyFailed
-    /// TODO(engineer): thrown when free space < source size, or the copy hits `CocoaError.fileWriteOutOfSpace`.
+    /// Free space < source size before copying, or the copy hit `CocoaError.fileWriteOutOfSpace` / `ENOSPC`.
     case insufficientSpace
+
+    /// True for `CocoaError.fileWriteOutOfSpace` and POSIX `ENOSPC`, also when wrapped as an underlying error.
+    static func isOutOfSpace(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain, nsError.code == CocoaError.fileWriteOutOfSpace.rawValue { return true }
+        if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(ENOSPC) { return true }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error { return isOutOfSpace(underlying) }
+        return false
+    }
+}
+
+/// The importer's default free-space source: the volume holding the workspace. An unreadable volume reports
+/// `Int64.max` so a failed read never blocks an import (the copy itself still reports running out of space).
+struct ImportVolumeStorage: StorageChecking {
+    let url: URL
+    func freeBytes() -> Int64 { StorageReader.freeBytes(forVolumeContaining: url) ?? .max }
 }
 
 /// File-system importer. Workspace = `baseDirectory/SquatDepthImports`; each import gets a fresh
@@ -52,19 +70,21 @@ public struct VideoImporter: VideoImporting {
 
     public let baseDirectory: URL
     public let scope: any SecurityScopeAccessing
-    /// TODO(engineer): free-space check before copying (free >= source size passes; boundary inclusive).
+    /// Free space checked before copying: free >= source size passes (boundary inclusive).
     public let storage: any StorageChecking
     /// Copy primitive (injectable so tests can simulate `CocoaError.fileWriteOutOfSpace`).
     public let copyItem: @Sendable (URL, URL) throws -> Void
 
-    /// - Parameter baseDirectory: Defaults to the app's temporary directory.
+    /// - Parameters:
+    ///   - baseDirectory: Defaults to the app's temporary directory.
+    ///   - storage: Defaults to the free space of the volume holding `baseDirectory`.
     public init(
         baseDirectory: URL = FileManager.default.temporaryDirectory,
         scope: any SecurityScopeAccessing = SystemSecurityScope(),
-        storage: any StorageChecking = VolumeStorageChecker(url: FileManager.default.temporaryDirectory),
+        storage: (any StorageChecking)? = nil,
         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
     ) {
-        self.storage = storage
+        self.storage = storage ?? ImportVolumeStorage(url: baseDirectory)
         self.copyItem = copyItem
         self.baseDirectory = baseDirectory
         self.scope = scope
@@ -81,6 +101,11 @@ public struct VideoImporter: VideoImporting {
         defer { if scoped { scope.stopAccessing(source) } }
 
         let fileManager = FileManager.default
+        // Checked before anything is created, so a refusal leaves no `<uuid>` directory. An unknown size skips
+        // the check (the copy still reports running out of space).
+        if let size = Self.fileSize(of: source), storage.freeBytes() < size {
+            throw VideoImportError.insufficientSpace
+        }
         let directory = workspaceDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -93,15 +118,23 @@ public struct VideoImporter: VideoImporting {
             try Task.checkCancellation()
             let name = source.lastPathComponent.isEmpty ? "video" : source.lastPathComponent
             let destination = directory.appendingPathComponent(name, isDirectory: false)
-            try fileManager.copyItem(at: source, to: destination)
+            try copyItem(source, destination)
             // `copyItem` is not interruptible; honour a cancellation that arrived meanwhile.
             try Task.checkCancellation()
             return destination
         } catch {
             try? fileManager.removeItem(at: directory)
             if error is CancellationError { throw error }
+            if VideoImportError.isOutOfSpace(error) { throw VideoImportError.insufficientSpace }
             throw VideoImportError.copyFailed
         }
+    }
+
+    /// Size of `source` in bytes, or nil when it cannot be read.
+    static func fileSize(of source: URL) -> Int64? {
+        guard let values = try? source.resourceValues(forKeys: [.fileSizeKey]), let size = values.fileSize
+        else { return nil }
+        return Int64(size)
     }
 
     public func discard(_ clip: URL) {
