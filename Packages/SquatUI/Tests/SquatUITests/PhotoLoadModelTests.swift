@@ -10,10 +10,17 @@ private final class FakeLoader: PhotoLoading, @unchecked Sendable {
     private var started: [OneShot] = []
     let progress: Progress
     private var _cancelCount = 0
+    /// Fires when `progress.cancellationHandler` runs. Foundation calls that handler asynchronously on a
+    /// background queue, so tests await this instead of reading `cancelCount` right after `cancel()`.
+    let cancelHandled = OneShot()
 
     init(total: Int64 = 100) {
         progress = Progress(totalUnitCount: total)
-        progress.cancellationHandler = { [unowned self] in lock.withLock { _cancelCount += 1 } }
+        progress.cancellationHandler = { [weak self] in
+            guard let self else { return }
+            lock.withLock { _cancelCount += 1 }
+            cancelHandled.fire(true)
+        }
     }
     var cancelCount: Int { lock.withLock { _cancelCount } }
     var startedCount: Int { lock.withLock { completion == nil ? 0 : 1 } }
@@ -145,15 +152,21 @@ struct PhotoLoadModelTests {
         #expect(rig.events.loaded.isEmpty)
     }
 
-    @Test func cancelCallsProgressCancelAndClearsBusyAtOnce() {
+    @Test func cancelCallsProgressCancelAndClearsBusyAtOnce() async {
         let rig = Rig(), loader = FakeLoader()
         rig.model.start(loader)
         rig.model.cancel()
-        #expect(loader.cancelCount == 1)
+        // Synchronous effects of cancel(): the progress is cancelled and busy is cleared before any suspension.
         #expect(loader.progress.isCancelled)
         #expect(!rig.model.isLoading)
         #expect(rig.model.fraction == nil)
         #expect(rig.model.failure == nil)
+        #expect(rig.events.changes == [true, false])
+        // Foundation runs cancellationHandler later on a background queue: wait for it (bounded), then check
+        // it ran exactly once and nothing else changed meanwhile.
+        #expect(await awaitShot(loader.cancelHandled, "progress cancellation handler"))
+        #expect(loader.cancelCount == 1)
+        #expect(!rig.model.isLoading)
         #expect(rig.events.changes == [true, false])
     }
 
