@@ -23,11 +23,11 @@ import Testing
 //   < 0.3. Per-frame front-on = `FrontViewRule.isFrontOn(analyzer)` on frontRatio * thighSample / (rolling median
 //   thighSample over `thighWindow`, 3 s).
 // - Timers run on the smoothed state, from the observation at which it flipped:
-//   raise after on for >= `raiseAfter` (0.7 s); noPerson / otherPerson only after on for MORE than 1.0 s (strict);
+//   raise after on for >= `raiseAfter` (0.4 s); noPerson / otherPerson only after on for MORE than 1.0 s (strict);
 //   clear after off for >= `clearAfter` (1.2 s).
 // - Shown issue = highest-priority active issue; a newly shown issue stays >= `minDisplay` (1.5 s) unless a
 //   higher-priority issue becomes active.
-// - `.ready` needs `readyAfter` (1.0 s) during which no issue was active AND no smoothed condition was on (a pending,
+// - `.ready` needs `readyAfter` (0.5 s) during which no issue was active AND no smoothed condition was on (a pending,
 //   not-yet-raised condition restarts the countdown). Once ready, only a raised issue replaces it.
 // - Otherwise `.waiting`: at start-up and between an issue clearing (or its min display ending) and `.ready`.
 // - Backwards or non-finite timestamps: ignored, returning the current status unchanged.
@@ -122,10 +122,10 @@ private func pattern(_ t: Double, start: Double, period: Double, on: Double, onF
 @Suite("C3 FramingGuide configuration")
 struct FramingGuideConfigurationTests {
     @Test func timingDefaults() {
-        #expect(config.raiseAfter == 0.7)
+        #expect(config.raiseAfter == 0.4)
         #expect(config.clearAfter == 1.2)
         #expect(config.minDisplay == 1.5)
-        #expect(config.readyAfter == 1.0)
+        #expect(config.readyAfter == 0.5)
         #expect(config.noPersonAfter == 1.0)
         #expect(config.otherPersonAfter == 1.0)
         #expect(config.timeTolerance == 1e-9)
@@ -174,16 +174,16 @@ struct FramingGuideReadyTests {
         #expect(g.update(good(0)) == .waiting)
     }
 
-    @Test func readyAfterOneSecondOfGoodFrames() {
+    @Test func readyAfterHalfASecondOfGoodFrames() {
         let s = run(until: 3, good)
-        #expect(all(s, 0...0.9, .waiting), "\(describe(s))")
-        #expect(all(s, 1.1...2.9, .ready), "\(describe(s))")
+        #expect(all(s, 0...0.4, .waiting), "\(describe(s))")
+        #expect(all(s, 0.6...2.9, .ready), "\(describe(s))")
     }
 
     @Test func readyTimingIsRelativeToTheFirstObservation() {
         let s = run(until: 3) { good($0 + 100) }
-        #expect(all(s, 100...100.9, .waiting), "\(describe(s))")
-        #expect(all(s, 101.1...102.9, .ready), "\(describe(s))")
+        #expect(all(s, 100...100.4, .waiting), "\(describe(s))")
+        #expect(all(s, 100.6...102.9, .ready), "\(describe(s))")
     }
 
     @Test func nobodyIsNeverReady() {
@@ -195,28 +195,28 @@ struct FramingGuideReadyTests {
     @Test func standingHeightBoundariesAreGood() {
         for h in [0.40, 0.85] {
             let s = run(until: 4) { height(h, $0) }
-            #expect(all(s, 1.1...3.9, .ready), "height \(h): \(describe(s))")
+            #expect(all(s, 0.6...3.9, .ready), "height \(h): \(describe(s))")
         }
     }
 
     /// 3(b): between an issue clearing and ready, the status is `.waiting`.
     @Test func waitingBetweenClearAndReady() {
-        // Feet cut off 0..3 (raised 0.7); good from 3.0 -> smoothed off 3.6 -> cleared 4.8 -> ready 5.8.
+        // Feet cut off 0..3 (raised 0.4); good from 3.0 -> smoothed off 3.6 -> cleared 4.8 -> ready 5.3.
         let s = run(until: 8) { $0 < 3 ? bad(.headOrFeetCutOff, $0) : good($0) }
         #expect(all(s, 0.8...4.6, .issue(.headOrFeetCutOff)), "\(describe(s))")
-        #expect(all(s, 5.0...5.6, .waiting), "\(describe(s))")
-        #expect(all(s, 6.0...7.9, .ready), "\(describe(s))")
+        #expect(all(s, 5.0...5.2, .waiting), "\(describe(s))")
+        #expect(all(s, 5.5...7.9, .ready), "\(describe(s))")
     }
 
     /// 3(f): from waiting, a pending (smoothed on, not yet raised) condition restarts the ready countdown.
     @Test func pendingConditionRestartsTheReadyCountdown() {
         // raiseAfter 1.0 so the pending spell never raises. Tilt raw on at 0.3...0.7: on-share reaches 3/6 at 0.5
-        // (smoothed on), falls to 3/10 at 1.4 (smoothed off): pending 0.9 s, never raised. Ready 1.0 s later: 2.4.
+        // (smoothed on), falls to 3/10 at 1.4 (smoothed off): pending 0.9 s, never raised. Ready 0.5 s later: 1.9.
         var c = config; c.raiseAfter = 1.0
         let s = run(until: 5, configuration: c) { ($0 > 0.25 && $0 < 0.75) ? bad(.phoneTilted, $0) : good($0) }
         #expect(none(s, 0...4.9, .issue(.phoneTilted)), "\(describe(s))")
-        #expect(all(s, 0...2.3, .waiting), "\(describe(s))")
-        #expect(all(s, 2.5...4.9, .ready), "\(describe(s))")
+        #expect(all(s, 0...1.8, .waiting), "\(describe(s))")
+        #expect(all(s, 2.1...4.9, .ready), "\(describe(s))")
     }
 
     /// A raw spike too brief to flip the smoothed state does not delay ready.
@@ -228,10 +228,10 @@ struct FramingGuideReadyTests {
 
     /// Once ready, a pending condition does not demote ready; only a raised issue replaces it.
     @Test func pendingDoesNotDemoteReady() {
-        // Feet cut off from 2.0: smoothed on 2.4, raised 3.1.
+        // Feet cut off from 2.0: smoothed on 2.4, raised 2.8.
         let s = run(until: 5) { $0 < 2 ? good($0) : bad(.headOrFeetCutOff, $0) }
-        #expect(all(s, 1.1...3.0, .ready), "\(describe(s))")
-        #expect(all(s, 3.2...4.9, .issue(.headOrFeetCutOff)), "\(describe(s))")
+        #expect(all(s, 0.6...2.7, .ready), "\(describe(s))")
+        #expect(all(s, 3.0...4.9, .issue(.headOrFeetCutOff)), "\(describe(s))")
     }
 }
 
@@ -239,8 +239,8 @@ struct FramingGuideReadyTests {
 struct FramingGuideTimingTests {
     @Test func issueFromTheStartReplacesWaiting() {
         let s = run(until: 3) { bad(.headOrFeetCutOff, $0) }
-        #expect(all(s, 0...0.6, .waiting), "\(describe(s))")
-        #expect(all(s, 0.8...2.9, .issue(.headOrFeetCutOff)), "\(describe(s))")
+        #expect(all(s, 0...0.3, .waiting), "\(describe(s))")
+        #expect(all(s, 0.6...2.9, .issue(.headOrFeetCutOff)), "\(describe(s))")
     }
 
     @Test func briefRawSpellNeverSmoothesOn() {
@@ -257,9 +257,9 @@ struct FramingGuideTimingTests {
 
     @Test(arguments: [FramingIssue.headOrFeetCutOff, .tooClose, .otherPerson, .poorVisibility, .phoneTilted])
     func eachPerFrameIssueIsRaised(issue: FramingIssue) {
-        // From 2.0: smoothed on 2.4; raised 3.1 (otherPerson 3.5).
+        // From 2.0: smoothed on 2.4; raised 2.8 (otherPerson 3.5).
         let s = run(until: 6) { $0 < 2 ? good($0) : bad(issue, $0) }
-        #expect(all(s, 1.1...3.0, .ready), "\(describe(s))")
+        #expect(all(s, 0.6...2.7, .ready), "\(describe(s))")
         #expect(all(s, 4.0...5.9, .issue(issue)), "\(describe(s))")
     }
 
@@ -312,16 +312,16 @@ struct FramingGuideHeightTests {
     }
 
     @Test func steppingBackRegistersOnceTheTallerReadingsLeaveTheWindow() {
-        // 0.6 until 2.0, then 0.35: the 3 s max stays 0.6 until 4.9 -> smoothed on 5.3 -> raised 6.0.
+        // 0.6 until 2.0, then 0.35: the 3 s max stays 0.6 until 4.9 -> smoothed on 5.3 -> raised 5.7.
         let s = run(until: 9) { height($0 < 2 ? 0.6 : 0.35, $0) }
-        #expect(all(s, 1.1...5.8, .ready), "\(describe(s))")
+        #expect(all(s, 0.6...5.5, .ready), "\(describe(s))")
         #expect(all(s, 6.2...8.9, .issue(.tooFar)), "\(describe(s))")
     }
 
     @Test func steppingCloserRegistersAtOnce() {
         let s = run(until: 6) { height($0 < 2 ? 0.6 : 0.9, $0) }
-        #expect(all(s, 1.1...3.0, .ready), "\(describe(s))")
-        #expect(all(s, 3.2...5.9, .issue(.tooClose)), "\(describe(s))")
+        #expect(all(s, 0.6...2.7, .ready), "\(describe(s))")
+        #expect(all(s, 3.0...5.9, .issue(.tooClose)), "\(describe(s))")
     }
 
     @Test func tooFarHysteresisBand() {
@@ -399,11 +399,11 @@ struct FramingGuidePeopleTests {
     }
 
     @Test func personReturningClearsNoPerson() {
-        // Nobody 0..3: raised 1.1; good from 3 -> smoothed off 3.6 -> cleared 4.8 -> ready 5.8.
+        // Nobody 0..3: raised 1.1; good from 3 -> smoothed off 3.6 -> cleared 4.8 -> ready 5.3.
         let s = run(until: 9) { $0 < 3 ? nobody($0) : good($0) }
         #expect(all(s, 1.1...4.6, .issue(.noPerson)), "\(describe(s))")
-        #expect(all(s, 5.0...5.6, .waiting), "\(describe(s))")
-        #expect(all(s, 6.0...8.9, .ready), "\(describe(s))")
+        #expect(all(s, 5.0...5.2, .waiting), "\(describe(s))")
+        #expect(all(s, 5.5...8.9, .ready), "\(describe(s))")
     }
 }
 
@@ -572,12 +572,12 @@ struct FramingGuidePriorityTests {
     }
 
     @Test func higherPriorityPreemptsBeforeMinDisplay() {
-        // minDisplay 3.0: tilt shown 0.7 (held until 3.7 without preemption). Feet cut off from 1.0 -> smoothed on
-        // 1.4 -> raised 2.1 and shown at once.
+        // minDisplay 3.0: tilt shown 0.4 (held until 3.4 without preemption). Feet cut off from 1.0 -> smoothed on
+        // 1.4 -> raised 1.8 and shown at once.
         var c = config; c.minDisplay = 3.0
         let s = run(until: 6, configuration: c) { $0 < 1 ? bad(.phoneTilted, $0) : with(.headOrFeetCutOff, bad(.phoneTilted, $0)) }
-        #expect(all(s, 0.8...1.9, .issue(.phoneTilted)), "\(describe(s))")
-        #expect(all(s, 2.3...5.9, .issue(.headOrFeetCutOff)), "\(describe(s))")
+        #expect(all(s, 0.5...1.7, .issue(.phoneTilted)), "\(describe(s))")
+        #expect(all(s, 2.0...5.9, .issue(.headOrFeetCutOff)), "\(describe(s))")
     }
 
     @Test func lowerPriorityDoesNotPreempt() {
@@ -708,7 +708,7 @@ struct FramingGuideRobustnessTests {
         let s = run(until: 12) { t in
             pattern(t, start: 0, period: 1.0, on: 0.2, onFirst: false) ? bad(issue, t) : good(t)
         }
-        #expect(all(s, 0...0.9, .waiting), "\(issue): \(describe(s))")
+        #expect(all(s, 0...0.4, .waiting), "\(issue): \(describe(s))")
         #expect(all(s, 1.1...11.9, .ready), "\(issue): \(describe(s))")
     }
 }
@@ -740,7 +740,7 @@ struct FramingGuideTimestampTests {
         #expect(g.update(nobody(.nan)) == .waiting)
         #expect(g.update(nobody(.infinity)) == .waiting)
         let s = (0..<30).map { g.update(good(Double($0) / 10)) }
-        #expect(s.prefix(10).allSatisfy { $0 == .waiting })
+        #expect(s.prefix(4).allSatisfy { $0 == .waiting })
         #expect(s.suffix(15).allSatisfy { $0 == .ready }, "a non-finite time was taken as the latest: \(s)")
     }
 
@@ -748,7 +748,46 @@ struct FramingGuideTimestampTests {
         var g = FramingGuide()
         #expect(g.update(bad(.headOrFeetCutOff, .nan)) == .waiting)
         let s = (0..<30).map { g.update(good(Double($0) / 10)) }
-        #expect(s.prefix(10).allSatisfy { $0 == .waiting })
+        #expect(s.prefix(4).allSatisfy { $0 == .waiting })
         #expect(s.suffix(15).allSatisfy { $0 == .ready })
+    }
+}
+
+@Suite("D8 FramingGuide end-to-end lags")
+struct FramingGuideLagTests {
+    /// First grid time at or after `from` at which the status equals `s`.
+    private func first(_ steps: [Step], _ s: FramingStatus, from: Double = 0) -> Double? {
+        steps.first { $0.time >= from - 1e-9 && $0.status == s }?.time
+    }
+
+    private func expect(_ actual: Double?, _ expected: Double, _ what: String, _ steps: [Step]) {
+        #expect(actual != nil && abs(actual! - expected) < 0.05, "\(what): got \(String(describing: actual)), want \(expected); \(describe(steps))")
+    }
+
+    /// Ready from a clean start: readyAfter (0.5 s). Was 1.0 s before D8.
+    @Test func readyLagFromStart() {
+        let s = run(until: 6, good)
+        expect(first(s, .ready), 0.5, "ready", s)
+    }
+
+    /// Step on at 3.0 (smoothed on 3.4) + raiseAfter 0.4 = 3.8. Was 4.1 before D8.
+    @Test func raiseLagOnStepOn() {
+        let feet = run(until: 8) { $0 < 3 ? good($0) : bad(.headOrFeetCutOff, $0) }
+        expect(first(feet, .issue(.headOrFeetCutOff)), 3.8, "feet raise", feet)
+        let tilt = run(until: 8) { $0 < 3 ? good($0) : bad(.phoneTilted, $0) }
+        expect(first(tilt, .issue(.phoneTilted)), 3.8, "tilt raise", tilt)
+    }
+
+    /// noPerson has its own strict 1.0 s delay: unchanged by D8 (4.5).
+    @Test func noPersonRaiseLagUnchanged() {
+        let s = run(until: 8) { $0 < 3 ? good($0) : nobody($0) }
+        expect(first(s, .issue(.noPerson)), 4.5, "noPerson raise", s)
+    }
+
+    /// Step off at 3.0: smoothed off 3.6, cleared 4.8 (clearAfter unchanged), ready 4.8 + 0.5 = 5.3 (was 5.8).
+    @Test func clearAndReadyLagOnStepOff() {
+        let s = run(until: 12) { $0 < 3 ? bad(.headOrFeetCutOff, $0) : good($0) }
+        expect(first(s, .waiting, from: 3), 4.8, "waiting", s)
+        expect(first(s, .ready, from: 3), 5.3, "ready", s)
     }
 }
