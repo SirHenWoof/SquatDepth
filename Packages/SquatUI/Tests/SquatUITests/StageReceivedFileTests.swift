@@ -131,4 +131,102 @@ struct StageReceivedFileTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(rig.entries().isEmpty)
     }
+
+    @Test func cancellationAfterSuccessfulMoveConsumesReceivedAndLeavesNothing() async throws {
+        let rig = try Rig(); defer { rig.cleanUp() }
+        let task = Task {
+            try await stageReceivedFile(
+                rig.received, store: rig.store, storage: FakeStorage(),
+                moveItem: { from, to in
+                    try FileManager.default.moveItem(at: from, to: to)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                })
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!rig.receivedExists, "the move consumed the received file")
+        #expect(rig.entries().isEmpty)
+    }
+
+    // After a successful move the only remaining throwing step is the cancellation check, so a non-cancellation
+    // failure after a clean move is unreachable. The nearest reachable case: the move consumes the file and then
+    // reports an error, so the copy fallback finds nothing to copy.
+    @Test func moveThatConsumesFileThenThrowsMapsToCopyFailedAndLeavesNothing() async throws {
+        let rig = try Rig(); defer { rig.cleanUp() }
+        await #expect(throws: VideoImportError.copyFailed) {
+            try await stageReceivedFile(
+                rig.received, store: rig.store, storage: FakeStorage(),
+                moveItem: { from, to in
+                    try FileManager.default.moveItem(at: from, to: to)
+                    throw CocoaError(.fileWriteUnknown)
+                })
+        }
+        #expect(!rig.receivedExists)
+        #expect(rig.entries().isEmpty)
+    }
+
+    @Test func partialDestinationFromFailedMoveIsClearedBeforeCopy() async throws {
+        let rig = try Rig(); defer { rig.cleanUp() }
+        let staged = try await stageReceivedFile(
+            rig.received, store: rig.store, storage: FakeStorage(),
+            moveItem: { _, to in
+                try Data(repeating: 1, count: 3).write(to: to)
+                throw CocoaError(.fileWriteUnknown)
+            })
+        #expect(try Data(contentsOf: staged) == Data(repeating: 7, count: 11), "copy replaced the partial file")
+        #expect(rig.entries().count == 1)
+        #expect(rig.receivedExists)
+    }
+}
+
+@Suite("importFailure(for:)")
+struct ImportFailureTests {
+    private func wrapped(_ error: Error, levels: Int = 1) -> Error {
+        var current = error
+        for _ in 0..<levels {
+            current = NSError(domain: "Wrapper", code: 1, userInfo: [NSUnderlyingErrorKey: current])
+        }
+        return current
+    }
+
+    @Test func insufficientSpaceMapsToNotEnoughSpace() {
+        #expect(importFailure(for: VideoImportError.insufficientSpace) == .notEnoughSpace)
+    }
+
+    @Test func copyFailedMapsToCouldNotImport() {
+        #expect(importFailure(for: VideoImportError.copyFailed) == .couldNotImport)
+    }
+
+    @Test func cancellationIsNil() {
+        #expect(importFailure(for: CancellationError()) == nil)
+    }
+
+    @Test func userCancelledIsNil() {
+        #expect(importFailure(for: CocoaError(.userCancelled)) == nil)
+    }
+
+    @Test func wrappedInsufficientSpaceMapsToNotEnoughSpace() {
+        #expect(importFailure(for: wrapped(VideoImportError.insufficientSpace)) == .notEnoughSpace)
+    }
+
+    @Test func wrappedOutOfSpaceMapsToNotEnoughSpace() {
+        #expect(importFailure(for: wrapped(CocoaError(.fileWriteOutOfSpace))) == .notEnoughSpace)
+        #expect(importFailure(for: CocoaError(.fileWriteOutOfSpace)) == .notEnoughSpace)
+    }
+
+    @Test func wrappedCancellationIsNil() {
+        #expect(importFailure(for: wrapped(CancellationError())) == nil)
+    }
+
+    @Test func unknownErrorMapsToCouldNotImport() {
+        #expect(importFailure(for: NSError(domain: "Other", code: 42)) == .couldNotImport)
+        #expect(importFailure(for: wrapped(NSError(domain: "Other", code: 42), levels: 3)) == .couldNotImport)
+    }
+
+    @Test func deepChainStopsAtDepthEight() {
+        // A long chain terminates with the fallback; a specific failure nested past the bound is not reached.
+        #expect(importFailure(for: wrapped(NSError(domain: "Other", code: 1), levels: 100)) == .couldNotImport)
+        #expect(importFailure(for: wrapped(VideoImportError.insufficientSpace, levels: 7)) == .notEnoughSpace)
+        #expect(importFailure(for: wrapped(VideoImportError.copyFailed, levels: 8)) == .couldNotImport)
+        #expect(importFailure(for: wrapped(CancellationError(), levels: 8)) == .couldNotImport)
+    }
 }
