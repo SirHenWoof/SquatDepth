@@ -231,6 +231,115 @@ struct PersonPickerPresentationTests {
         #expect(p.frameTime == nil)
     }
 
+    // MARK: Cards (picker cards, T4)
+    // CONTRACT: `person.card` = `Card(frameIndex, time, basis, box)` from `selection.cardFrames(for: pickable, in:
+    // candidates, config: Config())` (same config as pickableTracks): `time = playerTime(frameIndex:in:)` (nil out of
+    // range), `box = track.boxes[frameIndex]?.person`. `fullFrame(for:)` lists everyone with a detection at that card
+    // frame (presentation order), `focus` = the asked id; nil for an unknown id. Numbers/colours are unchanged.
+
+    /// Two squatters whose deepest reps are 1 s apart, so their card frames differ; non-zero start offset.
+    func twoSquatters() throws -> (AnalysisSession, [TrackID]) {
+        var a = lifter(cx: 0.25, depths: [0.4, 0.4])
+        var b = lifter(cx: 0.75, depths: [0.4, 0.4])
+        a.holdBefore = 1.0
+        b.holdBefore = 2.0
+        return try scene([a, b], expecting: 2, originalStart: Self.offset)
+    }
+
+    @Test func cardFrameIsTheSelectionsCardFrameWithTimeBoxAndBasis() throws {
+        let (s, pickable) = try twoSquatters()
+        let frames = s.selection.cardFrames(for: pickable, in: s.candidates)
+        try #require(frames.count == 2, "setup")
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)
+        for person in p.people {
+            let want = try #require(frames[person.id])
+            let card = try #require(person.card, "Person \(person.number) has a card")
+            #expect(card.frameIndex == want.frameIndex)
+            #expect(card.basis == want.basis)
+            #expect(card.time == s.candidates.times[want.frameIndex] + Self.offset)
+            #expect(card.box == s.selection.track(id: person.id)?.boxes[want.frameIndex]?.person)
+            #expect(card.box != nil)
+        }
+        if case .deepestRep = p.people[0].card?.basis {} else { Issue.record("a squatter's card is its deepest rep") }
+    }
+
+    @Test func twoSquattersGetDifferentFramesAndTimes() throws {
+        let (s, _) = try twoSquatters()
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)
+        let cards = p.people.compactMap(\.card)
+        try #require(cards.count == 2)
+        #expect(cards[0].frameIndex != cards[1].frameIndex)
+        #expect(cards[0].time != cards[1].time)
+    }
+
+    @Test func cardTimeIsNilWhenTheFrameIsOutsideTheCandidateTimes() throws {
+        var s = try twoSquatters().0
+        s.candidates = CandidateSet(
+            times: [], candidates: [], imageAspectRatio: s.candidates.imageAspectRatio, originalStartTime: Self.offset)
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)  // must not trap
+        try #require(p.people.count == 2)
+        for person in p.people {
+            let card = try #require(person.card, "the card still exists")
+            #expect(card.time == nil)
+        }
+    }
+
+    @Test func numbersAndColoursAreUnchangedByCards() throws {
+        let (s, pickable) = try twoSquatters()
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)
+        #expect(p.people.map(\.id) == pickable)
+        #expect(p.people.map(\.number) == [1, 2])
+        #expect(p.people.map(\.colorIndex) == [0, 1])
+        #expect(p.people.map(\.label) == ["Person 1", "Person 2"])
+        #expect(p.people.map(\.position) == [.left, .right])
+    }
+
+    @Test func fullFrameListsExactlyThePeopleDetectedThere() throws {
+        // Left lifter leaves at 55% of the clip, right arrives at 60%: never together. Each card frame has one person.
+        var a = lifter(cx: 0.25, depths: [0.4, 0.4, 0.4])
+        var b = lifter(cx: 0.75, depths: [0.4, 0.4, 0.4])
+        let total = a.totalDuration
+        a.absent = [(total * 0.55)...(total + 1)]
+        b.absent = [0...(total * 0.6)]
+        let (s, _) = try scene([a, b], expecting: 2, originalStart: Self.offset)
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)
+        for person in p.people {
+            let card = try #require(person.card)
+            let ff = try #require(p.fullFrame(for: person.id))
+            #expect(ff.frameIndex == card.frameIndex)
+            #expect(ff.time == card.time)
+            #expect(ff.focus == person.id)
+            let detected = p.people.filter { s.selection.track(id: $0.id)?.detections[card.frameIndex] != nil }
+            #expect(ff.people == detected, "presentation order, same numbers and colours")
+            #expect(ff.people.map(\.id).contains(person.id), "the focus person is always included")
+            #expect(ff.people.count == 1, "the other person is absent at this frame")
+        }
+    }
+
+    @Test func fullFrameIncludesEveryoneWhenAllAreInView() throws {
+        let (s, pickable) = try scene([lifter(cx: 0.2), lifter(cx: 0.5), lifter(cx: 0.8)], expecting: 3)
+        let p = PersonPickerPresentation(session: s, returnsToResults: true)
+        for id in pickable {
+            let ff = try #require(p.fullFrame(for: id))
+            #expect(ff.people.map(\.id) == pickable)
+            #expect(ff.people.map(\.colorIndex) == [0, 1, 2])
+            #expect(ff.focus == id)
+        }
+    }
+
+    @Test func fullFrameForAnUnknownIdIsNil() throws {
+        let (s, pickable) = try twoSquatters()
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)
+        #expect(p.fullFrame(for: (pickable.max() ?? 0) + 100) == nil)
+    }
+
+    @Test func fewerThanTwoPickableHasNoPeopleAndNoFullFrame() throws {
+        let s = SyntheticScene.session(SyntheticScene.candidates([lifter(cx: 0.5)]))
+        let p = PersonPickerPresentation(session: s, returnsToResults: false)
+        #expect(p.people.isEmpty)
+        for id in s.selection.tracks.map(\.id) { #expect(p.fullFrame(for: id) == nil) }
+    }
+
     // MARK: Flags
 
     @Test func noneOfTheseIsAlwaysOfferedAndReturnToIsPassedThrough() {
