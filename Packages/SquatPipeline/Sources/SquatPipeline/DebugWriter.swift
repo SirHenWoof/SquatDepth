@@ -200,18 +200,34 @@ public enum DebugWriter {
     /// detections), which `poseFrames` has whenever it was built from the CandidateSet.
     static func pickerSummary(_ debug: DebugReport) -> String {
         let sel = debug.selection
-        let pickable = sel.pickableTracks()
+        // One config for both calls, so the picker frame's minSquatMotion gate matches the pickable rule.
+        let config = SubjectSelection.Config()
+        let pickable = sel.pickableTracks(config: config)
         guard pickable.count >= 2 else { return "" }
         let frameCount = debug.poseFrames.isEmpty ? debug.trace.frames.count : debug.poseFrames.count
         func list(_ ids: [TrackID]) -> String { "[" + ids.map(String.init).joined(separator: ", ") + "]" }
         var s = "pickable: \(list(pickable))\n"
-        guard let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount) else { return s }
+        guard let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount, config: config) else { return s }
         let time: Double? = pf.frameIndex < debug.poseFrames.count ? debug.poseFrames[pf.frameIndex].time
             : (pf.frameIndex < debug.trace.frames.count ? debug.trace.frames[pf.frameIndex].time : nil)
         let missing = pf.missing.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
         s += "picker frame: \(pf.frameIndex) (t=\(time.map { String(format: "%.3f", $0) } ?? "?")s) "
             + "present \(list(pf.present)) missing {\(missing)}\n"
+        s += pickerBasisLine(pf) + "\n"
         return s
+    }
+
+    /// The `picker basis:` summary line for T4.3 (no trailing newline).
+    /// `.mostPeople` -> `picker basis: most people present`;
+    /// `.strongestRep(track: 1, window: 40...80)` -> `picker basis: strongest rep of track 1 (frames 40-80)`.
+    /// Emitted by `pickerSummary` right after the `picker frame:` line.
+    static func pickerBasisLine(_ pf: PickerFrame) -> String {
+        switch pf.basis {
+        case .mostPeople:
+            return "picker basis: most people present"
+        case let .strongestRep(track, window):
+            return "picker basis: strongest rep of track \(track) (frames \(window.lowerBound)-\(window.upperBound))"
+        }
     }
 
     /// One track's raw detection on one frame, with how to draw it.
