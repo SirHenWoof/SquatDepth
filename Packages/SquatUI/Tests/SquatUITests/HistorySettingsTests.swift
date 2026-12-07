@@ -49,7 +49,9 @@ struct HistorySettingsTests {
 
         func total(keep: Bool) async throws -> (Int64, URL) {
             let root = try Fixtures.tempDirectory().appendingPathComponent("History")
-            let store = HistoryStore(root: root)
+            // Fixed clock: real-clock createdAt/updatedAt doubles encode with varying digit counts, which made the
+            // two entry.json sizes differ by a few bytes (flaky delta).
+            let store = HistoryStore(root: root, now: { Date(timeIntervalSince1970: 1_800_000_000) })
             try await store.prepare()
             let settings = FakeSettings(keepVideos: keep)
             let entry = try await store.save(session, thumbnail: thumb, videoSource: settings.keepVideos ? video : nil)
