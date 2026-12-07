@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import SquatCore
 import SquatPipeline
 
@@ -11,7 +12,7 @@ import SquatPipeline
 ///   order, ending in `.results`, `.failed` (mapped via `FailureMapping`) or `.cancelled`.
 /// - `cancel()` is synchronous: while importing/processing it sets `.cancelled` immediately and cancels the
 ///   task; a result that arrives afterwards (or from a superseded run) is discarded. No-op otherwise.
-/// - `reset()` from results/failed/cancelled/choosingPerson discards the working copy and returns to `.idle`.
+/// - `reset()` from results/failed/cancelled/interrupted/choosingPerson discards the working copy and returns to `.idle`.
 /// - The working copy is discarded on new import, reset and failure, always after `playback.tearDown()` (and after the
 ///   clip's pending history write, if any; see History).
 /// - An ambiguous run with >= 2 pickable tracks ends in `.choosingPerson(session, returnTo: nil)` with playback
@@ -31,6 +32,13 @@ import SquatPipeline
 ///   (`updateChoice` with the id the save returned, after the save finished; a new save if it failed). Failed and
 ///   cancelled runs save nothing. Errors are swallowed: phase and playback never depend on history. Discarding the
 ///   working copy (reset, new import, failure) waits for the clip's pending history write, so it still sees the copy.
+/// - Background (D1, T1.5): `scenePhaseChanged(_:)` closes `pauseGate` on `.background` and opens it on `.active`
+///   (`.inactive` is ignored); `LiveVideoAnalyzer` awaits the same gate before each Vision call. A `.background` while
+///   importing/processing marks that run; if the marked run then throws (not a user cancel) while still current, and
+///   a working copy exists, it ends in `.interrupted` with the copy kept (nothing saved to history). Without a copy
+///   (it failed while copying) the error maps as usual, since there is nothing to analyze again.
+/// - "Analyze again" (T1.6): `retry()` from `.cancelled`/`.interrupted` with a kept working copy starts a new run
+///   (`.retried` -> `.processing(progress: 0)`) on that copy; the importer is not called again. No-op otherwise.
 /// - `waitForInFlightWork()` covers imports, re-runs and history writes (`tasks` and `historyTasks`).
 @MainActor @Observable
 public final class AnalysisViewModel {
@@ -69,9 +77,10 @@ public final class AnalysisViewModel {
     @ObservationIgnored private let reanalyze: @Sendable (AnalysisSession, SubjectChoice) -> PipelineReport
 
     /// Production wiring with history: as `init(analyzer:importer:)`, plus auto-save into `history`.
+    /// `pauseGate` must be the gate the analyzer awaits (D1), so backgrounding pauses the run.
     public convenience init(
         analyzer: any VideoAnalyzing, importer: any VideoImporting, history: (any HistoryRecording)?,
-        historySettings: any HistorySettings = KeepVideosOff()
+        historySettings: any HistorySettings = KeepVideosOff(), pauseGate: PauseGate = PauseGate()
     ) {
         #if os(iOS)
         let player: any PlayerControlling = AVPlayerAdapter()
@@ -80,7 +89,7 @@ public final class AnalysisViewModel {
         #endif
         self.init(
             analyzer: analyzer, importer: importer, playback: PlaybackModel(player: player),
-            history: history, historySettings: historySettings)
+            history: history, historySettings: historySettings, pauseGate: pauseGate)
     }
 
     @ObservationIgnored private let history: (any HistoryRecording)?
@@ -99,8 +108,9 @@ public final class AnalysisViewModel {
         analyzer: any VideoAnalyzing, importer: any VideoImporting, playback: PlaybackModel,
         reanalyze: @escaping @Sendable (AnalysisSession, SubjectChoice) -> PipelineReport = AnalysisViewModel.reanalyze,
         history: (any HistoryRecording)? = nil, historySettings: any HistorySettings = KeepVideosOff(),
-        thumbnails: any FrameImageProviding = LiveFrameImageProvider()
+        thumbnails: any FrameImageProviding = LiveFrameImageProvider(), pauseGate: PauseGate = PauseGate()
     ) {
+        self.pauseGate = pauseGate
         self.analyzer = analyzer
         self.importer = importer
         self.playback = playback
@@ -181,6 +191,52 @@ public final class AnalysisViewModel {
             playback.load(session: chosen)  // nothing was loaded while picking after an ambiguous run
         } else {
             playback.replaceSession(chosen)  // same clip, same item: only the overlay changes
+        }
+    }
+
+    // MARK: Background and retry (D1; T1.5, T1.6)
+
+    /// Shared with `LiveVideoAnalyzer` (D1): closed in the background, open when active.
+    let pauseGate: PauseGate
+
+    /// The run that saw a `.background` while importing/processing (nil when none). A later failure of that run is
+    /// reported as `.interrupted`; a background episode while idle (or in any other phase) marks nothing.
+    @ObservationIgnored private var backgroundedRun: Int?
+
+    /// `.background` closes the gate (and marks a run in flight), `.active` opens it, `.inactive` changes nothing.
+    public func scenePhaseChanged(_ scenePhase: ScenePhase) {
+        switch scenePhase {
+        case .background:
+            pauseGate.close()
+            if phase.isBusy { backgroundedRun = currentRun }
+        case .active:
+            pauseGate.open()
+        default:
+            break
+        }
+    }
+
+    /// True when `retry()` would start a new run: `.cancelled`/`.interrupted` with a kept working copy. False when the
+    /// user cancelled while the file was still being copied (no copy to re-run), so the view hides "Analyze again".
+    public var canRetry: Bool {
+        switch phase {
+        case .cancelled, .interrupted:
+            return workingCopy != nil
+        default:
+            return false
+        }
+    }
+
+    /// "Analyze again" from `.cancelled`/`.interrupted`: re-runs the analyzer on the kept working copy as a new run.
+    /// No-op in every other phase, and when no copy was kept (cancelled while copying).
+    public func retry() {
+        guard canRetry, let copy = workingCopy else { return }
+        currentRun += 1  // anything the cancelled/interrupted run still delivers is dropped
+        let run = currentRun
+        apply(.retried)
+        tasks[run] = Task { [self] in
+            await analyze(run: run, copy: copy)
+            tasks[run] = nil
         }
     }
 
@@ -322,15 +378,25 @@ public final class AnalysisViewModel {
 
     /// Copy -> analyze (consuming progress meanwhile). Applies its outcome only while `run` is current.
     private func perform(run: Int, source: URL) async {
+        let copy: URL
         do {
-            let copy = try await importer.importVideo(from: source)
-            guard isCurrent(run) else {
-                importer.discard(copy)  // superseded or cancelled while copying
-                return
-            }
-            workingCopy = copy
-            apply(.imported)
+            copy = try await importer.importVideo(from: source)
+        } catch {
+            fail(run: run, error: error)
+            return
+        }
+        guard isCurrent(run) else {
+            importer.discard(copy)  // superseded or cancelled while copying
+            return
+        }
+        workingCopy = copy
+        apply(.imported)
+        await analyze(run: run, copy: copy)
+    }
 
+    /// Analyzes the working copy (first run or "Analyze again"). Applies its outcome only while `run` is current.
+    private func analyze(run: Int, copy: URL) async {
+        do {
             let (stream, continuation) = AsyncStream.makeStream(of: Double.self)
             async let analysis = Self.analyze(copy, with: analyzer, progress: continuation)
             for await value in stream { receive(progress: value, run: run) }
@@ -345,14 +411,24 @@ public final class AnalysisViewModel {
                 }
             }
         } catch {
-            guard isCurrent(run) else { return }
-            switch FailureMapping.outcome(for: error) {
-            case .cancelled:
-                apply(.cancelled)
-            case .failure(let failure):
-                apply(.failed(failure))
-                discardWorkingCopy()
-            }
+            fail(run: run, error: error)
+        }
+    }
+
+    /// A current run threw: `.interrupted` (copy kept) after a background episode, else the mapped outcome.
+    private func fail(run: Int, error: any Error) {
+        guard isCurrent(run) else { return }
+        if backgroundedRun == run, workingCopy != nil {
+            backgroundedRun = nil
+            apply(.interrupted)
+            return
+        }
+        switch FailureMapping.outcome(for: error) {
+        case .cancelled:
+            apply(.cancelled)
+        case .failure(let failure):
+            apply(.failed(failure))
+            discardWorkingCopy()
         }
     }
 

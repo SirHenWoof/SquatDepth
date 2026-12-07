@@ -1,3 +1,4 @@
+import SquatPipeline
 import SwiftUI
 
 extension Phase {
@@ -5,7 +6,7 @@ extension Phase {
     var isBusy: Bool {
         switch self {
         case .importing, .processing: true
-        case .idle, .results, .failed, .cancelled: false
+        case .idle, .results, .failed, .cancelled, .interrupted: false
         case .choosingPerson: false
         }
     }
@@ -65,9 +66,12 @@ public struct RootView: View {
         #else
         let makeRecorder: RecorderPresenter.Factory? = nil
         #endif
+        // D1: one gate shared by the model (closes it in the background) and the analyzer (awaits it per Vision call).
+        let pauseGate = PauseGate()
         self.init(
             viewModel: AnalysisViewModel(
-                analyzer: LiveVideoAnalyzer(), importer: importer, history: HistoryStoreRecorder.live()),
+                analyzer: LiveVideoAnalyzer(pauseGate: pauseGate), importer: importer,
+                history: HistoryStoreRecorder.live(), pauseGate: pauseGate),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder)
     }
 
@@ -143,6 +147,7 @@ public struct RootView: View {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 recorder.scenePhaseChanged(newPhase)
+                model.scenePhaseChanged(newPhase)
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $recorderState.isPresented) {
@@ -195,7 +200,9 @@ public struct RootView: View {
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:
-            CancelledView(onChooseAnother: model.reset)
+            CancelledView(onAnalyzeAgain: model.canRetry ? { model.retry() } : nil, onChooseAnother: model.reset)
+        case .interrupted:
+            InterruptedView(onAnalyzeAgain: model.canRetry ? { model.retry() } : nil, onChooseAnother: model.reset)
         case .choosingPerson:
             if let picker = personPicker { picker }
         }

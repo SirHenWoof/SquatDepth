@@ -18,11 +18,14 @@ public struct LiveVideoAnalyzer: VideoAnalyzing {
     public var analyzer: SquatAnalyzer
     /// Per-frame people source; Vision when nil (tests inject scripted detections).
     public var candidateSource: CandidateSource?
+    /// Awaited before each Vision call (D1 background pause); nil = never pauses.
+    public var pauseGate: PauseGate?
 
     public init(
         processor: VideoProcessor = VideoProcessor(), analyzer: SquatAnalyzer = SquatAnalyzer(),
-        candidateSource: CandidateSource? = nil
+        candidateSource: CandidateSource? = nil, pauseGate: PauseGate? = nil
     ) {
+        self.pauseGate = pauseGate
         self.processor = processor
         self.analyzer = analyzer
         self.candidateSource = candidateSource
@@ -32,7 +35,8 @@ public struct LiveVideoAnalyzer: VideoAnalyzing {
         // The pipeline finishes `progress` itself; this guarantees it on every other exit path too.
         defer { progress.finish() }
         let candidates = try await PosePipeline.detectCandidates(
-            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
+            pauseGate: pauseGate)
         try Task.checkCancellation()
         let result = PosePipeline.reportWithSelection(from: candidates, choice: .automatic, analyzer: analyzer)
         return AnalysisSession(
