@@ -214,6 +214,14 @@ public enum DebugWriter {
         return s
     }
 
+    /// The `picker basis:` summary line for T4.3 (no trailing newline).
+    /// `.mostPeople` -> `picker basis: most people present`;
+    /// `.strongestRep(track: 1, window: 40...80)` -> `picker basis: strongest rep of track 1 (frames 40-80)`.
+    /// TODO(engineer): T4.3. Also emit it from `pickerSummary` right after the `picker frame:` line.
+    static func pickerBasisLine(_ pf: PickerFrame) -> String {
+        ""
+    }
+
     /// One track's raw detection on one frame, with how to draw it.
     struct DrawnTrack: Sendable {
         var id: TrackID

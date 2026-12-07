@@ -5,7 +5,19 @@ import SquatCore
 // Contract: Tests/SquatPipelineTests/SubjectPickingTests.swift.
 
 /// The single frame the person picker shows, plus where to find anyone not in it.
+/// Why the picker frame was chosen (T4.3). Shown in the debug summary.
+public enum PickerFrameBasis: Sendable, Equatable {
+    /// Today's rule only: most pickable people present, then box height, then clip midpoint.
+    case mostPeople
+    /// Among the frames with the most people present, the frame lies inside `window` (inclusive frame
+    /// indices of the deepest down-up movement) of `track`, the pickable track with the highest squatMotion.
+    case strongestRep(track: TrackID, window: ClosedRange<Int>)
+}
+
 public struct PickerFrame: Sendable, Equatable {
+    /// TODO(engineer): T4.3. Set to `.strongestRep` when the frame was chosen from the strongest squatter's rep.
+    public var basis: PickerFrameBasis = .mostPeople
+
     /// Frame index (index into `CandidateSet.times` / track detections) to display.
     public var frameIndex: Int
     /// Pickable tracks detected in `frameIndex`, in the order of the `pickable` argument.

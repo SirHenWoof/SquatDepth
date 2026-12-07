@@ -632,4 +632,176 @@ struct SubjectPickingTests {
             #expect(r.1 == base.1, "\(order)")
         }
     }
+
+    // MARK: T4.3 picker frame from the strongest squatter's rep
+
+    /// Track whose hip height follows `hipY(frame)` (knee fixed at 0.35, ankle 0.1), seen in `frames`.
+    private static func movingTrack(_ id: TrackID, x: Double, frames: Range<Int> = 0..<200, hipY: (Int) -> Double) -> SubjectTrack {
+        var dets: [Int: PersonDetection] = [:]
+        var boxes: [Int: TrackBox] = [:]
+        for f in frames {
+            let hy = hipY(f)
+            let d = PersonDetection(joints: [
+                .leftHip: Keypoint(x: x, y: hy, confidence: 0.9),
+                .rightHip: Keypoint(x: x, y: hy, confidence: 0.9),
+                .leftKnee: Keypoint(x: x, y: 0.35, confidence: 0.9),
+                .leftAnkle: Keypoint(x: x - 0.01, y: 0.1, confidence: 0.9),
+                .nose: Keypoint(x: x + 0.01, y: 0.9, confidence: 0.9),
+            ])
+            dets[f] = d
+            boxes[f] = TrackBox(
+                person: SubjectTracking.bounds(Array(d.joints.values))!,
+                lowerBody: SubjectTracking.bounds(SubjectTracking.lowerJoints.compactMap { d.joints[$0] }))
+        }
+        return SubjectTrack(id: id, detections: dets, boxes: boxes)
+    }
+
+    /// Standing hip y 0.6; each (start, end, drop) is a triangular dip, lowest at the midpoint.
+    private static func dips(_ list: [(start: Int, end: Int, drop: Double)]) -> (Int) -> Double {
+        { f in
+            for d in list where f >= d.start && f <= d.end {
+                let mid = Double(d.start + d.end) / 2
+                let u = 1 - abs(Double(f) - mid) / (Double(d.end - d.start) / 2)
+                return 0.6 - d.drop * u
+            }
+            return 0.6
+        }
+    }
+
+    private static func flat(_ id: TrackID, x: Double, frames: Range<Int> = 0..<200) -> SubjectTrack {
+        movingTrack(id, x: x, frames: frames) { _ in 0.6 }
+    }
+
+    private static func scores(_ motion: [TrackID: Double]) -> [TrackID: TrackScore] {
+        Dictionary(uniqueKeysWithValues: motion.map { ($0.key, score(eligible: true, motion: $0.value)) })
+    }
+
+    @Test func frameIsInsideTheStrongestSquattersRepNotAtTheMidpoint() throws {
+        // Clip midpoint is 99.5; the dip is 40...80 (lowest at 60).
+        let sel = Self.selection(
+            [Self.flat(0, x: 0.2), Self.movingTrack(1, x: 0.7, hipY: Self.dips([(40, 80, 0.25)]))],
+            Self.scores([0: 0.1, 1: 1.0]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1], clipFrameCount: 200))
+        #expect((41...79).contains(frame.frameIndex), "frame \(frame.frameIndex)")
+        #expect(frame.present == [0, 1] && frame.missing.isEmpty)
+        guard case let .strongestRep(track, window) = frame.basis else {
+            Issue.record("basis \(frame.basis)"); return
+        }
+        #expect(track == 1)
+        #expect(window.contains(60) && window.contains(frame.frameIndex))
+        #expect(window.lowerBound >= 40 && window.upperBound <= 80)
+    }
+
+    @Test func deepestOfSeveralRepsIsUsed() throws {
+        // Rep 1 (20...60, shallow) and rep 2 (120...160, deep, lowest 140); midpoint 99.5 is in neither.
+        let sel = Self.selection(
+            [Self.flat(0, x: 0.2), Self.movingTrack(1, x: 0.7, hipY: Self.dips([(20, 60, 0.1), (120, 160, 0.3)]))],
+            Self.scores([0: 0.1, 1: 1.0]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1], clipFrameCount: 200))
+        #expect((121...159).contains(frame.frameIndex), "frame \(frame.frameIndex)")
+        if case let .strongestRep(_, window) = frame.basis { #expect(window.contains(140)) } else { Issue.record("basis \(frame.basis)") }
+    }
+
+    @Test func topSquatMotionTrackDecidesNotTheLeftmostOrLowestID() throws {
+        // Track 0 squats (motion 0.5) at 20...60; track 1 (motion 0.9) at 140...180. Track 1 is the strongest.
+        let sel = Self.selection(
+            [Self.movingTrack(0, x: 0.2, hipY: Self.dips([(20, 60, 0.3)])),
+             Self.movingTrack(1, x: 0.7, hipY: Self.dips([(140, 180, 0.2)]))],
+            Self.scores([0: 0.5, 1: 0.9]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1], clipFrameCount: 200))
+        #expect((141...179).contains(frame.frameIndex), "frame \(frame.frameIndex)")
+        if case let .strongestRep(track, _) = frame.basis { #expect(track == 1) } else { Issue.record("basis \(frame.basis)") }
+    }
+
+    @Test func squatMotionTieGoesToTheLowerID() throws {
+        let sel = Self.selection(
+            [Self.movingTrack(0, x: 0.2, hipY: Self.dips([(20, 60, 0.3)])),
+             Self.movingTrack(1, x: 0.7, hipY: Self.dips([(140, 180, 0.3)]))],
+            Self.scores([0: 0.8, 1: 0.8]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1], clipFrameCount: 200))
+        #expect((21...59).contains(frame.frameIndex), "frame \(frame.frameIndex)")
+    }
+
+    @Test func mostPeopleStillBeatsTheRepWindow() throws {
+        // Three people are together only in 150...199, outside the strongest rep (40...80).
+        let sel = Self.selection(
+            [Self.flat(0, x: 0.2), Self.movingTrack(1, x: 0.5, hipY: Self.dips([(40, 80, 0.25)])),
+             Self.flat(2, x: 0.8, frames: 150..<200)],
+            Self.scores([0: 0.1, 1: 1.0, 2: 0.2]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1, 2], clipFrameCount: 200))
+        #expect((150...199).contains(frame.frameIndex))
+        #expect(frame.present == [0, 1, 2])
+        #expect(frame.basis == .mostPeople, "window does not intersect the max-count frames")
+    }
+
+    @Test func windowAppliesWithinTheMaxCountFrames() throws {
+        // Three people together from 60 on; the rep 40...80 overlaps that only at 60...80.
+        let sel = Self.selection(
+            [Self.flat(0, x: 0.2), Self.movingTrack(1, x: 0.5, hipY: Self.dips([(40, 80, 0.25)])),
+             Self.flat(2, x: 0.8, frames: 60..<200)],
+            Self.scores([0: 0.1, 1: 1.0, 2: 0.2]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1, 2], clipFrameCount: 200))
+        #expect((60...80).contains(frame.frameIndex), "frame \(frame.frameIndex)")
+        #expect(frame.present == [0, 1, 2])
+        if case .strongestRep = frame.basis {} else { Issue.record("basis \(frame.basis)") }
+    }
+
+    @Test func noMovementFallsBackToTodaysRule() throws {
+        let sel = Self.selection([Self.flat(0, x: 0.2), Self.flat(1, x: 0.7)], Self.scores([0: 0.1, 1: 0.1]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1], clipFrameCount: 200))
+        #expect(frame.frameIndex == 99, "nearest the midpoint, lower index on the tie")
+        #expect(frame.basis == .mostPeople)
+    }
+
+    @Test func trackWithoutHipsFallsBackToTodaysRule() throws {
+        // The top-squatMotion track has no hip keypoints at all, so there is no window.
+        func noHips(_ id: TrackID, x: Double) -> SubjectTrack {
+            var t = Self.flat(id, x: x)
+            for f in t.detections.keys {
+                t.detections[f]?.joints[.leftHip] = nil
+                t.detections[f]?.joints[.rightHip] = nil
+            }
+            return t
+        }
+        let sel = Self.selection([Self.flat(0, x: 0.2), noHips(1, x: 0.7)], Self.scores([0: 0.1, 1: 1.0]))
+        let frame = try #require(sel.pickerFrame(for: [0, 1], clipFrameCount: 200))
+        #expect(frame.frameIndex == 99)
+        #expect(frame.basis == .mostPeople)
+    }
+
+    @Test func d13PickableRuleIsUnchangedByTheRepPreference() throws {
+        let sel = Self.selection(
+            [Self.flat(0, x: 0.2), Self.movingTrack(1, x: 0.7, hipY: Self.dips([(40, 80, 0.25)])),
+             Self.flat(2, x: 0.9)],
+            [0: Self.score(eligible: true, motion: 0.1), 1: Self.score(eligible: true, motion: 1.0),
+             2: Self.score(eligible: false, motion: 0.05)])
+        #expect(sel.pickableTracks() == [0, 1])
+    }
+
+    @Test func crowdPickerFrameFallsInTheDeepestRepOfTheLifter() throws {
+        // Reps start at 1.0 s (frame 30), 4.1 s (123), 7.2 s (216); the third (216...291) is the deepest.
+        // The clip midpoint (164) sits inside the second, shallower rep.
+        let lifter = SyntheticCrowd.Person.squatter(depths: [0.3, 0.3, 0.6], hipKneeConfidence: nil)
+        let crowd = SyntheticCrowd(people: [.bystander(), lifter], frameCount: frames)
+        let set = crowd.candidateSet()
+        let sel = SubjectSelection.select(from: set)
+        let li = try #require(CrowdCheck.trackID(for: 1, in: sel.tracks, crowd: crowd))
+        let pickable = sel.pickableTracks()
+        try #require(pickable.count == 2, "precondition: both pickable")
+        let frame = try #require(sel.pickerFrame(for: pickable, in: set))
+        #expect((216...291).contains(frame.frameIndex), "frame \(frame.frameIndex)")
+        #expect(frame.present == pickable)
+        if case let .strongestRep(track, window) = frame.basis {
+            #expect(track == li)
+            #expect(window.contains(frame.frameIndex))
+        } else { Issue.record("basis \(frame.basis)") }
+    }
+
+    @Test func debugBasisLines() {
+        #expect(DebugWriter.pickerBasisLine(PickerFrame(frameIndex: 5, present: [0, 1], missing: [:]))
+                == "picker basis: most people present")
+        var pf = PickerFrame(frameIndex: 60, present: [0, 1], missing: [:])
+        pf.basis = .strongestRep(track: 1, window: 40...80)
+        #expect(DebugWriter.pickerBasisLine(pf) == "picker basis: strongest rep of track 1 (frames 40-80)")
+    }
 }
