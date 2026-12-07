@@ -9,8 +9,10 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
     case unreadable
     /// `VideoProcessorError.noVideoTrack`.
     case noVideoTrack
-    /// `VideoImportError` (copy into the workspace failed).
+    /// `VideoImportError.copyFailed` (copy into the workspace failed).
     case couldNotImport
+    /// `VideoImportError.insufficientSpace` (not enough free space to copy the video into the workspace).
+    case notEnoughSpace
     /// Anything else.
     case unexpected
 
@@ -21,6 +23,7 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
         case .unreadable: Copy.failureUnreadable
         case .noVideoTrack: Copy.failureNoVideoTrack
         case .couldNotImport: Copy.failureCouldNotImport
+        case .notEnoughSpace: Copy.failureNotEnoughSpace
         case .unexpected: Copy.failureUnexpected
         }
     }
@@ -39,11 +42,16 @@ public enum FailureOutcome: Sendable, Equatable {
 public enum FailureMapping {
     /// `VideoProcessorError.fileNotFound` -> `.fileMissing`; `.unreadable` -> `.unreadable`;
     /// `.noVideoTrack` -> `.noVideoTrack`; `CancellationError` -> `.cancelled`;
-    /// `VideoImportError` -> `.couldNotImport`; an `AnalysisFailure` passes through; anything else -> `.unexpected`.
+    /// `VideoImportError.insufficientSpace` -> `.notEnoughSpace`; `.copyFailed` -> `.couldNotImport`; an `AnalysisFailure` passes through; anything else -> `.unexpected`.
     public static func outcome(for error: Error) -> FailureOutcome {
         if error is CancellationError { return .cancelled }
         if let failure = error as? AnalysisFailure { return .failure(failure) }
-        if error is VideoImportError { return .failure(.couldNotImport) }
+        if let importError = error as? VideoImportError {
+            switch importError {
+            case .insufficientSpace: return .failure(.notEnoughSpace)
+            case .copyFailed: return .failure(.couldNotImport)
+            }
+        }
         if let processorError = error as? VideoProcessorError {
             switch processorError {
             case .fileNotFound: return .failure(.fileMissing)

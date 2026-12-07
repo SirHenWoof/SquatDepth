@@ -274,3 +274,68 @@ struct VideoImporterTests {
         rig.importer.sweepStaleImports()
     }
 }
+
+@Suite("VideoImporter free space (T1.1)", .timeLimit(.minutes(1)))
+struct VideoImporterSpaceTests {
+    private func rig(
+        free: Int64, copy: (@Sendable (URL, URL) throws -> Void)? = nil
+    ) throws -> (root: URL, source: URL, workspace: URL, importer: VideoImporter, size: Int64) {
+        let root = try Fixtures.tempDirectory()
+        let base = root.appendingPathComponent("base", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("picked.mov")
+        let bytes = Data(repeating: 7, count: 1000)
+        try bytes.write(to: source)
+        let importer: VideoImporter
+        if let copy {
+            importer = VideoImporter(baseDirectory: base, scope: RecordingScope(grants: true),
+                                     storage: FakeStorage(freeBytes: free), copyItem: copy)
+        } else {
+            importer = VideoImporter(baseDirectory: base, scope: RecordingScope(grants: true),
+                                     storage: FakeStorage(freeBytes: free))
+        }
+        return (root, source, base.appendingPathComponent("SquatDepthImports"), importer, Int64(bytes.count))
+    }
+
+    private func entries(_ workspace: URL) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: workspace.path)) ?? []
+    }
+
+    @Test func belowSizeThrowsInsufficientSpaceAndLeavesNoDirectory() async throws {
+        let r = try rig(free: 999); defer { try? FileManager.default.removeItem(at: r.root) }
+        await #expect(throws: VideoImportError.insufficientSpace) {
+            _ = try await r.importer.importVideo(from: r.source)
+        }
+        #expect(entries(r.workspace).isEmpty)
+    }
+
+    @Test func exactBoundaryPasses() async throws {
+        let r = try rig(free: 1000); defer { try? FileManager.default.removeItem(at: r.root) }
+        let copy = try await r.importer.importVideo(from: r.source)
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func plentyOfSpacePasses() async throws {
+        let r = try rig(free: 50_000_000_000); defer { try? FileManager.default.removeItem(at: r.root) }
+        _ = try await r.importer.importVideo(from: r.source)
+        #expect(entries(r.workspace).count == 1)
+    }
+
+    @Test func writeOutOfSpaceMapsToInsufficientSpaceAndLeavesNoDirectory() async throws {
+        let r = try rig(free: 50_000_000_000) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        await #expect(throws: VideoImportError.insufficientSpace) {
+            _ = try await r.importer.importVideo(from: r.source)
+        }
+        #expect(entries(r.workspace).isEmpty)
+    }
+
+    @Test func otherIOErrorsStillMapToCopyFailed() async throws {
+        let r = try rig(free: 50_000_000_000) { _, _ in throw CocoaError(.fileWriteNoPermission) }
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        await #expect(throws: VideoImportError.copyFailed) {
+            _ = try await r.importer.importVideo(from: r.source)
+        }
+        #expect(entries(r.workspace).isEmpty)
+    }
+}
