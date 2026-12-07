@@ -6,13 +6,16 @@ import SquatPipeline
 /// so `--json` stdout stays machine-parseable.
 enum CLI {
     static let usage = """
-        usage: squat-cli [--json] [--] <video-or-directory>
-               squat-cli [--json] --track <id> [--] <video>
+        usage: squat-cli [--json] [--timing] [--] <video-or-directory>
+               squat-cli [--json] [--timing] --track <id> [--] <video>
                squat-cli --fixtures [--strict] [--] [Fixtures-directory]
                squat-cli --debug [--sample <N>] [--out <dir>] [--track <id>] [--] <video>
 
         options:
           --json       machine-readable output on stdout
+          --timing     per-stage wall times (open, decode+convert, Vision, link/score, analyze, total),
+                       frames/s and peak memory footprint; with --json a "timing" object per clip
+                       (peak footprint is process-wide, so with a directory it is the peak so far)
           --fixtures   run every labelled clip in Fixtures/ and print a table
           --strict     (with --fixtures) treat 'uncertain' vs definite labels as failures
                        (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
@@ -47,7 +50,7 @@ enum CLI {
 
     /// Returns the process exit code: 0 ok, 1 error or fixture failure, 2 usage, 130 cancelled.
     static func run(arguments: [String]) async -> Int32 {
-        var json = false, fixtures = false, strict = false, debug = false
+        var json = false, fixtures = false, strict = false, debug = false, timing = false
         var outDir: String?
         var sampleCount: Int?
         var track: TrackID?
@@ -73,6 +76,7 @@ enum CLI {
                 track = id
             case "--": optionsEnded = true
             case "--json": json = true
+            case "--timing": timing = true
             case "--fixtures": fixtures = true
             case "--strict": strict = true
             case "-h", "--help":
@@ -102,6 +106,9 @@ enum CLI {
                 printError("--track takes a single video file, not a directory\n\(usage)"); return 2
             }
         }
+        if timing && (debug || fixtures) {
+            printError("--timing does not apply with --debug or --fixtures\n\(usage)"); return 2
+        }
         if debug {
             guard !fixtures, !json, positional.count == 1, let path = positional.first else { printError(usage); return 2 }
             return await runDebug(path: path, out: outDir, sampleCount: sampleCount ?? 0, track: track)
@@ -111,15 +118,15 @@ enum CLI {
             return await runFixtures(directory: positional.first, strict: strict, json: json)
         }
         guard positional.count == 1, let path = positional.first else { printError(usage); return 2 }
-        if let track { return await runManualTrack(path: path, track: track, json: json) }
-        return await runAnalysis(path: path, json: json)
+        if let track { return await runManualTrack(path: path, track: track, json: json, timing: timing) }
+        return await runAnalysis(path: path, json: json, timing: timing)
     }
 
     // MARK: - Manual track (--track N)
 
     /// One decode, one `SubjectSelection.select`, then the chosen track is analyzed with the selection as
     /// built (never relinked or rescored). Exit 1 with no reps for an id the selection does not know.
-    private static func runManualTrack(path: String, track: TrackID, json: Bool) async -> Int32 {
+    private static func runManualTrack(path: String, track: TrackID, json: Bool, timing: Bool) async -> Int32 {
         guard FileManager.default.fileExists(atPath: path) else {
             printError("no such file: \(path)")
             return 1
@@ -127,19 +134,24 @@ enum CLI {
         let file = URL(fileURLWithPath: path)
         do {
             let started = ContinuousClock.now
-            let (set, selection) = try await candidatesAndSelection(file)
+            let recorder = timing ? StageRecorder() : nil
+            let (set, selection) = try await candidatesAndSelection(file, stageTiming: recorder?.handler)
             if let message = ManualTrackOutput.unknownTrackMessage(track, in: selection) {
                 printError(message)
                 return 1
             }
-            var report = PosePipeline.report(from: set, selection: selection, choice: .track(track), analyzer: SquatAnalyzer())
+            var report = PosePipeline.report(from: set, selection: selection, choice: .track(track), analyzer: SquatAnalyzer(),
+                                             stageTiming: recorder?.handler)
             report.diagnostics.processingTime = seconds(since: started)
+            let timings = recorder?.timings(total: seconds(since: started), frameCount: report.diagnostics.frameCount)
             if json {
                 var item = JSONReport(file: file.lastPathComponent, report: report, error: nil)
                 item.choice = .track(track)
+                item.timing = timings
                 emitJSON(.single(item))
             } else {
                 printHuman(file: file, report: report, showName: false, choice: track)
+                if let timings { printTiming(timings) }
                 print(notice)
             }
             return 0
@@ -153,11 +165,16 @@ enum CLI {
     }
 
     /// Stage 1 (decode + Vision, with progress) and the single automatic selection over its tracks.
-    private static func candidatesAndSelection(_ file: URL) async throws -> (CandidateSet, SubjectSelection) {
+    private static func candidatesAndSelection(
+        _ file: URL, stageTiming: StageTimingHandler? = nil
+    ) async throws -> (CandidateSet, SubjectSelection) {
         let set = try await withProgress(file) { continuation in
-            try await PosePipeline.detectCandidates(videoAt: file, progress: continuation)
+            try await PosePipeline.detectCandidates(videoAt: file, progress: continuation, stageTiming: stageTiming)
         }
-        return (set, SubjectSelection.select(from: set))
+        let selecting = ContinuousClock.now
+        let selection = SubjectSelection.select(from: set)
+        stageTiming?(.linkScore, seconds(since: selecting))
+        return (set, selection)
     }
 
     /// Wall-clock seconds since `start`, so `processed in` with --track covers decoding as it does without.
@@ -168,7 +185,7 @@ enum CLI {
 
     // MARK: - Analysis
 
-    private static func runAnalysis(path: String, json: Bool) async -> Int32 {
+    private static func runAnalysis(path: String, json: Bool, timing: Bool) async -> Int32 {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
             printError("no such file or directory: \(path)")
@@ -198,11 +215,17 @@ enum CLI {
         for file in files {
             if Task.isCancelled { printError("cancelled"); return 130 }
             do {
-                let report = try await analyzeWithProgress(file)
+                let started = ContinuousClock.now
+                let recorder = timing ? StageRecorder() : nil
+                let report = try await analyzeWithProgress(file, stageTiming: recorder?.handler)
+                let timings = recorder?.timings(total: seconds(since: started), frameCount: report.diagnostics.frameCount)
                 if json {
-                    jsonItems.append(JSONReport(file: file.lastPathComponent, report: report, error: nil))
+                    var item = JSONReport(file: file.lastPathComponent, report: report, error: nil)
+                    item.timing = timings
+                    jsonItems.append(item)
                 } else {
                     printHuman(file: file, report: report, showName: files.count > 1)
+                    if let timings { printTiming(timings) }
                 }
             } catch is CancellationError {
                 printError("\ncancelled")
@@ -285,9 +308,29 @@ enum CLI {
     }
 
     /// Runs the pipeline while rendering progress on stderr.
-    private static func analyzeWithProgress(_ file: URL) async throws -> PipelineReport {
+    private static func analyzeWithProgress(_ file: URL, stageTiming: StageTimingHandler? = nil) async throws -> PipelineReport {
         try await withProgress(file) { continuation in
-            try await PosePipeline.report(videoAt: file, progress: continuation)
+            try await PosePipeline.report(videoAt: file, progress: continuation, stageTiming: stageTiming)
+        }
+    }
+
+    // MARK: - Timing (--timing)
+
+    private static func printTiming(_ t: StageTimings) {
+        for line in TimingOutput.lines(t) { print(line) }
+    }
+
+    /// Collects the stage callbacks of one clip; a stage that never fired (e.g. an empty clip) reads 0.
+    private final class StageRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seconds: [PipelineStage: TimeInterval] = [:]
+        var handler: StageTimingHandler { { [self] stage, s in lock.withLock { seconds[stage] = s } } }
+        func timings(total: TimeInterval, frameCount: Int) -> StageTimings {
+            let s = lock.withLock { seconds }
+            return StageTimings(
+                open: s[.open] ?? 0, decodeConvert: s[.decodeConvert] ?? 0, vision: s[.vision] ?? 0,
+                linkScore: s[.linkScore] ?? 0, analyze: s[.analyze] ?? 0, total: total, frameCount: frameCount,
+                peakFootprintMB: PeakFootprint.megabytes())
         }
     }
 
@@ -432,6 +475,8 @@ enum CLI {
         var notice: String = CLI.notice
         /// Only set with --track; nil is omitted by the synthesized encoder, so output without it is unchanged.
         var choice: ManualTrackOutput.JSONChoice?
+        /// Only set with --timing; omitted when nil, so output without the flag is unchanged.
+        var timing: StageTimings?
 
         init(file: String, report: PipelineReport?, error: String?) {
             self.file = file

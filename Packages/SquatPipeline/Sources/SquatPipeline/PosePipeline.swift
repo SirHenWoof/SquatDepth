@@ -1,5 +1,6 @@
 import Foundation
 import SquatCore
+import Synchronization
 
 /// Counters and timings describing how well a video was processed.
 public struct PipelineDiagnostics: Sendable, Equatable {
@@ -65,6 +66,82 @@ public struct DebugReport: Sendable, Equatable {
     }
 }
 
+/// Pipeline stages reported to a `StageTimingHandler` (T0.1, `squat-cli --timing`).
+/// Contract: Tests/SquatPipelineTests/CLITimingTests.swift.
+public enum PipelineStage: String, Sendable, CaseIterable {
+    /// Asset/track/reader setup, before the first frame is delivered.
+    case open
+    /// Frame decode, orientation and downscale conversion (decode wall time minus Vision time).
+    case decodeConvert
+    /// Summed time inside the candidate source (Vision).
+    case vision
+    /// `SubjectSelection.select` (link, score, choose).
+    case linkScore
+    /// `SquatAnalyzer` on the chosen frames.
+    case analyze
+}
+
+/// Receives (stage, seconds), each stage at most once per run, in `PipelineStage.allCases` order.
+public typealias StageTimingHandler = @Sendable (PipelineStage, TimeInterval) -> Void
+
+/// All stage timings of one run plus throughput and memory; what `--timing` prints and encodes.
+/// JSON keys: open, decodeConvert, vision, linkScore, analyze, total, framesPerSecond, peakFootprintMB
+/// (`frameCount` is folded into `framesPerSecond`).
+public struct StageTimings: Sendable, Equatable, Encodable {
+    public var open: Double
+    public var decodeConvert: Double
+    public var vision: Double
+    public var linkScore: Double
+    public var analyze: Double
+    public var total: Double
+    public var frameCount: Int
+    public var peakFootprintMB: Double
+
+    public init(open: Double, decodeConvert: Double, vision: Double, linkScore: Double, analyze: Double,
+                total: Double, frameCount: Int, peakFootprintMB: Double) {
+        self.open = open; self.decodeConvert = decodeConvert; self.vision = vision
+        self.linkScore = linkScore; self.analyze = analyze; self.total = total
+        self.frameCount = frameCount; self.peakFootprintMB = peakFootprintMB
+    }
+
+    /// `frameCount / total`, 0 when `total <= 0`.
+    public var framesPerSecond: Double { total > 0 ? Double(frameCount) / total : 0 }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        let fields: [(String, Double)] = [
+            ("open", open), ("decodeConvert", decodeConvert), ("vision", vision), ("linkScore", linkScore),
+            ("analyze", analyze), ("total", total), ("framesPerSecond", framesPerSecond),
+            ("peakFootprintMB", peakFootprintMB),
+        ]
+        for (key, value) in fields { try c.encode(value, forKey: AnyKey(key)) }
+    }
+
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
+/// Human text for `--timing`. Pure.
+public enum TimingOutput {
+    /// 8 lines, in this order, seconds `%.3f`, fps `%.1f`, MB `%.1f`:
+    ///   timing open: 0.012s / timing decode+convert: 1.000s / timing vision: 2.000s / timing link/score: 0.003s /
+    ///   timing analyze: 0.004s / timing total: 3.500s / timing frames/s: 85.7 / timing peak footprint: 123.4 MB
+    public static func lines(_ t: StageTimings) -> [String] {
+        func s(_ label: String, _ v: Double) -> String { String(format: "timing %@: %.3fs", label as NSString, v) }
+        return [
+            s("open", t.open), s("decode+convert", t.decodeConvert), s("vision", t.vision),
+            s("link/score", t.linkScore), s("analyze", t.analyze), s("total", t.total),
+            String(format: "timing frames/s: %.1f", t.framesPerSecond),
+            String(format: "timing peak footprint: %.1f MB", t.peakFootprintMB),
+        ]
+    }
+}
+
 /// Per-frame candidate source (Vision by default; scripted in tests). Order of the people is unspecified.
 public typealias CandidateSource = @Sendable (VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]]
 
@@ -95,12 +172,22 @@ public enum PosePipeline {
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
-        candidateSource: CandidateSource? = nil
+        candidateSource: CandidateSource? = nil,
+        stageTiming: StageTimingHandler? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
-            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
-        return report(from: set, choice: .automatic, analyzer: analyzer, started: started)
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
+            stageTiming: stageTiming)
+        guard let stageTiming else { return report(from: set, choice: .automatic, analyzer: analyzer, started: started) }
+        // Same steps as `report(from:choice:analyzer:started:)`, split so link/score and analyze are timed apart.
+        let selecting = ContinuousClock.now
+        let resolved = resolve(set, choice: .automatic)
+        stageTiming(.linkScore, seconds(since: selecting))
+        let analyzing = ContinuousClock.now
+        let result = makeReport(resolved.frames, set: set, analyzer: analyzer, started: started)
+        stageTiming(.analyze, seconds(since: analyzing))
+        return result
     }
 
     /// Like `report`, but also keeps the per-frame `AnalysisTrace`, the chosen pose frames and the
@@ -132,8 +219,10 @@ public enum PosePipeline {
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
         progress: AsyncStream<Double>.Continuation? = nil,
-        candidateSource: CandidateSource? = nil
+        candidateSource: CandidateSource? = nil,
+        stageTiming: StageTimingHandler? = nil
     ) async throws -> CandidateSet {
+        let opening = ContinuousClock.now
         let source: CandidateSource
         if let candidateSource {
             source = candidateSource
@@ -142,18 +231,57 @@ public enum PosePipeline {
             source = { frame in try await provider.detectCandidates(in: frame) }
         }
         let accumulator = CandidateAccumulator()
+        // Clock reads only when timing is requested, so the untimed path is unchanged.
+        let clock = stageTiming.map { _ in StageClock() }
         let processed = try await processor.process(url: url, progress: progress) { frame in
-            accumulator.store(try await source(frame), at: frame.index)
+            guard let clock else {
+                accumulator.store(try await source(frame), at: frame.index)
+                return [:]
+            }
+            clock.markFirstFrame()
+            let visionStart = ContinuousClock.now
+            let people = try await source(frame)
+            clock.addVision(visionStart.duration(to: .now))
+            accumulator.store(people, at: frame.index)
             return [:]
         }
         try Task.checkCancellation()
         let byFrame = accumulator.snapshot()
         let count = processed.poseFrames.count
-        return CandidateSet(
+        let set = CandidateSet(
             times: processed.poseFrames.map(\.time),
             candidates: (0..<count).map { (byFrame[$0] ?? []).map(PersonDetection.init) },
             imageAspectRatio: processed.imageAspectRatio,
             originalStartTime: processed.originalStartTime)
+        if let stageTiming, let clock {
+            let wall = seconds(since: opening)
+            let (firstFrame, vision) = clock.snapshot()
+            // No frame at all: the whole stage was setup.
+            let open = firstFrame.map { seconds(from: opening, to: $0) } ?? wall
+            stageTiming(.open, open)
+            stageTiming(.decodeConvert, max(0, wall - open - vision))
+            stageTiming(.vision, vision)
+        }
+        return set
+    }
+
+    /// Per-run timing state for `detectCandidates` (the handler is `@Sendable`; frames arrive one at a time).
+    private final class StageClock: Sendable {
+        private struct State { var firstFrame: ContinuousClock.Instant?; var vision: Duration = .zero }
+        private let state = Mutex(State())
+        func markFirstFrame() { state.withLock { if $0.firstFrame == nil { $0.firstFrame = .now } } }
+        func addVision(_ d: Duration) { state.withLock { $0.vision += d } }
+        func snapshot() -> (ContinuousClock.Instant?, TimeInterval) {
+            state.withLock { ($0.firstFrame, PosePipeline.seconds($0.vision)) }
+        }
+    }
+
+    static func seconds(_ d: Duration) -> TimeInterval {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+    }
+    private static func seconds(since start: ContinuousClock.Instant) -> TimeInterval { seconds(start.duration(to: .now)) }
+    private static func seconds(from a: ContinuousClock.Instant, to b: ContinuousClock.Instant) -> TimeInterval {
+        max(0, seconds(a.duration(to: b)))
     }
 
     /// Stage 3: select the subject (per `choice`) and analyze, without a video. `.automatic` never
@@ -196,10 +324,13 @@ public enum PosePipeline {
         from set: CandidateSet,
         selection: SubjectSelection,
         choice: SubjectChoice,
-        analyzer: SquatAnalyzer
+        analyzer: SquatAnalyzer,
+        stageTiming: StageTimingHandler? = nil
     ) -> PipelineReport {
         let started = ContinuousClock.now
-        return makeReport(selection.poseFrames(for: choice, in: set), set: set, analyzer: analyzer, started: started)
+        let result = makeReport(selection.poseFrames(for: choice, in: set), set: set, analyzer: analyzer, started: started)
+        stageTiming?(.analyze, seconds(since: started))
+        return result
     }
 
     /// Debug counterpart of `report(from:selection:choice:analyzer:)` (milestone 5, P3): never links or
