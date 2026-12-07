@@ -8,7 +8,8 @@ import Foundation
 /// - `playerTime` is a PLAYER time (asset timeline), used as given. Callers pass
 ///   `PersonPickerPresentation.frameTime` / `Person.frameTime`, which already include
 ///   `candidates.originalStartTime`; the provider never adds it again.
-/// - The image is upright (the track's preferredTransform is applied) and its long side never exceeds 1280 px.
+/// - The image is upright (the track's preferredTransform is applied) and its long side never exceeds 1280 px
+///   (`maximumDimension` px for the three-argument call).
 /// - The frame is the exact one displayed at `playerTime` (zero tolerance before/after).
 /// - A file that does not exist throws `FrameImageError.missingFile`; any other failure throws
 ///   `FrameImageError.unreadable`.
@@ -20,7 +21,8 @@ protocol FrameImageProviding: Sendable {
 }
 
 extension FrameImageProviding {
-    /// STUB default: ignores `maximumDimension` and forwards to the 1280 call.
+    /// Default for fakes that only implement the two-argument call: ignores `maximumDimension` and forwards to the
+    /// 1280 call. `LiveFrameImageProvider` implements it for real.
     func image(at playerTime: TimeInterval, in url: URL, maximumDimension: Int) async throws -> CGImage {
         try await image(at: playerTime, in: url)
     }
@@ -34,20 +36,25 @@ enum FrameImageError: Error, Equatable {
 }
 
 /// `AVAssetImageGenerator` with `appliesPreferredTrackTransform = true`, zero tolerances and
-/// `maximumSize` 1280x1280, using the async `image(at:)` API.
+/// `maximumSize` 1280x1280 (or `maximumDimension` squared), using the async `image(at:)` API.
 struct LiveFrameImageProvider: FrameImageProviding {
     static let maximumDimension: CGFloat = 1280
 
     init() {}
 
     func image(at playerTime: TimeInterval, in url: URL) async throws -> CGImage {
+        try await image(at: playerTime, in: url, maximumDimension: Int(Self.maximumDimension))
+    }
+
+    func image(at playerTime: TimeInterval, in url: URL, maximumDimension: Int) async throws -> CGImage {
         try Task.checkCancellation()
         guard FileManager.default.fileExists(atPath: url.path) else { throw FrameImageError.missingFile }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        generator.maximumSize = CGSize(width: Self.maximumDimension, height: Self.maximumDimension)
+        let side = CGFloat(max(1, maximumDimension))
+        generator.maximumSize = CGSize(width: side, height: side)
         generator.dynamicRangePolicy = .forceSDR  // HDR/HLG clips are tone-mapped, not washed out
         // Negative (and NaN) times clamp to the first frame. 600_000 is exact for the common track
         // timescales (600, 24000, 30000, 60000); the generator snaps to the track's own timescale.

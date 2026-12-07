@@ -24,7 +24,8 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         public var frameTime: TimeInterval?
         /// True exactly when `id` is in `frame.present`.
         public var isInSharedFrame: Bool
-        /// This person's own card moment (picker cards, T4). STUB: always nil until implemented.
+        /// This person's own card moment (picker cards, T4): their `SubjectSelection.cardFrames` frame; nil when
+        /// the selection gives none for them.
         public var card: Card?
 
         public init(
@@ -77,8 +78,17 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         }
     }
 
-    /// STUB (T4): returns nil.
-    public func fullFrame(for personID: TrackID) -> FullFrame? { nil }
+    /// The full frame behind `personID`'s card: everyone detected at that card frame, in presentation order (the
+    /// focus person always included), at the card's time. nil for an unknown id or a person without a card.
+    public func fullFrame(for personID: TrackID) -> FullFrame? {
+        guard let focus = people.first(where: { $0.id == personID }), let card = focus.card else { return nil }
+        let present = Set(presentAtCardFrame[card.frameIndex] ?? [])
+        let shown = people.filter { $0.id == personID || present.contains($0.id) }
+        return FullFrame(frameIndex: card.frameIndex, time: card.time, people: shown, focus: personID)
+    }
+
+    /// Pickable ids with a detection at each card frame index (only card frames are stored).
+    private var presentAtCardFrame: [Int: [TrackID]]
 
     /// Pickable people, left to right.
     public var people: [Person]
@@ -99,6 +109,11 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         let candidates = session.candidates
         let frame = pickable.isEmpty ? nil : session.selection.pickerFrame(for: pickable, in: candidates, config: config)
         let sharedTime = frame.flatMap { Self.playerTime(frameIndex: $0.frameIndex, in: candidates) }
+        let cardFrames = pickable.isEmpty
+            ? [:] : session.selection.cardFrames(for: pickable, in: candidates, config: config)
+        let tracks = Dictionary(
+            pickable.compactMap { id in session.selection.track(id: id).map { (id, $0) } },
+            uniquingKeysWith: { first, _ in first })
         self.people = pickable.enumerated().map { index, id in
             let number = index + 1
             let position = Self.position(index: index, count: pickable.count)
@@ -109,11 +124,21 @@ public struct PersonPickerPresentation: Sendable, Equatable {
             } else {
                 time = frame?.missing[id].flatMap { Self.playerTime(frameIndex: $0, in: candidates) }
             }
+            let card = cardFrames[id].map { cf in
+                Card(
+                    frameIndex: cf.frameIndex, time: Self.playerTime(frameIndex: cf.frameIndex, in: candidates),
+                    basis: cf.basis, box: tracks[id]?.boxes[cf.frameIndex]?.person)
+            }
             return Person(
                 id: id, number: number, label: Copy.personLabel(number),
                 accessibilityLabel: Copy.personAccessibilityLabel(number, position: position),
-                position: position, colorIndex: index, frameTime: time, isInSharedFrame: inShared)
+                position: position, colorIndex: index, frameTime: time, isInSharedFrame: inShared, card: card)
         }
+        var presentAt: [Int: [TrackID]] = [:]
+        for index in Set(cardFrames.values.map(\.frameIndex)) {
+            presentAt[index] = pickable.filter { tracks[$0]?.detections[index] != nil }
+        }
+        self.presentAtCardFrame = presentAt
         self.frame = frame
         self.frameTime = sharedTime
         self.showsNoneOfThese = true
