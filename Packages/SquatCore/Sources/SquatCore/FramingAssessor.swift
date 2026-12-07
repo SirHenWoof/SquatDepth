@@ -32,10 +32,10 @@ public struct FramingConfiguration: Sendable, Equatable {
     public var analyzer: SquatAnalyzer.Configuration = SquatAnalyzer.Configuration()
 
     // MARK: C3, hysteresis and timing (seconds, observation time)
-    public var raiseAfter: TimeInterval = 0.7
+    public var raiseAfter: TimeInterval = 0.4
     public var clearAfter: TimeInterval = 1.2
     public var minDisplay: TimeInterval = 1.5
-    public var readyAfter: TimeInterval = 1.0
+    public var readyAfter: TimeInterval = 0.5
     /// `noPerson` is raised after MORE than this long with nobody detected.
     public var noPersonAfter: TimeInterval = 1.0
     /// `otherPerson` is raised after MORE than this long with `competingPerson`.
