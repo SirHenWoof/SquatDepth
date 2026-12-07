@@ -216,16 +216,21 @@ public final class AnalysisViewModel {
         }
     }
 
+    /// True when `retry()` would start a new run: `.cancelled`/`.interrupted` with a kept working copy. False when the
+    /// user cancelled while the file was still being copied (no copy to re-run), so the view hides "Analyze again".
+    public var canRetry: Bool {
+        switch phase {
+        case .cancelled, .interrupted:
+            return workingCopy != nil
+        default:
+            return false
+        }
+    }
+
     /// "Analyze again" from `.cancelled`/`.interrupted`: re-runs the analyzer on the kept working copy as a new run.
     /// No-op in every other phase, and when no copy was kept (cancelled while copying).
     public func retry() {
-        switch phase {
-        case .cancelled, .interrupted:
-            break
-        default:
-            return
-        }
-        guard let copy = workingCopy else { return }
+        guard canRetry, let copy = workingCopy else { return }
         currentRun += 1  // anything the cancelled/interrupted run still delivers is dropped
         let run = currentRun
         apply(.retried)

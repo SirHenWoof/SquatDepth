@@ -258,6 +258,38 @@ struct AnalysisViewModelBackgroundTests {
         #expect(rig.analyzer.callCount == 0)
     }
 
+    @Test func canRetryOnlyWithAKeptCopyInCancelledOrInterrupted() async throws {
+        let rig = make()
+        #expect(!rig.vm.canRetry)
+        try await startRun(rig)
+        #expect(!rig.vm.canRetry)  // processing
+        rig.vm.scenePhaseChanged(.background)
+        rig.analyzer.fail(VideoProcessorError.unreadable)
+        _ = await waitForPhase(rig.vm, "interrupted") { $0 == .interrupted }
+        #expect(rig.vm.canRetry)
+        rig.vm.reset()
+        #expect(!rig.vm.canRetry)
+    }
+
+    @Test func canRetryAfterCancellingWithACopy() async throws {
+        let rig = make()
+        try await startRun(rig)
+        rig.vm.cancel()
+        await rig.vm.waitForInFlightWork()
+        #expect(rig.vm.phase == .cancelled)
+        #expect(rig.vm.canRetry)
+    }
+
+    @Test func cannotRetryWhenCancelledBeforeTheCopyExisted() async throws {
+        let rig = make(hold: true)
+        rig.vm.importVideo(from: picked)
+        await rig.importer.waitForImportStart()
+        rig.vm.cancel()
+        await rig.vm.waitForInFlightWork()
+        #expect(rig.vm.phase == .cancelled)
+        #expect(!rig.vm.canRetry)  // RootView passes nil, so "Analyze again" is not shown
+    }
+
     // MARK: Reset / new import
 
     @Test func resetFromInterruptedDiscardsTheCopyOnce() async throws {

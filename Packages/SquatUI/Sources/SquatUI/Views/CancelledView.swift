@@ -1,7 +1,9 @@
 import SwiftUI
 
+/// `onAnalyzeAgain` is nil when there is no kept working copy (cancelled while copying): the button is not shown and
+/// "Choose another video" becomes the primary action, so there is never a dead button.
 struct CancelledView: View {
-    var onAnalyzeAgain: () -> Void
+    var onAnalyzeAgain: (() -> Void)?
     var onChooseAnother: () -> Void
 
     var body: some View {
@@ -18,13 +20,7 @@ struct CancelledView: View {
                 .font(.body)
                 .multilineTextAlignment(.center)
             Spacer()
-            Button(Copy.analyzeAgain, action: onAnalyzeAgain)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            Button(Copy.chooseAnotherVideo, action: onChooseAnother)
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .accessibilityLabel(Copy.chooseAnotherVideo)
+            RetryActions(onAnalyzeAgain: onAnalyzeAgain, onChooseAnother: onChooseAnother)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,7 +30,7 @@ struct CancelledView: View {
 /// Shown after a run was interrupted by a background episode (D1): the working copy is kept, so "Analyze again"
 /// re-runs it; "Choose another video" resets (and discards the copy).
 struct InterruptedView: View {
-    var onAnalyzeAgain: () -> Void
+    var onAnalyzeAgain: (() -> Void)?
     var onChooseAnother: () -> Void
 
     var body: some View {
@@ -51,6 +47,21 @@ struct InterruptedView: View {
                 .font(.body)
                 .multilineTextAlignment(.center)
             Spacer()
+            RetryActions(onAnalyzeAgain: onAnalyzeAgain, onChooseAnother: onChooseAnother)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// "Analyze again" (only when a re-run is possible) above "Choose another video", which is the prominent action
+/// when there is nothing to re-run.
+struct RetryActions: View {
+    var onAnalyzeAgain: (() -> Void)?
+    var onChooseAnother: () -> Void
+
+    var body: some View {
+        if let onAnalyzeAgain {
             Button(Copy.analyzeAgain, action: onAnalyzeAgain)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -58,8 +69,11 @@ struct InterruptedView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 .accessibilityLabel(Copy.chooseAnotherVideo)
+        } else {
+            Button(Copy.chooseAnotherVideo, action: onChooseAnother)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityLabel(Copy.chooseAnotherVideo)
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

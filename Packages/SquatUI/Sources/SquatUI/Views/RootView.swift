@@ -200,9 +200,9 @@ public struct RootView: View {
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:
-            CancelledView(onAnalyzeAgain: model.retry, onChooseAnother: model.reset)
+            CancelledView(onAnalyzeAgain: model.canRetry ? { model.retry() } : nil, onChooseAnother: model.reset)
         case .interrupted:
-            InterruptedView(onAnalyzeAgain: model.retry, onChooseAnother: model.reset)
+            InterruptedView(onAnalyzeAgain: model.canRetry ? { model.retry() } : nil, onChooseAnother: model.reset)
         case .choosingPerson:
             if let picker = personPicker { picker }
         }
