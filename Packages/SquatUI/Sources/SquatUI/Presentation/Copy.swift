@@ -81,6 +81,10 @@ public enum Copy {
     public static let chooseFromFilesHint = "Opens the Files app to pick a video."
     public static let cancelHint = "Stops the analysis and discards the video."
     public static let progressLabel = "Analysis progress"
+    /// T1.3: Photos export (possibly an iCloud download) with a known fraction.
+    public static let gettingVideoFromPhotos = "Getting the video from Photos..."
+    public static let photosDownloadProgressLabel = "Photos download progress"
+    public static let cancelPhotosExportHint = "Stops getting the video from Photos."
     public static let cancelledMessage = "The analysis was cancelled. No results were saved."
     public static let failureTitle = "Couldn't analyze this video"
     public static let resultsTitle = "Results"
