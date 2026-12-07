@@ -108,7 +108,8 @@ public final class AnalysisViewModel {
         analyzer: any VideoAnalyzing, importer: any VideoImporting, playback: PlaybackModel,
         reanalyze: @escaping @Sendable (AnalysisSession, SubjectChoice) -> PipelineReport = AnalysisViewModel.reanalyze,
         history: (any HistoryRecording)? = nil, historySettings: any HistorySettings = KeepVideosOff(),
-        thumbnails: any FrameImageProviding = LiveFrameImageProvider(), pauseGate: PauseGate = PauseGate()
+        thumbnails: any FrameImageProviding = LiveFrameImageProvider(), pauseGate: PauseGate = PauseGate(),
+        diagnostics: DiagnosticsExport? = nil
     ) {
         self.pauseGate = pauseGate
         self.analyzer = analyzer
@@ -118,6 +119,22 @@ public final class AnalysisViewModel {
         self.history = history
         self.historySettings = historySettings
         self.thumbnails = thumbnails
+    }
+
+    // MARK: Share diagnostics (T4.2) -- contract: Tests/SquatUITests/DiagnosticsExportTests.swift
+
+    /// The exported `.squatdiag` of the results on screen, while it awaits sharing; nil otherwise.
+    public private(set) var diagnosticsFileURL: URL?
+
+    /// In `.results` with an exporter: writes the current session to the import workspace (off the main actor),
+    /// remembers and returns the file; nil otherwise or when writing fails (any earlier file is removed first).
+    public func prepareDiagnostics() async -> URL? {
+        nil  // TODO(engineer)
+    }
+
+    /// Deletes the exported file (after the share sheet closes or the user cancels). Safe when there is none.
+    public func finishSharing() {
+        // TODO(engineer)
     }
 
     // MARK: Person choice (milestone 5, P5) -- contract: Tests/SquatUITests/PersonChoiceViewModelTests.swift

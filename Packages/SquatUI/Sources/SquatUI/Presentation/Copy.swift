@@ -148,6 +148,18 @@ public enum Copy {
     public static let historyDeleteFailed = "Couldn't delete this result. Try again."
     public static let historyOK = "OK"
 
+    // Share diagnostics (M6, T4.2). TODO(engineer): real wording; tests pin the required phrases.
+    /// Results footer button that opens the confirmation sheet.
+    public static let diagnosticsShareButton = "TODO"
+    public static let diagnosticsConfirmTitle = "TODO"
+    /// Must say: body keypoints only, no video, no file paths.
+    public static let diagnosticsConfirmMessage = "TODO"
+    /// Confirmation action that writes the file and opens the share sheet.
+    public static let diagnosticsConfirmShare = "TODO"
+    public static let diagnosticsCancel = "TODO"
+    /// Writing the file failed.
+    public static let diagnosticsFailed = "TODO"
+
     // Person picker (Milestone 5, P6).
     /// Shown on results when the user chose who to analyze (any choice other than automatic).
     public static let manualChoiceNote = "You chose who to analyze."

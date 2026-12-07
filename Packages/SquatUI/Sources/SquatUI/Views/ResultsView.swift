@@ -24,6 +24,13 @@ struct ResultsView: View {
     /// T3.5: "Video not kept" line shown with the (unavailable) player area; nil = none.
     var videoNotKeptNote: String?
 
+    /// T4.2: "Share diagnostics" action (opens the confirmation sheet); nil = no button (history detail passes nil).
+    var onShareDiagnostics: (() -> Void)?
+    /// T4.2: the footer button shows iff `onShareDiagnostics` is set.
+    var showsShareDiagnosticsButton: Bool { false }  // TODO(engineer)
+    /// T4.2: `Copy.diagnosticsShareButton`.
+    var shareDiagnosticsLabel: String { Copy.diagnosticsShareButton }
+
     /// The bottom button's title and accessibility label.
     var bottomActionLabel: String { bottomActionTitle }
     /// Shown under the summary when non-nil.
@@ -44,8 +51,10 @@ struct ResultsView: View {
         presentation: ResultsPresentation, playback: PlaybackModel? = nil, topOfKneeOffset: Double = 0,
         contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void,
         onChangePerson: (() -> Void)? = nil, bottomActionTitle: String = Copy.chooseAnotherVideo,
-        remeasuredNote: String? = nil, videoNotKeptNote: String? = nil
+        remeasuredNote: String? = nil, videoNotKeptNote: String? = nil,
+        onShareDiagnostics: (() -> Void)? = nil
     ) {
+        self.onShareDiagnostics = onShareDiagnostics
         self.bottomActionTitle = bottomActionTitle
         self.remeasuredNote = remeasuredNote
         self.videoNotKeptNote = videoNotKeptNote
