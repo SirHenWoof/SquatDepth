@@ -295,4 +295,23 @@ public enum Copy {
         let noun = total == 1 ? "rep" : "reps"
         return "\(total) \(noun): \(passed) depth met, \(failed) above parallel, \(uncertain) couldn't tell."
     }
+
+    // History (T3.4/T3.6). TODO(engineer): real wording; tests only require these to be non-empty and distinct.
+    public static let historyTitle = "TODO History"
+    public static let historyEmptyTitle = "TODO empty title"
+    public static let historyEmptyMessage = "TODO empty message"
+    public static let historyDelete = "TODO Delete"
+    public static let historyDeleteAll = "TODO Delete all"
+    public static let historyDeleteAllConfirmTitle = "TODO confirm title"
+    public static let historyDeleteAllConfirmMessage = "TODO confirm message"
+    public static let historyUnreadableTitle = "TODO unreadable"
+    public static let historyUnreadableCorrupt = "TODO corrupt"
+    public static let historyUnreadableNewer = "TODO newer app"
+    public static let historyLoadFailed = "TODO load failed"
+    public static let historyActionFailed = "TODO action failed"
+    public static let keepVideosToggle = "TODO Keep videos in history"
+    public static let keepVideosFootnote = "TODO keep videos footnote"
+    public static let videoNotKept = "TODO Video not kept"
+    public static func historyRepSummary(total: Int, passed: Int, failed: Int, uncertain: Int) -> String { "TODO" }
+    public static func historyStorageUsed(_ size: String) -> String { "TODO \(size)" }
 }

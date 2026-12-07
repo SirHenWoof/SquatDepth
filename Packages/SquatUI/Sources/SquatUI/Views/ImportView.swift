@@ -12,6 +12,11 @@ struct ImportView: View {
     var onLoadingChange: (Bool) -> Void = { _ in }
     /// M5 C13: the recorder cover. "Record a set" shows only when `recorder?.isAvailable == true`.
     var recorder: RecorderPresenter? = nil
+    /// T3.4: the History entry. nil hides it.
+    var history: HistoryListModel? = nil
+
+    var showsHistoryButton: Bool { false } // TODO(engineer): history != nil
+    var historyLabel: String { Copy.historyTitle }
 
     var showsRecordButton: Bool { recorder?.isAvailable == true }
     var recordSetLabel: String { Copy.recordSet }

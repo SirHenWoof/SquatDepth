@@ -36,7 +36,7 @@ struct CopyLintTests {
             files += items.filter { $0.pathExtension == "swift" }
         }
         for name in ["ResultsFormatter.swift", "ResultsPresentation.swift", "OverlayFormatter.swift", "OverlayPresentation.swift",
-                     "PersonPickerPresentation.swift", "FramingFormatter.swift"] {
+                     "PersonPickerPresentation.swift", "FramingFormatter.swift", "HistoryListPresentation.swift"] {
             files.append(sources.appendingPathComponent("Presentation/\(name)"))
         }
         // Milestone 5: any further Presentation/PersonPicker*.swift (e.g. a P8 layout file placed here) is scanned too.
@@ -54,6 +54,16 @@ struct CopyLintTests {
             files += items.filter { $0.pathExtension == "swift" }
         }
         return files
+    }
+
+    /// T3.4: the history presentation is linted and HistoryListView is covered by the Views scan.
+    @Test func historyFilesAreScanned() {
+        let paths = Set(Self.filesToScan().map(\.lastPathComponent))
+        #expect(paths.contains("HistoryListPresentation.swift"))
+        #expect(paths.contains("HistoryListView.swift"))
+        for f in ["Presentation/HistoryListPresentation.swift", "Views/HistoryListView.swift"] {
+            #expect(FileManager.default.fileExists(atPath: Self.sources.appendingPathComponent(f).path), "\(f)")
+        }
     }
 
     @Test func overlayFilesAreScanned() {
