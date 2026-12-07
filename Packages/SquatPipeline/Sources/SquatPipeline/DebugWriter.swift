@@ -35,17 +35,7 @@ public enum DebugWriter {
         sampleCount: Int = 0, processor: VideoProcessor = VideoProcessor()
     ) async throws -> Output {
         let fm = FileManager.default
-        try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        // Remove stale key-frame images from a previous run so the folder matches this run.
-        // Only plain regular files with generated names are deleted: symlinks (removing the link would be
-        // fine, but we leave it) and directories are skipped, and nothing is ever recursed into.
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
-        for old in (try? fm.contentsOfDirectory(at: outputDirectory, includingPropertiesForKeys: Array(keys))) ?? []
-        where isGeneratedKeyFrameName(old.lastPathComponent) || isGeneratedSampleName(old.lastPathComponent) {
-            guard let v = try? old.resourceValues(forKeys: keys),
-                  v.isSymbolicLink != true, v.isDirectory != true, v.isRegularFile == true else { continue }
-            try? fm.removeItem(at: old)
-        }
+        try prepareDirectory(outputDirectory)
 
         let csvURL = outputDirectory.appendingPathComponent("frames.csv")
         let summaryURL = outputDirectory.appendingPathComponent("summary.txt")
@@ -78,13 +68,38 @@ public enum DebugWriter {
     /// Note written to summary.txt and printed by `squat-cli --replay --debug`: a replayed `.squatdiag` has no video.
     public static let imagesSkippedNote = "PNGs skipped: replay of a diagnostics file has no video"
 
-    /// TODO(engineer) T4.1: replay mode. Writes frames.csv, summary.txt (with `imagesSkippedNote` as its own
-    /// line) and, optionally, index.html under `outputDirectory`; NO png files (stale generated ones are still
-    /// removed). `Output.keyFramePNGs`/`samplePNGs` are empty. Stub: writes nothing.
+    /// Replay mode (`squat-cli --replay --debug`): there is no video to grab frames from, so this writes
+    /// frames.csv, summary.txt (the normal summary plus `imagesSkippedNote` as its own last line) and
+    /// index.html (no figures) under `outputDirectory`, and NO png files. Stale generated PNGs are still
+    /// removed so the folder matches this run. `Output.keyFramePNGs`/`samplePNGs` are empty; `keyFrames`
+    /// lists the frames that would have been rendered.
     public static func writeWithoutImages(_ debug: DebugReport, clipName: String, outputDirectory: URL) throws -> Output {
-        Output(directory: outputDirectory, csv: outputDirectory.appendingPathComponent("frames.csv"),
-               summary: outputDirectory.appendingPathComponent("summary.txt"),
-               index: outputDirectory.appendingPathComponent("index.html"), keyFramePNGs: [], samplePNGs: [], keyFrames: [])
+        try prepareDirectory(outputDirectory)
+        let csvURL = outputDirectory.appendingPathComponent("frames.csv")
+        let summaryURL = outputDirectory.appendingPathComponent("summary.txt")
+        let indexURL = outputDirectory.appendingPathComponent("index.html")
+        try csv(debug).write(to: csvURL, atomically: true, encoding: .utf8)
+        let keyFrames = debug.trace.keyFrames()
+        try (summary(debug, clipName: clipName, keyFrames: keyFrames) + imagesSkippedNote + "\n")
+            .write(to: summaryURL, atomically: true, encoding: .utf8)
+        try indexHTML(clipName: clipName, items: [], debug: debug).write(to: indexURL, atomically: true, encoding: .utf8)
+        return Output(directory: outputDirectory, csv: csvURL, summary: summaryURL, index: indexURL,
+                      keyFramePNGs: [], samplePNGs: [], keyFrames: keyFrames)
+    }
+
+    /// Creates `directory` if needed and removes stale generated keyframe_*.png / sample_*.png files.
+    /// Only plain regular files with generated names are deleted: symlinks (removing the link would be
+    /// fine, but we leave it) and directories are skipped, and nothing is ever recursed into.
+    private static func prepareDirectory(_ directory: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
+        for old in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+        where isGeneratedKeyFrameName(old.lastPathComponent) || isGeneratedSampleName(old.lastPathComponent) {
+            guard let v = try? old.resourceValues(forKeys: keys),
+                  v.isSymbolicLink != true, v.isDirectory != true, v.isRegularFile == true else { continue }
+            try? fm.removeItem(at: old)
+        }
     }
 
     // MARK: - frames.csv
