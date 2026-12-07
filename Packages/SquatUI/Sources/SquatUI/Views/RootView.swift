@@ -57,6 +57,8 @@ public struct RootView: View {
     @State private var historyList: HistoryListModel?
     /// T3.6: "Keep videos in history"; the same instance the view model reads at save time.
     private let historySettings: UserDefaultsHistorySettings
+    /// T4.2: the "Share diagnostics" confirmation is showing.
+    @State private var isConfirmingDiagnostics = false
     /// Loads the person picker's still frames (P9).
     let frameImages: any FrameImageProviding
 
@@ -79,7 +81,8 @@ public struct RootView: View {
             viewModel: AnalysisViewModel(
                 analyzer: LiveVideoAnalyzer(pauseGate: pauseGate), importer: importer,
                 history: historyStore.map { HistoryStoreRecorder(store: $0) }, historySettings: settings,
-                pauseGate: pauseGate),
+                pauseGate: pauseGate,
+                diagnostics: DiagnosticsExport.live(workspaceDirectory: importer.workspaceDirectory)),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder,
             history: historyStore.map { HistoryListModel(store: $0) }, historySettings: settings)
     }
@@ -208,7 +211,9 @@ public struct RootView: View {
                 presentation: ResultsFormatter.present(session), playback: model.playback,
                 topOfKneeOffset: session.analyzerConfiguration.topOfKneeOffset,
                 contentAspect: session.candidates.imageAspectRatio, onChooseAnother: model.reset,
-                onChangePerson: model.canChangePerson ? { model.changePerson() } : nil)
+                onChangePerson: model.canChangePerson ? { model.changePerson() } : nil,
+                onShareDiagnostics: model.canShareDiagnostics ? { isConfirmingDiagnostics = true } : nil)
+            .modifier(DiagnosticsShareFlow(model: model, isConfirming: $isConfirmingDiagnostics))
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:

@@ -127,6 +127,41 @@ public enum Copy {
     /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
     public static let showInVideo = "Show in video"
 
+    // History detail (M6, T3.5).
+    /// Bottom action of a saved result: back to the history list.
+    public static let historyDone = "Done"
+    /// Shown in place of the player when the entry was saved without its video (D3); the results stay.
+    public static let videoNotKept = "Video not kept"
+    /// Shown under the summary when the saved entry was measured by an older version (D4) and re-measured on open.
+    public static let remeasuredNote =
+        "These results were re-measured with the current version of the app, so they may differ from what you saw before."
+    /// While a saved result is being re-measured from its stored keypoints.
+    public static let historyOpening = "Opening saved result..."
+    /// The saved result could not be read (missing or damaged files).
+    public static let historyOpenFailed = "This saved result couldn't be opened."
+    /// Toolbar button and confirmation action on a saved result.
+    public static let historyDeleteResult = "Delete result"
+    public static let historyDeleteConfirmTitle = "Delete this result?"
+    public static let historyDeleteConfirmMessage = "The saved result and its video, if kept, are removed from this device."
+    public static let historyCancel = "Cancel"
+    /// A delete from the detail screen failed; the result stays open.
+    public static let historyDeleteFailed = "Couldn't delete this result. Try again."
+    public static let historyOK = "OK"
+
+    // Share diagnostics (M6, T4.2, D9).
+    /// Results footer button that opens the confirmation sheet.
+    public static let diagnosticsShareButton = "Share diagnostics"
+    public static let diagnosticsConfirmTitle = "Share diagnostics?"
+    /// Must say: body keypoints only, no video, no file paths.
+    public static let diagnosticsConfirmMessage =
+        "The file holds the body keypoints the app measured, its settings and version numbers. No video, no pictures, no file paths and no names. Share it only with someone helping you check a result."
+    /// Confirmation action that writes the file and opens the share sheet.
+    public static let diagnosticsConfirmShare = "Share"
+    public static let diagnosticsCancel = "Cancel"
+    /// Writing the file failed.
+    public static let diagnosticsFailed = "Couldn't prepare the diagnostics file. Try again."
+    public static let diagnosticsOK = "OK"
+
     // Person picker (Milestone 5, P6).
     /// Shown on results when the user chose who to analyze (any choice other than automatic).
     public static let manualChoiceNote = "You chose who to analyze."
@@ -312,7 +347,6 @@ public enum Copy {
     public static let historyActionFailed = "Couldn't delete. Please try again."
     public static let keepVideosToggle = "Keep videos in history"
     public static let keepVideosFootnote = "Off: only results are saved. On: new sets also keep their video, which uses more storage."
-    public static let videoNotKept = "Video not kept"
     /// "N reps: a depth met, b above parallel, c couldn't tell." ("1 rep" when singular).
     public static func historyRepSummary(total: Int, passed: Int, failed: Int, uncertain: Int) -> String {
         summary(total: total, passed: passed, failed: failed, uncertain: uncertain)
