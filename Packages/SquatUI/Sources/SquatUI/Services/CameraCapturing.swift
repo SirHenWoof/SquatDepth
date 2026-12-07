@@ -30,6 +30,10 @@ public enum CaptureTimeouts {
     /// of clock time after countdown(0), the model gives the writer up (`cancelRecording(at:)`, discard,
     /// `.failed(.writerFailed)`).
     public static let writerStart: TimeInterval = 5
+    /// Finishing watchdog (T4.5): in the foreground, no writer event this many seconds after `.finishing` began
+    /// -> cancel the writer, discard the clip, `.failed(.writerFailed)`.
+    /// TODO(engineer): must be 15 (stub value so the tests compile and fail).
+    public static let writerFinish: TimeInterval = 0
 }
 
 /// What the capture controller reports. Writer events carry the writer's destination URL, so the model can tell
