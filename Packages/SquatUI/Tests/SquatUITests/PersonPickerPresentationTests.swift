@@ -14,15 +14,15 @@ import Testing
 //      - `accessibilityLabel = Copy.personAccessibilityLabel(number, position:)`;
 //      - `colorIndex = number - 1` (distinct, 0..<maxPickableTracks).
 //    Fewer than 2 pickable -> `people == []` and `frame == nil` (nothing to choose).
-//  * `frame == session.selection.pickerFrame(for: pickable, in: session.candidates)` (P1).
+//  * (`frame` / `frameTime` / `isInSharedFrame` were removed in picker cards T5: see `Person.card`, `fullFrame(for:)`.)
 //  * `showsNoneOfThese` is ALWAYS true (dismissing always lands on results); `returnsToResults` is passed through.
 //  * Position (chosen and pinned): RELATIVE order, not absolute image thirds. count < 2 or index out of range ->
 //    nil; first -> .left; last -> .right; any other -> .centre. Reason: two people standing in the same third
 //    would otherwise both read "on the left"; relative order always matches the left-to-right numbering and has
 //    no threshold to flicker across.
-//  * Copy: "Change person", "Who's lifting?", "Tap the person to analyze.", "Person N",
+//  * Copy: "Change person", "Who's lifting?", "Tap a person to analyze.", "Person N",
 //    "Person N, on the left" / "in the centre" / "on the right" (nil position -> "Person N"), "None of these",
-//    "Couldn't load a frame from the video. Choose from the list.", rechoosing label == `Copy.analyzing`.
+//    rechoosing label == `Copy.analyzing`.
 // FAILING FIRST: the stub builds no people, no frame, `showsNoneOfThese == false`, `position == nil`, empty Copy.
 
 @Suite("PersonPickerPresentation")
@@ -94,63 +94,19 @@ struct PersonPickerPresentationTests {
         #expect(p.people.allSatisfy { (0..<SubjectSelection.maxPickableTracks).contains($0.colorIndex) })
     }
 
-    @Test func noChoiceMeansNoPeopleAndNoFrame() throws {
+    @Test func noChoiceMeansNoPeople() throws {
         for s in [Fixtures.session(status: .ambiguous), SyntheticScene.session(SyntheticScene.candidates([lifter(cx: 0.5)]))] {
             try #require(s.selection.pickableTracks().count < 2, "setup")
             let p = PersonPickerPresentation(session: s, returnsToResults: false)
             #expect(p.people.isEmpty)
-            #expect(p.frame == nil)
             #expect(p.showsNoneOfThese, "the user can always leave the picker")
         }
     }
 
-    // MARK: Frame
-
-    @Test func frameIsTheP1PickerFrame() throws {
-        let s = PersonScenes.session(PersonScenes.ambiguousCandidates, url: URL(fileURLWithPath: "/fake/imports/a.mov"))
-        let pickable = s.selection.pickableTracks()
-        let expected = try #require(s.selection.pickerFrame(for: pickable, in: s.candidates), "setup")
-        let p = PersonPickerPresentation(session: s, returnsToResults: false)
-        #expect(p.frame == expected)
-        #expect(p.frame?.present == pickable, "both lifters are in view the whole clip")
-        #expect(p.frame?.missing.isEmpty == true)
-    }
-
-    @Test func aPersonMissingFromThePickerFrameKeepsTheirOwnFrame() throws {
-        // The left lifter leaves at 55% of the clip; the right one only arrives at 60%. No frame shows both at once,
-        // so one of them is listed as missing with a frame of their own.
-        var a = lifter(cx: 0.25, depths: [0.4, 0.4, 0.4])
-        var b = lifter(cx: 0.75, depths: [0.4, 0.4, 0.4])
-        let total = a.totalDuration
-        a.absent = [(total * 0.55)...(total + 1)]
-        b.absent = [0...(total * 0.6)]
-        let (s, pickable) = try scene([a, b], expecting: 2)
-        let expected = try #require(s.selection.pickerFrame(for: pickable, in: s.candidates))
-        try #require(expected.missing.count == 1, "setup: one person not in the shown frame; got \(expected)")
-        let p = PersonPickerPresentation(session: s, returnsToResults: false)
-        #expect(p.frame == expected)
-        #expect(p.people.map(\.id) == pickable, "a missing person is still offered")
-    }
-
-    // MARK: Frame times (reviewer follow-up)
+    // MARK: Player times
 
     /// Non-zero on purpose: a time computed without the offset is off by exactly this much.
     static let offset: TimeInterval = 2.5
-
-    /// The scene where nobody shares a frame with the other person, with a non-zero `originalStartTime`.
-    func splitScene(sourceLocation: SourceLocation = #_sourceLocation) throws -> (AnalysisSession, PickerFrame) {
-        var a = lifter(cx: 0.25, depths: [0.4, 0.4, 0.4])
-        var b = lifter(cx: 0.75, depths: [0.4, 0.4, 0.4])
-        let total = a.totalDuration
-        a.absent = [(total * 0.55)...(total + 1)]
-        b.absent = [0...(total * 0.6)]
-        let (s, pickable) = try scene([a, b], expecting: 2, originalStart: Self.offset, sourceLocation: sourceLocation)
-        try #require(s.candidates.originalStartTime == Self.offset, "setup: offset applied", sourceLocation: sourceLocation)
-        let frame = try #require(s.selection.pickerFrame(for: pickable, in: s.candidates), sourceLocation: sourceLocation)
-        try #require(frame.present.count == 1 && frame.missing.count == 1, "setup: one present, one missing; got \(frame)",
-                     sourceLocation: sourceLocation)
-        return (s, frame)
-    }
 
     @Test(arguments: [0.0, 2.5, -0.5])
     func playerTimeIsCandidateTimePlusOriginalStart(offset: TimeInterval) {
@@ -170,65 +126,6 @@ struct PersonPickerPresentationTests {
         }
         let empty = CandidateSet(times: [], candidates: [], imageAspectRatio: 0.5625, originalStartTime: 0)
         #expect(PersonPickerPresentation.playerTime(frameIndex: 0, in: empty) == nil)
-    }
-
-    @Test func sharedFrameTimeIncludesTheOriginalStartOffset() throws {
-        let (s, frame) = try splitScene()
-        let p = PersonPickerPresentation(session: s, returnsToResults: false)
-        let want = s.candidates.times[frame.frameIndex] + Self.offset
-        #expect(p.frameTime == want, "got \(String(describing: p.frameTime)); without the offset it would be \(want - Self.offset)")
-    }
-
-    @Test func presentPeopleGetTheSharedTimeAndMissingPeopleTheirOwn() throws {
-        let (s, frame) = try splitScene()
-        let p = PersonPickerPresentation(session: s, returnsToResults: false)
-        try #require(p.people.count == 2)
-        let shared = s.candidates.times[frame.frameIndex] + Self.offset
-        for person in p.people {
-            if frame.present.contains(person.id) {
-                #expect(person.isInSharedFrame, "Person \(person.number) is in the shared frame")
-                #expect(person.frameTime == shared, "Person \(person.number)")
-            } else {
-                let own = try #require(frame.missing[person.id], "setup: missing person has a frame")
-                #expect(!person.isInSharedFrame, "Person \(person.number) is not in the shared frame")
-                #expect(person.frameTime == s.candidates.times[own] + Self.offset, "Person \(person.number): own frame time")
-                #expect(person.frameTime != shared)
-            }
-        }
-        #expect(p.people.filter(\.isInSharedFrame).map(\.id) == frame.present)
-    }
-
-    @Test func everyoneInTheSharedFrameWhenAllAreInView() throws {
-        let (s, _) = try scene([lifter(cx: 0.2), lifter(cx: 0.5), lifter(cx: 0.8)], expecting: 3, originalStart: Self.offset)
-        let frame = try #require(s.selection.pickerFrame(for: s.selection.pickableTracks(), in: s.candidates))
-        try #require(frame.missing.isEmpty, "setup: all three in view")
-        let p = PersonPickerPresentation(session: s, returnsToResults: true)
-        let shared = s.candidates.times[frame.frameIndex] + Self.offset
-        #expect(p.frameTime == shared)
-        #expect(p.people.count == 3)
-        #expect(p.people.allSatisfy { $0.isInSharedFrame && $0.frameTime == shared })
-    }
-
-    @Test func frameIndexOutsideTheCandidateTimesGivesNilTimes() throws {
-        // A malformed session: the tracks index frames the candidate set no longer has.
-        let (full, _) = try splitScene()
-        var s = full
-        s.candidates = CandidateSet(
-            times: [], candidates: [], imageAspectRatio: full.candidates.imageAspectRatio, originalStartTime: Self.offset)
-        let frame = try #require(s.selection.pickerFrame(for: s.selection.pickableTracks(), in: s.candidates))
-        try #require(frame.missing.count == 1, "setup: one missing person; got \(frame)")
-        let p = PersonPickerPresentation(session: s, returnsToResults: false)  // must not trap
-        #expect(p.frame == frame)
-        #expect(p.frameTime == nil)
-        #expect(p.people.count == 2)
-        #expect(p.people.allSatisfy { $0.frameTime == nil })
-        #expect(p.people.filter(\.isInSharedFrame).map(\.id) == frame.present, "membership still follows the frame")
-    }
-
-    @Test func noFrameMeansNoTimes() {
-        let p = PersonPickerPresentation(session: Fixtures.session(status: .ambiguous), returnsToResults: false)
-        #expect(p.frame == nil)
-        #expect(p.frameTime == nil)
     }
 
     // MARK: Cards (picker cards, T4)
@@ -349,7 +246,7 @@ struct PersonPickerPresentationTests {
         #expect(fromRun.showsNoneOfThese && fromResults.showsNoneOfThese)
         #expect(!fromRun.returnsToResults)
         #expect(fromResults.returnsToResults)
-        #expect(fromRun.people == fromResults.people && fromRun.frame == fromResults.frame)
+        #expect(fromRun.people == fromResults.people)
     }
 
     // MARK: Position rule
@@ -370,9 +267,8 @@ struct PersonPickerCopyTests {
     @Test func fixedStrings() {
         #expect(Copy.changePersonButton == "Change person")
         #expect(Copy.personPickerTitle == "Who's lifting?")
-        #expect(Copy.personPickerInstructions == "Tap the person to analyze.")
+        #expect(Copy.personPickerInstructions == "Tap a person to analyze.")  // picker cards T5
         #expect(Copy.noneOfTheseButton == "None of these")
-        #expect(Copy.pickerImageUnavailable == "Couldn't load a frame from the video. Choose from the list.")
         #expect(Copy.manualChoiceNote == "You chose who to analyze.")
         // Deviation from the brief's "Analyzing…" (ellipsis character): the app already says "Analyzing..." with
         // three dots, and the re-run should read the same.
@@ -382,7 +278,7 @@ struct PersonPickerCopyTests {
     @Test func everyNewStringIsNonEmptyAndLivesInCopy() {
         let fixed = [
             Copy.changePersonButton, Copy.personPickerTitle, Copy.personPickerInstructions, Copy.noneOfTheseButton,
-            Copy.pickerImageUnavailable, Copy.rechoosingLabel, Copy.manualChoiceNote, Copy.ambiguousBanner,
+            Copy.rechoosingLabel, Copy.manualChoiceNote, Copy.ambiguousBanner,
             Copy.ambiguousBannerNoChoice,
         ]
         for s in fixed {

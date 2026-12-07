@@ -7,7 +7,7 @@ import Testing
 // AVAssetImageGenerator in parallel only add noise on a loaded machine.
 //
 // Time convention pinned here: `image(at:in:)` takes a PLAYER time (asset timeline) and uses it AS GIVEN.
-// `PersonPickerPresentation.frameTime` / `Person.frameTime` already add `candidates.originalStartTime`, so the
+// `PersonPickerPresentation.Card.time` / `FullFrame.time` already add `candidates.originalStartTime`, so the
 // provider must not add it (or any other offset) again.
 
 @Suite("LiveFrameImageProvider", .serialized, .timeLimit(.minutes(2)))

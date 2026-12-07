@@ -8,12 +8,11 @@ import Testing
 // Milestone 5, task P8: `PersonPickerLayout` (pure) - tappable person outlines over the picker frame.
 //
 // CONTRACT
-//  * `PersonPickerLayout(presentation:selection:viewSize:contentAspect:)`; `contentAspect` is the picker image's
-//    width / height. `videoRect == OverlayGeometry.videoRect(contentAspect:in: viewSize)`.
-//  * `entries`: one per `presentation.people` element (in that order) whose id is in `presentation.frame.present`,
-//    whose track exists in `selection` (`track(id:)`) and has a finite box at `frame.frameIndex`. No frame, no
-//    video rect, a person missing from the shared frame, an unknown track, a missing box or a non-finite box ->
-//    no entry (never a crash).
+//  * `PersonPickerLayout(people:frameIndex:selection:viewSize:contentAspect:)`; `contentAspect` is the picker
+//    image's width / height. (The old `init(presentation:...)` wrapper is gone, picker cards T5.) `videoRect == OverlayGeometry.videoRect(contentAspect:in: viewSize)`.
+//  * `entries`: one per `people` element (in that order) whose track exists in `selection` (`track(id:)`) and has a
+//    finite box at `frameIndex`. No video rect, an unknown track, a missing box or a non-finite box -> no entry
+//    (never a crash).
 //      - `id`, `number`, `colorIndex` copied from the presentation person.
 //      - `outline`: `TrackBox.person` at the picker frame, padded `padFraction` (6%) of its width on the left and
 //        right and 6% of its height top and bottom, plus `headroomFraction` (12%) of its height extra on top;
@@ -50,7 +49,6 @@ private enum PickerLayoutScene {
         var box: NormalizedBox?
         /// Hip midpoint at the picker frame (both hips at this point); nil -> a nose-only detection (no anchor).
         var hip: (x: Double, y: Double)?
-        var present = true
         var number: Int? = nil
         var colorIndex: Int? = nil
     }
@@ -89,18 +87,15 @@ private enum PickerLayoutScene {
             let n = s.number ?? i + 1
             return PersonPickerPresentation.Person(
                 id: s.id, number: n, label: Copy.personLabel(n), accessibilityLabel: Copy.personLabel(n),
-                position: nil, colorIndex: s.colorIndex ?? i, frameTime: 0, isInSharedFrame: s.present)
+                position: nil, colorIndex: s.colorIndex ?? i)
         }
-        p.frame = PickerFrame(
-            frameIndex: pickerFrame, present: specs.filter(\.present).map(\.id),
-            missing: Dictionary(uniqueKeysWithValues: specs.filter { !$0.present }.map { ($0.id, 0) }))
         return p
     }
 
     static func layout(_ specs: [Spec], view: CGSize, aspect: Double) -> PersonPickerLayout {
         PersonPickerLayout(
-            presentation: presentation(specs), selection: selection(specs, aspect: aspect), viewSize: view,
-            contentAspect: aspect)
+            people: presentation(specs).people, frameIndex: pickerFrame, selection: selection(specs, aspect: aspect),
+            viewSize: view, contentAspect: aspect)
     }
 }
 
@@ -199,15 +194,15 @@ struct PersonPickerLayoutOutlineTests {
 
 @Suite("PersonPickerLayout: entries")
 struct PersonPickerLayoutEntryTests {
-    @Test func numberAndColourComeFromThePresentationAndMissingPeopleHaveNoEntry() {
+    @Test func numberAndColourComeFromThePresentationAndBoxlessPeopleHaveNoEntry() {
         let l = PickerLayoutScene.layout(
             [
                 Spec(id: 11, box: NormalizedBox(minX: 0.05, minY: 0.2, maxX: 0.2, maxY: 0.7), hip: (0.12, 0.45)),
-                Spec(id: 12, box: NormalizedBox(minX: 0.4, minY: 0.2, maxX: 0.55, maxY: 0.7), hip: (0.47, 0.45), present: false),
+                Spec(id: 12, box: nil, hip: (0.47, 0.45)),
                 Spec(id: 13, box: NormalizedBox(minX: 0.7, minY: 0.2, maxX: 0.85, maxY: 0.7), hip: (0.77, 0.45)),
             ],
             view: CGSize(width: 800, height: 450), aspect: 16.0 / 9.0)
-        #expect(l.entries.map(\.id) == [11, 13], "the person missing from the shared frame is list-only")
+        #expect(l.entries.map(\.id) == [11, 13], "the person without a box at the frame has no entry")
         #expect(l.entries.map(\.number) == [1, 3])
         #expect(l.entries.map(\.colorIndex) == [0, 2])
     }
@@ -233,10 +228,10 @@ struct PersonPickerLayoutEntryTests {
         #expect(l.entries.map(\.id) == [2], "no box at the picker frame -> no entry")
 
         // Presentation names a track the selection does not have.
-        var p = PickerLayoutScene.presentation(specs + [Spec(id: 99, box: standardBox, hip: (0.5, 0.45))])
-        p.frame?.present = [1, 2, 99]
+        let p = PickerLayoutScene.presentation(specs + [Spec(id: 99, box: standardBox, hip: (0.5, 0.45))])
         let l2 = PersonPickerLayout(
-            presentation: p, selection: PickerLayoutScene.selection(specs, aspect: 1),
+            people: p.people, frameIndex: PickerLayoutScene.pickerFrame,
+            selection: PickerLayoutScene.selection(specs, aspect: 1),
             viewSize: CGSize(width: 400, height: 400), contentAspect: 1)
         #expect(l2.entries.map(\.id) == [2])
     }
@@ -260,15 +255,13 @@ struct PersonPickerLayoutEntryTests {
         }
     }
 
-    @Test func noFrameOrUnusableGeometryGivesNoEntries() {
+    @Test func unusableGeometryGivesNoEntries() {
         let specs = [Spec(id: 1, box: standardBox, hip: (0.5, 0.45))]
-        var p = PickerLayoutScene.presentation(specs)
-        p.frame = nil
         let sel = PickerLayoutScene.selection(specs, aspect: 1)
-        #expect(PersonPickerLayout(presentation: p, selection: sel, viewSize: CGSize(width: 400, height: 400), contentAspect: 1).entries.isEmpty)
         for (size, aspect) in [(CGSize.zero, 1.0), (CGSize(width: 400, height: 400), 0), (CGSize(width: 400, height: 400), .nan)] {
             let l = PersonPickerLayout(
-                presentation: PickerLayoutScene.presentation(specs), selection: sel, viewSize: size, contentAspect: aspect)
+                people: PickerLayoutScene.presentation(specs).people, frameIndex: PickerLayoutScene.pickerFrame,
+                selection: sel, viewSize: size, contentAspect: aspect)
             #expect(l.entries.isEmpty)
             #expect(l.videoRect == nil)
             #expect(l.hitTest(CGPoint(x: 200, y: 200)) == nil)
@@ -284,9 +277,14 @@ struct PersonPickerLayoutEntryTests {
     @Test func realTwoPersonSessionLaysOutBothLeftToRightInsideTheVideoRect() throws {
         let s = PersonScenes.session(PersonScenes.ambiguousCandidates, url: URL(fileURLWithPath: "/fake/imports/a.mov"))
         let p = PersonPickerPresentation(session: s, returnsToResults: false)
-        try #require(p.people.count == 2 && p.frame?.present.count == 2, "setup")
+        try #require(p.people.count == 2, "setup")
+        let focus = try #require(p.people.first?.id)
+        let ff = try #require(p.fullFrame(for: focus), "setup: both lifters share the card frame")
+        try #require(ff.people.count == 2, "setup")
         let view = CGSize(width: 390, height: 844)
-        let l = PersonPickerLayout(presentation: p, selection: s.selection, viewSize: view, contentAspect: s.candidates.imageAspectRatio)
+        let l = PersonPickerLayout(
+            people: ff.people, frameIndex: ff.frameIndex, selection: s.selection, viewSize: view,
+            contentAspect: s.candidates.imageAspectRatio)
         let vr = try #require(OverlayGeometry.videoRect(contentAspect: s.candidates.imageAspectRatio, in: view))
         #expect(close(l.videoRect, vr))
         #expect(l.entries.map(\.id) == p.people.map(\.id))
@@ -407,7 +405,7 @@ struct PersonPickerLayoutDeterminismTests {
         #expect(a == b)
         // Track order inside the selection must not matter.
         let reversed = PersonPickerLayout(
-            presentation: PickerLayoutScene.presentation(specs),
+            people: PickerLayoutScene.presentation(specs).people, frameIndex: PickerLayoutScene.pickerFrame,
             selection: PickerLayoutScene.selection(specs.reversed(), aspect: 16.0 / 9.0),
             viewSize: view, contentAspect: 16.0 / 9.0)
         #expect(reversed == a)
@@ -426,7 +424,7 @@ struct PersonPickerLayoutDeterminismTests {
 // Picker cards, T3: `init(people:frameIndex:selection:viewSize:contentAspect:)`.
 //  * Outlines every given person whose track exists in `selection` and has a finite, usable box at `frameIndex`
 //    (no `present` filter: the people array is the caller's choice). Same maths, order, videoRect and hitTest as
-//    the old init at that frame. A person with no box (or no track) at `frameIndex` gets no entry.
+//    the former presentation init. A person with no box (or no track) at `frameIndex` gets no entry.
 @Suite("PersonPickerLayout: any frame (people:frameIndex:)")
 struct PersonPickerLayoutAnyFrameTests {
     private let view = CGSize(width: 390, height: 844)
@@ -436,29 +434,17 @@ struct PersonPickerLayoutAnyFrameTests {
         Spec(id: 2, box: NormalizedBox(minX: 0.4, minY: 0.15, maxX: 0.7, maxY: 0.75), hip: (0.57, 0.42)),
     ]
 
-    @Test func equalsTheOldInitAtTheSameFrame() {
-        let old = PickerLayoutScene.layout(specs, view: view, aspect: aspect)
-        let new = PersonPickerLayout(
-            people: PickerLayoutScene.presentation(specs).people, frameIndex: PickerLayoutScene.pickerFrame,
-            selection: PickerLayoutScene.selection(specs, aspect: aspect), viewSize: view, contentAspect: aspect)
-        #expect(old.entries.count == 2)
-        #expect(new == old)
-    }
-
-    @Test func hitTestMatchesTheOldInit() {
-        let old = PickerLayoutScene.layout(specs, view: view, aspect: aspect)
-        let new = PersonPickerLayout(
-            people: PickerLayoutScene.presentation(specs).people, frameIndex: PickerLayoutScene.pickerFrame,
-            selection: PickerLayoutScene.selection(specs, aspect: aspect), viewSize: view, contentAspect: aspect)
+    @Test func hitTestFindsBothPeopleAtTheirAnchors() {
+        let layout = PickerLayoutScene.layout(specs, view: view, aspect: aspect)
+        #expect(layout.entries.count == 2)
         var seen = Set<TrackID>()
         for x in stride(from: 0.0, through: 390.0, by: 13) {
             for y in stride(from: 300.0, through: 550.0, by: 11) {
-                let p = CGPoint(x: x, y: y)
-                #expect(new.hitTest(p) == old.hitTest(p))
-                if let id = new.hitTest(p) { seen.insert(id) }
+                if let id = layout.hitTest(CGPoint(x: x, y: y)) { seen.insert(id) }
             }
         }
         #expect(seen == [1, 2], "the grid touches both people")
+        for e in layout.entries { #expect(layout.hitTest(e.anchor) == e.id) }
     }
 
     @Test func personWithoutABoxAtTheFrameGetsNoEntry() {
@@ -488,9 +474,9 @@ struct PersonPickerLayoutAnyFrameTests {
         #expect(l1.entries[0].outline.minX > 100)
     }
 
-    @Test func personNotMarkedPresentStillGetsAnEntryWhenTheyHaveABox() {
-        // The new init has no `present` filter; the old one skips this person.
-        let s = [Spec(id: 1, box: NormalizedBox(minX: 0.2, minY: 0.2, maxX: 0.5, maxY: 0.7), hip: (0.33, 0.45), present: false)]
+    @Test func everyGivenPersonWithABoxGetsAnEntry() {
+        // No `present` filter: the people array is the caller's choice.
+        let s = [Spec(id: 1, box: NormalizedBox(minX: 0.2, minY: 0.2, maxX: 0.5, maxY: 0.7), hip: (0.33, 0.45))]
         let layout = PersonPickerLayout(
             people: PickerLayoutScene.presentation(s).people, frameIndex: PickerLayoutScene.pickerFrame,
             selection: PickerLayoutScene.selection(s, aspect: aspect), viewSize: view, contentAspect: aspect)

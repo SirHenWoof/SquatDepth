@@ -177,13 +177,18 @@ public enum Copy {
     public static let manualChoiceNote = "You chose who to analyze."
     public static let changePersonButton = "Change person"
     public static let personPickerTitle = "Who's lifting?"
-    public static let personPickerInstructions = "Tap the person to analyze."
+    public static let personPickerInstructions = "Tap a person to analyze."
     public static let noneOfTheseButton = "None of these"
-    public static let pickerImageUnavailable = "Couldn't load a frame from the video. Choose from the list."
     /// Re-running on a chosen person reads the same as the first run.
     public static let rechoosingLabel = analyzing
-    /// Accessibility hint on a picker list button for a person who is not in the shared picture (P9).
-    public static let personNotInPictureHint = "Not in this picture."
+    // Picker cards (T5): one card per person, each at their own moment; "See full frame" shows the whole picture.
+    public static let seeFullFrameButton = "See full frame"
+    public static let backToPeopleButton = "Back to people"
+    public static let fullFrameInstructions = "Tap a person in the picture, or choose below."
+    /// On a card whose picture could not be loaded (the card is still choosable).
+    public static let cardUnavailable = "Picture unavailable"
+    /// VoiceOver hint on a person card (the named action "See full frame" is listed by VoiceOver itself).
+    public static let personCardAccessibilityHint = "Analyzes this person's squats."
     // Live framing guide (Milestone 5, C10). Advice only (D4): nothing here may imply recording is blocked.
     // Titles are short headlines readable at about 3 m; details are one short sentence of advice.
     public static let framingWaitingTitle = "Getting ready..."
