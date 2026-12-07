@@ -220,7 +220,8 @@ public enum PosePipeline {
         processor: VideoProcessor = VideoProcessor(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
-        stageTiming: StageTimingHandler? = nil
+        stageTiming: StageTimingHandler? = nil,
+        pauseGate: PauseGate? = nil  // TODO(engineer): await before each source call; currently ignored
     ) async throws -> CandidateSet {
         let opening = ContinuousClock.now
         let source: CandidateSource
