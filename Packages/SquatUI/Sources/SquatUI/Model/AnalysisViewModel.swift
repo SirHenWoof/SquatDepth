@@ -63,8 +63,12 @@ public final class AnalysisViewModel {
     /// Test seam: inject the playback model (with a fake player / build closure) and the re-analysis closure.
     init(
         analyzer: any VideoAnalyzing, importer: any VideoImporting, playback: PlaybackModel,
-        reanalyze: @escaping @Sendable (AnalysisSession, SubjectChoice) -> PipelineReport = AnalysisViewModel.reanalyze
+        reanalyze: @escaping @Sendable (AnalysisSession, SubjectChoice) -> PipelineReport = AnalysisViewModel.reanalyze,
+        history: (any HistoryRecording)? = nil, historySettings: any HistorySettings = KeepVideosOff(),
+        thumbnails: any FrameImageProviding = LiveFrameImageProvider()
     ) {
+        // TODO(engineer): store history/historySettings/thumbnails; auto-save on .finished, updateChoice on re-pick,
+        // saves tracked in `tasks` so waitForInFlightWork covers them.
         self.analyzer = analyzer
         self.importer = importer
         self.playback = playback
