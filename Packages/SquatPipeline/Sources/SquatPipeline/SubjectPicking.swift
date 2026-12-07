@@ -4,7 +4,6 @@ import SquatCore
 // Pure person-picker logic (milestone 5, P1). No Vision / CoreVideo imports.
 // Contract: Tests/SquatPipelineTests/SubjectPickingTests.swift.
 
-/// The single frame the person picker shows, plus where to find anyone not in it.
 /// Why the picker frame was chosen (T4.3). Shown in the debug summary.
 public enum PickerFrameBasis: Sendable, Equatable {
     /// Today's rule only: most pickable people present, then box height, then clip midpoint.
@@ -14,6 +13,7 @@ public enum PickerFrameBasis: Sendable, Equatable {
     case strongestRep(track: TrackID, window: ClosedRange<Int>)
 }
 
+/// The single frame the person picker shows, plus where to find anyone not in it.
 public struct PickerFrame: Sendable, Equatable {
     /// Why this frame was chosen. `.strongestRep` when it lies inside the strongest squatter's deepest rep.
     public var basis: PickerFrameBasis = .mostPeople
@@ -229,10 +229,12 @@ extension SubjectSelection {
         return (frames[start]...frames[end], frames[lo])
     }
 
-    /// Same as `pickerFrame(for:clipFrameCount: candidates.candidates.count)`; the preferred call, because the
-    /// clip length then comes from the same index space as the track frame indices and cannot be passed wrong.
-    public func pickerFrame(for pickable: [TrackID], in candidates: CandidateSet) -> PickerFrame? {
-        pickerFrame(for: pickable, clipFrameCount: candidates.candidates.count)
+    /// Same as `pickerFrame(for:clipFrameCount: candidates.candidates.count, config:)`; the preferred call,
+    /// because the clip length then comes from the same index space as the track frame indices and cannot be
+    /// passed wrong. Pass the same `config` as to `pickableTracks(config:)` so the strongest-squatter gate
+    /// uses the same `minSquatMotion` as the pickable rule.
+    public func pickerFrame(for pickable: [TrackID], in candidates: CandidateSet, config: Config = Config()) -> PickerFrame? {
+        pickerFrame(for: pickable, clipFrameCount: candidates.candidates.count, config: config)
     }
 
     /// The first track in `tracks` with this id, or nil for an unknown id.

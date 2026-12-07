@@ -692,6 +692,23 @@ struct SubjectPickingTests {
         #expect(window.lowerBound >= 40 && window.upperBound <= 80)
     }
 
+    @Test func configMinSquatMotionGatesTheRepPreferenceViaCandidates() throws {
+        // Strongest squatMotion is 1.0: it passes the default gate (0.25) but not a raised one (1.5).
+        let sel = Self.selection(
+            [Self.flat(0, x: 0.2), Self.movingTrack(1, x: 0.7, hipY: Self.dips([(40, 80, 0.25)]))],
+            Self.scores([0: 0.1, 1: 1.0]))
+        let set = Self.candidateSet(candidateCount: 200, timesCount: 200)
+        var strict = SubjectSelection.Config()
+        strict.minSquatMotion = 1.5
+        let gated = try #require(sel.pickerFrame(for: [0, 1], in: set, config: strict))
+        #expect(gated.basis == .mostPeople)
+        #expect(gated.frameIndex == 99, "today's rule: nearest the midpoint, lower index on the tie")
+        #expect(gated == sel.pickerFrame(for: [0, 1], clipFrameCount: 200, config: strict))
+        let preferred = try #require(sel.pickerFrame(for: [0, 1], in: set))
+        if case let .strongestRep(track, _) = preferred.basis { #expect(track == 1) } else { Issue.record("basis \(preferred.basis)") }
+        #expect((41...79).contains(preferred.frameIndex), "frame \(preferred.frameIndex)")
+    }
+
     @Test func deepestOfSeveralRepsIsUsed() throws {
         // Rep 1 (20...60, shallow) and rep 2 (120...160, deep, lowest 140); midpoint 99.5 is in neither.
         let sel = Self.selection(
