@@ -78,7 +78,9 @@ struct ImportView: View {
                 .accessibilityLabel(recordSetLabel)
                 .accessibilityHint(recordSetHint)
             }
-            PhotosPicker(selection: $photoItem, matching: .videos) {
+            // `.current`: avoid transcoding (original codec, HDR and frame rate; edits are applied). `.automatic`
+            // may hand over an SDR "compatible" copy of an HDR (HLG) clip, so the phone would analyze other pixels.
+            PhotosPicker(selection: $photoItem, matching: .videos, preferredItemEncoding: .current) {
                 Text(Copy.chooseFromPhotos).frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
