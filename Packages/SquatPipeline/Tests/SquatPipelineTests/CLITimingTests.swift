@@ -210,3 +210,104 @@ struct CLITimingTests {
         #expect((t["peakFootprintMB"] as? Double ?? 0) > 0)
     }
 }
+
+// MARK: - CLI: --timing with --track, and rejected combinations
+
+@Suite("squat-cli --timing arguments", .avExclusive)
+struct CLITimingArgumentTests {
+    /// --timing measures one analysis per clip; --debug and --fixtures are rejected before any video work.
+    @Test(arguments: [
+        ["--timing", "--debug", "/nonexistent.mov"],
+        ["--debug", "--timing", "/nonexistent.mov"],
+        ["--timing", "--debug", "--track", "1", "/nonexistent.mov"],
+        ["--timing", "--fixtures"],
+        ["--fixtures", "--timing", "--strict"],
+        ["--json", "--timing", "--fixtures", "/nonexistent-dir"],
+    ])
+    func timingWithDebugOrFixturesIsAUsageError(_ args: [String]) throws {
+        let r = try TimingCLI.run(args)
+        #expect(r.status == 2, "\(args): exit \(r.status), stderr: \(r.stderr)")
+        #expect(r.stderr.contains("--timing"), "\(args): message must mention --timing: \(r.stderr)")
+        #expect(!r.stdout.contains("timing "), "\(args): no timing output: \(r.stdout)")
+    }
+}
+
+@Suite("squat-cli --timing --track (generated clip)", .avExclusive, .serialized, .timeLimit(.minutes(2)))
+struct CLITimingUnknownTrackTests {
+    /// Unknown id: exit 1 before analysis, so no timing lines and no JSON timing object.
+    @Test func unknownTrackPrintsNoTiming() async throws {
+        let video = try await TestVideoWriter.constantFPS(fps: 30, frameCount: 10)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let text = try TimingCLI.run(["--timing", "--track", "0", video.path])
+        #expect(text.status == 1, "exit \(text.status), stderr: \(text.stderr)")
+        #expect(!text.stdout.contains("timing "), "\(text.stdout)")
+        let json = try TimingCLI.run(["--json", "--timing", "--track", "0", video.path])
+        #expect(json.status == 1, "exit \(json.status), stderr: \(json.stderr)")
+        #expect(!json.stdout.contains("\"timing\""), "\(json.stdout)")
+    }
+}
+
+/// The runManualTrack path needs a clip with at least one tracked person (the generated test pattern has
+/// nobody), so it runs on the first local fixture and is skipped without one.
+@Suite("squat-cli --timing --track (local fixture)", .avExclusive, .serialized, .timeLimit(.minutes(5)),
+       .enabled(if: FixturePaths.firstVideo != nil, "no video in Fixtures/videos (local-only)"))
+struct CLITimingTrackFixtureTests {
+    private static let labels = ["open", "decode+convert", "vision", "link/score", "analyze", "total", "frames/s", "peak footprint"]
+
+    private func firstKnownID(_ clip: URL) throws -> Int {
+        let r = try TimingCLI.run(["--track", "999999", clip.path])
+        try #require(r.status == 1, "unknown id must exit 1: \(r.stderr)")
+        let line = try #require(TimingCLI.lines(r.stderr).first { $0.contains("known track ids: ") }, "\(r.stderr)")
+        let tail = try #require(line.components(separatedBy: "known track ids: ").last)
+        return try #require(tail.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.first,
+                            "fixture must have at least one track: \(line)")
+    }
+
+    @Test func timingWithTrackPrintsEightLinesAndOtherwiseMatches() throws {
+        let clip = try #require(FixturePaths.firstVideo)
+        let id = String(try firstKnownID(clip))
+        let plain = try TimingCLI.run(["--track", id, clip.path])
+        let timed = try TimingCLI.run(["--timing", "--track", id, clip.path])
+        try #require(plain.status == 0 && timed.status == 0, "\(plain.stderr)\n\(timed.stderr)")
+        #expect(!plain.stdout.contains("timing "), "no timing text without the flag")
+        let timing = TimingCLI.lines(timed.stdout).filter { $0.hasPrefix("timing ") }
+        #expect(timing.count == 8, "timing lines: \(timing)")
+        for (line, label) in zip(timing, Self.labels) { #expect(line.hasPrefix("timing \(label): "), "\(line)") }
+        #expect(TimingCLI.lines(timed.stdout).contains("choice: track \(id) (manual)"), "\(timed.stdout)")
+        func core(_ s: String) -> [String] {
+            TimingCLI.lines(s).filter { !$0.hasPrefix("timing ") }.map {
+                $0.replacingOccurrences(of: "processed in [0-9.]+s", with: "processed in Xs", options: .regularExpression)
+            }
+        }
+        #expect(core(plain.stdout) == core(timed.stdout))
+        // link/score and analyze come from separate calls on this path; both must be reported, not left at 0 by omission.
+        func value(_ label: String) -> Double? {
+            timing.first { $0.hasPrefix("timing \(label): ") }
+                .flatMap { Double($0.dropFirst("timing \(label): ".count).prefix { $0.isNumber || $0 == "." }) }
+        }
+        for label in ["open", "decode+convert", "vision", "link/score", "analyze", "total"] {
+            #expect(value(label).map { $0.isFinite && $0 >= 0 } == true, "\(label): \(timing)")
+        }
+        #expect((value("vision") ?? 0) > 0 && (value("total") ?? 0) >= (value("vision") ?? .infinity))
+    }
+
+    @Test func jsonWithTrackHasTimingAndChoice() throws {
+        let clip = try #require(FixturePaths.firstVideo)
+        let id = try firstKnownID(clip)
+        let plain = try TimingCLI.run(["--json", "--track", String(id), clip.path])
+        let r = try TimingCLI.run(["--json", "--timing", "--track", String(id), clip.path])
+        try #require(plain.status == 0 && r.status == 0, "\(plain.stderr)\n\(r.stderr)")
+        let plainObj = try #require(try JSONSerialization.jsonObject(with: Data(plain.stdout.utf8)) as? [String: Any])
+        let obj = try #require(try JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any])
+        #expect(plainObj["timing"] == nil && !plain.stdout.contains("timing"))
+        #expect(plainObj["choice"] != nil)
+        #expect(Set(obj.keys) == Set(plainObj.keys).union(["timing"]), "keys: \(obj.keys.sorted())")
+        #expect((obj["choice"] as? [String: Any])?["track"] as? Int == id)
+        let t = try #require(obj["timing"] as? [String: Any])
+        #expect(Set(t.keys) == ["open", "decodeConvert", "vision", "linkScore", "analyze", "total",
+                                "framesPerSecond", "peakFootprintMB"], "keys: \(t.keys.sorted())")
+        #expect(t.values.allSatisfy { ($0 as? Double).map { $0.isFinite && $0 >= 0 } == true })
+        #expect((t["framesPerSecond"] as? Double ?? 0) > 0)
+        #expect((t["peakFootprintMB"] as? Double ?? 0) > 0)
+    }
+}

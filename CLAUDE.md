@@ -46,6 +46,8 @@ swift run --package-path Packages/SquatPipeline squat-cli --debug Fixtures/video
 # Analyze a chosen track (ONE video; not with a directory or --fixtures; ids from --debug/summary.txt; an unknown id exits 1 listing them). Adds `choice: track N (manual)` (JSON "choice": {"track": N}); with --debug the PNGs and frames.csv follow N while the stdout Subject line is labelled (automatic) and the summary table column `auto`
 swift run --package-path Packages/SquatPipeline squat-cli --track N Fixtures/videos/<clip>.mov
 # Add --sample N (1...60) for N evenly spaced skeleton-annotated frames (sample_NNN_fNNNN.png), even with no reps
+# Stage timing (also with --json and/or --track N): appends `timing <stage>: ...` lines (open, decode+convert, vision, link/score, analyze, total, frames/s, peak footprint MB); with --json a `timing` object per clip (open, decodeConvert, vision, linkScore, analyze, total, framesPerSecond, peakFootprintMB). Output is byte-identical without the flag. Rejected with --debug or --fixtures (exit 2). Peak footprint is process-wide, so for a directory it is cumulative (the peak so far)
+swift run --package-path Packages/SquatPipeline squat-cli --timing Fixtures/videos/<clip>.mov
 swift test --package-path Packages/SquatUI   # add --no-parallel when the machine is loaded (timing-based waits)
 # Build the app (no signing)
 xcodebuild build -project SquatDepth.xcodeproj -scheme SquatDepth -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
