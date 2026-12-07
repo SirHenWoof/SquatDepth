@@ -184,6 +184,12 @@ public enum Copy {
     public static let rechoosingLabel = analyzing
     /// Accessibility hint on a picker list button for a person who is not in the shared picture (P9).
     public static let personNotInPictureHint = "Not in this picture."
+    // Picker cards (T5). STUBS: the engineer sets the real wording (see PersonPickerViewTests).
+    public static let seeFullFrameButton = ""
+    public static let backToPeopleButton = ""
+    public static let fullFrameInstructions = ""
+    public static let cardUnavailable = ""
+    public static let personCardAccessibilityHint = ""
     // Live framing guide (Milestone 5, C10). Advice only (D4): nothing here may imply recording is blocked.
     // Titles are short headlines readable at about 3 m; details are one short sentence of advice.
     public static let framingWaitingTitle = "Getting ready..."

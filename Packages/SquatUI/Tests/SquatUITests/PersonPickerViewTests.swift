@@ -6,57 +6,49 @@ import SwiftUI
 import Testing
 @testable import SquatUI
 
-// Milestone 5, task P9: `PersonPickerView`, RootView `.choosingPerson` routing, ResultsView "Change person".
+// Picker cards (T5): `PersonPickerView` as a grid of person cards, an in-view full-frame mode, its Copy and its
+// accessibility. (History: milestone 5 P9 built the single-frame picker; the shared frame, thumbnails and the
+// button list are gone.)
 //
-// CONTRACT (seams on the view; no test runs `.task` / `.onAppear`, so image loading is pinned through the pure
-// static `loadImages` and smoke renders get their images through `initialImages`)
+// CONTRACT (pure seams on the view; no test runs `.task` / `.onAppear`, so image state is passed in through
+// `initialImages` and the full-frame mode through `initialFullFrameFor`; the card loading itself is pinned by
+// PersonCardLoaderTests)
 //  * `PersonPickerView(presentation:selection:contentAspect:videoURL:isRechoosing:frameImages:initialImages:
-//    onChoose:onNoneOfThese:)`. The presentation is built by the caller (RootView) and stored as given; the view
-//    never rebuilds it per render.
-//  * Text: `title == Copy.personPickerTitle`, `instructions == Copy.personPickerInstructions`,
-//    `noneOfTheseLabel == Copy.noneOfTheseButton`, `rechoosingText == Copy.rechoosingLabel`.
-//  * `palette`: >= `SubjectSelection.maxPickableTracks` (6) distinct colours; `color(forIndex:)` is
-//    `palette[i]` in range and wraps (never traps) outside it. Every outline also gets a number badge, so colour
-//    is never the only signal.
-//  * `rows` (the VoiceOver path, exactly one per person, presentation order): id, number, label
-//    (`Copy.personLabel`), accessibilityLabel (`person.accessibilityLabel` = `Copy.personAccessibilityLabel`),
-//    colorIndex, `accessibilityHint == Copy.personNotInPictureHint` iff the person is NOT in the shared frame
-//    (else nil), `isEnabled == !isRechoosing`. Outlines are hidden from accessibility (`.accessibilityHidden(true)`).
-//  * `select(id)`: `onChoose(id)` once, only when not rechoosing and `id` is one of the people.
-//  * `noneOfThese()`: `onNoneOfThese()` once, ALWAYS (also while rechoosing: it drops the re-run);
-//    `isNoneOfTheseEnabled` is always true. `showsRechoosingProgress == isRechoosing`.
-//  * `imageArea(for:)`: `.loading` -> `.loading`, `.loaded` -> `.image`, `.failed` ->
-//    `.unavailable(message: Copy.pickerImageUnavailable)` (the list stays: rows do not depend on the image).
-//  * `thumbnailPeople`: the people not in the shared frame, presentation order.
-//  * `layout(in: size) == PersonPickerLayout(presentation:selection:viewSize: size, contentAspect:)`; a function of
-//    the size, so the view rebuilds it whenever the overlay's size (or the aspect) changes.
-//  * Taps: ONE gesture on the overlay covering the whole image area, in the overlay's own coordinate space.
-//    `tapTarget(at:in:imageState:) == layout(in: size).hitTest(point)` when the image is loaded and not
-//    rechoosing, else nil. NOT clipped to `videoRect` (a 44 pt hit rect can reach into the letterbox).
-//    `handleTap` calls `onChoose(tapTarget)` once when non-nil, else nothing.
-//  * `badgeCenter(labelPoint:badgeSize:in:)`: the badge rect centred there lies inside the bounds (clamped);
-//    a label point well inside keeps its x and moves y by at most the badge height.
-//  * `loadImages(for:videoURL:provider:)`: requests the shared `presentation.frameTime` (when non-nil) and each
-//    person-not-in-the-shared-frame's own `frameTime` (when non-nil), all from `videoURL`. Shared success ->
-//    `.loaded`; shared error or nil time -> `.failed` (no request for a nil time). Thumbnails keyed by track id;
-//    a failed thumbnail is simply absent.
-//  * RootView: `personPicker` is non-nil exactly in `.choosingPerson`, built from the phase's session with
-//    `returnsToResults: returnTo != nil`, the session's video URL and `candidates.imageAspectRatio`, the model's
-//    `isRechoosing` and the injected `FrameImageProviding`; `onChoose` -> `model.choosePerson`, `onNoneOfThese` ->
-//    `model.dismissChoice`. The temporary auto-dismiss placeholder is gone.
-//  * ResultsView: `showsChangePersonButton` iff `presentation.canChangePerson` and an `onChangePerson` action is
-//    given; `changePersonLabel == Copy.changePersonButton`; `choiceNoteText == presentation.choiceNote`.
-// FAILING FIRST: every seam above is a stub.
+//    initialFullFrameFor:onChoose:onNoneOfThese:)`. `initialImages: Images` carries `cards: [TrackID: ImageState]`
+//    (keyed by id because delivery order is not guaranteed; a missing key = still loading) and `fullFrame`.
+//  * Text: `title`, `instructions == Copy.personPickerInstructions`, `noneOfTheseLabel`, `rechoosingText`,
+//    `seeFullFrameLabel == Copy.seeFullFrameButton`, `backToPeopleLabel == Copy.backToPeopleButton`,
+//    `fullFrameInstructionsText == Copy.fullFrameInstructions`, `cardUnavailableText == Copy.cardUnavailable`.
+//  * `cards: [CardItem]`: exactly one per person, presentation order: id, number, label, accessibilityLabel (from
+//    the person), accessibilityHint == `Copy.personCardAccessibilityHint`, colorIndex, `isEnabled == !isRechoosing`,
+//    `accessibilityActions == [.choose, .named(Copy.seeFullFrameButton)]` (the default action is choose).
+//  * `perform(_:for:)`: `.choose` -> `select(id)`; `.named(Copy.seeFullFrameButton)` -> returns the new full-frame
+//    focus (`openedFullFrame`), else nil; nothing while rechoosing.
+//  * `select(id)`: `onChoose(id)` once, not while rechoosing, not for an unknown id. A failed card is selectable.
+//  * `cardArea(for: id)`: `.loading` (also with no entry) / `.image` / `.unavailable(label: Copy.cardUnavailable)`,
+//    independent per id.
+//  * Full-frame mode (the view's `@State fullFrameFor`; pure transitions here): `canOpenFullFrame(for:)` is false
+//    while rechoosing or for an unknown id / a person without a full frame, and does NOT depend on any image state
+//    (opening while loading is fine). `openedFullFrame(id, current:)` -> `id` when it can open, else `current`.
+//    `closedFullFrame(from:)` -> nil.
+//  * Full frame content: `fullFramePeople(for: focus)` = one `CardItem` per person in `presentation.fullFrame(for:
+//    focus).people` (the VoiceOver path); `fullFrameLayout(for:in:)` = `PersonPickerLayout(people: ff.people,
+//    frameIndex: ff.frameIndex, selection:, viewSize:, contentAspect:)`; `fullFrameTapTarget`/`handleFullFrameTap`
+//    = `hitTest` on that layout, only with a `.loaded` image and no re-run in flight.
+//  * Removed: `Copy.personNotInPictureHint`, `Copy.pickerImageUnavailable`, `Person.isInSharedFrame/frameTime`,
+//    `presentation.frame/frameTime`, `PersonPickerLayout.init(presentation:...)`, `thumbnailPeople`, `loadImages`,
+//    `loadThumbnails`, `loadShared`, `rows`, and the old single-frame `layout(in:)`/`tapTarget`/`handleTap`.
+// FAILING FIRST: every new seam above is a stub.
 
 // MARK: - Scenes
 
 enum PickerScenes {
-    /// Two real squatters (ambiguous, both pickable, both in the shared frame).
+    /// Two real squatters (ambiguous, both pickable).
     static func two(url: URL = URL(fileURLWithPath: "/fake/imports/two.mov")) -> AnalysisSession {
         PersonScenes.session(PersonScenes.ambiguousCandidates, url: url)
     }
 
-    /// Two real squatters who never share a frame: one is listed as missing with a frame of their own.
+    /// Two real squatters who never share a frame: each person's full frame shows only themselves.
     static func split() -> AnalysisSession {
         var a = SyntheticLifter()
         a.cx = 0.25
@@ -70,18 +62,32 @@ enum PickerScenes {
         return SyntheticScene.session(SyntheticScene.candidates([a, b], originalStart: 2.5))
     }
 
+    /// `count` real squatters side by side (all in view the whole clip).
+    static func real(count: Int) -> AnalysisSession {
+        let lifters = (0..<count).map { i -> SyntheticLifter in
+            var l = SyntheticLifter()
+            l.cx = 0.1 + 0.8 * Double(i) / Double(max(count - 1, 1))
+            l.depths = [0.4, 0.4]
+            return l
+        }
+        return SyntheticScene.session(SyntheticScene.candidates(lifters))
+    }
+
     static let frameIndex = 1
 
-    /// `count` hand-built people side by side, all in the shared frame at `frameIndex`, boxes given explicitly.
-    /// `missing` ids are listed but not in the shared frame (their own frame time is `missingTime`).
+    /// `count` hand-built people side by side, each with a card at `frameIndex` (time `cardTime`), boxes explicit.
+    /// `fullFrame(for:)` of a hand-built presentation lists only the focus person (the rest of its state is private
+    /// to the real initializer): use real sessions for multi-person full frames.
     static func handBuilt(
-        count: Int, aspect: Double = 16.0 / 9.0, missing: Set<TrackID> = [], boxes: [TrackID: NormalizedBox] = [:]
+        count: Int, aspect: Double = 16.0 / 9.0, boxes: [TrackID: NormalizedBox] = [:]
     ) -> (PersonPickerPresentation, SubjectSelection) {
         let ids = Array(0..<count)
         let width = 0.8 / Double(max(count, 1))
+        var boxOf: [TrackID: NormalizedBox] = [:]
         let tracks = ids.map { id -> SubjectTrack in
             let minX = 0.1 + Double(id) * width
             let box = boxes[id] ?? NormalizedBox(minX: minX + 0.01, minY: 0.15, maxX: minX + width - 0.01, maxY: 0.75)
+            boxOf[id] = box
             let cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2
             let detection = PersonDetection(joints: [
                 .leftHip: Keypoint(x: cx - 0.01, y: cy, confidence: 0.9),
@@ -96,26 +102,30 @@ enum PickerScenes {
         p.people = ids.map { id in
             let n = id + 1
             let position = PersonPickerPresentation.position(index: id, count: count)
-            let inShared = !missing.contains(id)
             return PersonPickerPresentation.Person(
                 id: id, number: n, label: Copy.personLabel(n),
                 accessibilityLabel: Copy.personAccessibilityLabel(n, position: position), position: position,
-                colorIndex: id, frameTime: inShared ? sharedTime : missingTime, isInSharedFrame: inShared)
+                colorIndex: id,
+                card: .init(frameIndex: frameIndex, time: cardTime, basis: .clearest, box: boxOf[id]))
         }
-        p.frame = PickerFrame(
-            frameIndex: frameIndex, present: ids.filter { !missing.contains($0) },
-            missing: Dictionary(uniqueKeysWithValues: ids.filter { missing.contains($0) }.map { ($0, 0) }))
-        p.frameTime = sharedTime
         return (p, selection)
     }
 
-    static let sharedTime: TimeInterval = 0.5
-    static let missingTime: TimeInterval = 1.25
+    static let cardTime: TimeInterval = 0.5
     static let url = URL(fileURLWithPath: "/fake/imports/picker.mov")
 
     static func image(width: Int = 640, height: Int = 360) -> CGImage {
         // Force-try: a 640x360 sRGB bitmap context cannot fail on macOS.
         try! FakeFrameImageProvider.solidImage(width: width, height: height, color: .blue)
+    }
+
+    static func card(_ color: ColorClipWriter.RGB = .blue) -> CGImage {
+        try! FakeFrameImageProvider.solidImage(width: 360, height: 480, color: color)
+    }
+
+    /// Every person's card loaded.
+    static func loadedCards(_ people: [PersonPickerPresentation.Person]) -> [TrackID: PersonPickerView.ImageState] {
+        Dictionary(uniqueKeysWithValues: people.map { ($0.id, PersonPickerView.ImageState.loaded(card())) })
     }
 }
 
@@ -130,23 +140,27 @@ final class PickerCallbacks {
 func pickerView(
     _ presentation: PersonPickerPresentation, _ selection: SubjectSelection, aspect: Double = 16.0 / 9.0,
     isRechoosing: Bool = false, images: PersonPickerView.Images = PersonPickerView.Images(),
+    fullFrameFor: TrackID? = nil,
     provider: any FrameImageProviding = FakeFrameImageProvider(), callbacks: PickerCallbacks = PickerCallbacks()
 ) -> PersonPickerView {
     PersonPickerView(
         presentation: presentation, selection: selection, contentAspect: aspect, videoURL: PickerScenes.url,
-        isRechoosing: isRechoosing, frameImages: provider, initialImages: images,
+        isRechoosing: isRechoosing, frameImages: provider, initialImages: images, initialFullFrameFor: fullFrameFor,
         onChoose: { callbacks.chosen.append($0) }, onNoneOfThese: { callbacks.dismissed += 1 })
 }
 
 @MainActor
 func pickerView(
     session: AnalysisSession, isRechoosing: Bool = false, images: PersonPickerView.Images = PersonPickerView.Images(),
-    callbacks: PickerCallbacks = PickerCallbacks()
+    fullFrameFor: TrackID? = nil, callbacks: PickerCallbacks = PickerCallbacks()
 ) -> PersonPickerView {
     pickerView(
         PersonPickerPresentation(session: session, returnsToResults: false), session.selection,
-        aspect: session.candidates.imageAspectRatio, isRechoosing: isRechoosing, images: images, callbacks: callbacks)
+        aspect: session.candidates.imageAspectRatio, isRechoosing: isRechoosing, images: images,
+        fullFrameFor: fullFrameFor, callbacks: callbacks)
 }
+
+private func isLoading(_ s: PersonPickerView.ImageState) -> Bool { if case .loading = s { true } else { false } }
 
 // MARK: - Picker contract
 
@@ -160,6 +174,11 @@ struct PersonPickerViewTests {
         #expect(v.instructions == Copy.personPickerInstructions)
         #expect(v.noneOfTheseLabel == Copy.noneOfTheseButton)
         #expect(v.rechoosingText == Copy.rechoosingLabel)
+        #expect(v.seeFullFrameLabel == Copy.seeFullFrameButton)
+        #expect(v.backToPeopleLabel == Copy.backToPeopleButton)
+        #expect(v.fullFrameInstructionsText == Copy.fullFrameInstructions)
+        #expect(v.cardUnavailableText == Copy.cardUnavailable)
+        #expect(!v.seeFullFrameLabel.isEmpty && !v.backToPeopleLabel.isEmpty && !v.cardUnavailableText.isEmpty)
     }
 
     @Test func thePresentationIsStoredAsGiven() {
@@ -167,11 +186,6 @@ struct PersonPickerViewTests {
         let p = PersonPickerPresentation(session: session, returnsToResults: true)
         let v = pickerView(p, session.selection)
         #expect(v.presentation == p)
-    }
-
-    @Test func notInPictureHintIsANonEmptyCopyString() {
-        #expect(!Copy.personNotInPictureHint.isEmpty)
-        #expect(CopySource.containsLiteral(Copy.personNotInPictureHint), "the hint must be a Copy string literal")
     }
 
     // MARK: Palette
@@ -194,50 +208,58 @@ struct PersonPickerViewTests {
         #expect(Set(six).count == 6, "six people get six different colours")
     }
 
-    // MARK: Rows (VoiceOver path)
+    // MARK: Cards (the VoiceOver path)
 
-    @Test func oneRowPerPersonWithCopyLabelsInOrder() throws {
+    @Test func oneCardPerPersonWithTheRightFieldsInOrder() throws {
         for count in [2, 3, 6] {
             let (p, s) = PickerScenes.handBuilt(count: count)
-            let rows = pickerView(p, s).rows
-            #expect(rows.count == p.people.count, "\(count): exactly one element per person")
-            #expect(rows.map(\.id) == p.people.map(\.id))
-            #expect(Set(rows.map(\.id)).count == rows.count)
-            for (row, person) in zip(rows, p.people) {
-                #expect(row.number == person.number)
-                #expect(row.label == Copy.personLabel(person.number))
-                #expect(row.accessibilityLabel == person.accessibilityLabel)
-                #expect(row.accessibilityLabel == Copy.personAccessibilityLabel(person.number, position: person.position))
-                #expect(row.colorIndex == person.colorIndex)
-                #expect(row.accessibilityHint == nil, "everyone is in the picture")
-                #expect(row.isEnabled)
+            let cards = pickerView(p, s).cards
+            #expect(cards.count == p.people.count, "\(count): exactly one card per person")
+            #expect(cards.map(\.id) == p.people.map(\.id))
+            #expect(Set(cards.map(\.id)).count == cards.count)
+            for (card, person) in zip(cards, p.people) {
+                #expect(card.number == person.number)
+                #expect(card.label == Copy.personLabel(person.number))
+                #expect(card.accessibilityLabel == person.accessibilityLabel)
+                #expect(card.accessibilityLabel == Copy.personAccessibilityLabel(person.number, position: person.position))
+                #expect(card.accessibilityHint == Copy.personCardAccessibilityHint)
+                #expect(!card.accessibilityHint.isEmpty)
+                #expect(card.colorIndex == person.colorIndex)
+                #expect(card.isEnabled)
             }
         }
     }
 
-    @Test func peopleNotInThePictureGetTheHint() {
-        let (p, s) = PickerScenes.handBuilt(count: 3, missing: [2])
-        let rows = pickerView(p, s).rows
-        #expect(rows.count == 3)
-        #expect(rows.map(\.accessibilityHint) == [nil, nil, Copy.personNotInPictureHint])
-    }
-
-    @Test func realSplitSceneHintsExactlyTheMissingPerson() throws {
-        let session = PickerScenes.split()
+    @Test func realScenesGiveOneCardPerPickablePerson() throws {
+        let session = PickerScenes.real(count: 3)
         let p = PersonPickerPresentation(session: session, returnsToResults: false)
-        try #require(p.people.count == 2 && p.people.filter(\.isInSharedFrame).count == 1, "setup: one missing")
-        let rows = pickerView(session: session).rows
-        #expect(rows.count == 2, "one row per person, missing or not")
-        for (row, person) in zip(rows, p.people) {
-            #expect(row.accessibilityHint == (person.isInSharedFrame ? nil : Copy.personNotInPictureHint))
-        }
+        try #require(p.people.count == 3, "setup")
+        let cards = pickerView(session: session).cards
+        #expect(cards.map(\.id) == p.people.map(\.id))
+        #expect(cards.map(\.colorIndex) == [0, 1, 2])
     }
 
-    @Test func outlinesAreHiddenFromAccessibility() throws {
-        let text = try String(
-            contentsOf: CopyLintTests.sources.appendingPathComponent("Views/PersonPickerView.swift"), encoding: .utf8)
-        #expect(text.contains(".accessibilityHidden(true)"),
-                "outlines must be hidden from VoiceOver (the list is the VoiceOver path)")
+    @Test func cardsAreDisabledExactlyWhileRechoosing() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
+        #expect(pickerView(p, s, isRechoosing: false).cards.allSatisfy { $0.isEnabled })
+        let busy = pickerView(p, s, isRechoosing: true).cards
+        #expect(busy.count == 3)
+        #expect(busy.allSatisfy { !$0.isEnabled })
+    }
+
+    @Test func accessibilityActionsAreExactlyChooseThenSeeFullFrame() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
+        for card in pickerView(p, s).cards {
+            #expect(card.accessibilityActions == [.choose, .named(Copy.seeFullFrameButton)], "\(card.label)")
+        }
+        #expect(!Copy.seeFullFrameButton.isEmpty)
+    }
+
+    @Test func cardsKeepTheirAccessibilityWhileRechoosing() {
+        let (p, s) = PickerScenes.handBuilt(count: 2)
+        let cards = pickerView(p, s, isRechoosing: true).cards
+        #expect(cards.map(\.accessibilityLabel) == p.people.map(\.accessibilityLabel))
+        #expect(cards.allSatisfy { $0.accessibilityActions.count == 2 })
     }
 
     // MARK: Actions
@@ -253,116 +275,243 @@ struct PersonPickerViewTests {
         #expect(calls.dismissed == 0)
     }
 
-    @Test func whileRechoosingButtonsAndTapsAreDisabledButNoneOfTheseIsNot() throws {
+    @Test func selectDoesNothingWhileRechoosing() {
         let (p, s) = PickerScenes.handBuilt(count: 2)
         let calls = PickerCallbacks()
-        let v = pickerView(p, s, isRechoosing: true, callbacks: calls)
-        #expect(v.rows.count == 2)
-        #expect(v.rows.allSatisfy { !$0.isEnabled }, "person buttons disabled")
-        #expect(v.showsRechoosingProgress)
-        #expect(v.isNoneOfTheseEnabled, "None of these stays enabled")
-        v.select(0)
+        pickerView(p, s, isRechoosing: true, callbacks: calls).select(0)
         #expect(calls.chosen.isEmpty, "no pick while a re-run is in flight")
-
-        let size = CGSize(width: 390, height: 300)
-        let entry = try #require(v.layout(in: size).entries.first)
-        let point = CGPoint(x: entry.hitRect.midX, y: entry.hitRect.midY)
-        #expect(v.tapTarget(at: point, in: size, imageState: .loaded(PickerScenes.image())) == nil)
-        v.handleTap(at: point, in: size, imageState: .loaded(PickerScenes.image()))
-        #expect(calls.chosen.isEmpty)
-
-        v.noneOfThese()
-        #expect(calls.dismissed == 1, "None of these drops the re-run")
     }
 
-    @Test func notRechoosingShowsNoSpinnerAndNoneOfTheseWorks() {
+    @Test func theChooseAccessibilityActionSelectsOnce() {
         let (p, s) = PickerScenes.handBuilt(count: 2)
         let calls = PickerCallbacks()
         let v = pickerView(p, s, callbacks: calls)
-        #expect(!v.showsRechoosingProgress)
+        #expect(v.perform(.choose, for: 1) == nil, "choosing does not open the full frame")
+        #expect(calls.chosen == [1])
+    }
+
+    @Test func theSeeFullFrameAccessibilityActionOpensTheFullFrameWithoutChoosing() {
+        let session = PickerScenes.real(count: 2)
+        let calls = PickerCallbacks()
+        let v = pickerView(session: session, callbacks: calls)
+        let id = v.presentation.people[1].id
+        #expect(v.perform(.named(Copy.seeFullFrameButton), for: id) == id)
+        #expect(calls.chosen.isEmpty)
+        #expect(v.perform(.named("something else"), for: id) == nil, "unknown named actions do nothing")
+    }
+
+    @Test func accessibilityActionsDoNothingWhileRechoosing() {
+        let session = PickerScenes.real(count: 2)
+        let calls = PickerCallbacks()
+        let v = pickerView(session: session, isRechoosing: true, callbacks: calls)
+        let id = v.presentation.people[0].id
+        #expect(v.perform(.choose, for: id) == nil)
+        #expect(v.perform(.named(Copy.seeFullFrameButton), for: id) == nil)
+        #expect(calls.chosen.isEmpty)
+    }
+
+    @Test func rechoosingShowsTheSpinnerAndKeepsNoneOfTheseEnabled() {
+        let (p, s) = PickerScenes.handBuilt(count: 2)
+        let calls = PickerCallbacks()
+        let busy = pickerView(p, s, isRechoosing: true, callbacks: calls)
+        #expect(busy.showsRechoosingProgress)
+        #expect(busy.isNoneOfTheseEnabled, "None of these stays enabled")
+        busy.noneOfThese()
+        #expect(calls.dismissed == 1, "None of these drops the re-run")
+        #expect(!pickerView(p, s).showsRechoosingProgress)
+    }
+
+    @Test func notRechoosingNoneOfTheseWorks() {
+        let (p, s) = PickerScenes.handBuilt(count: 2)
+        let calls = PickerCallbacks()
+        let v = pickerView(p, s, callbacks: calls)
         #expect(v.isNoneOfTheseEnabled)
         v.noneOfThese()
         #expect(calls.dismissed == 1)
         #expect(calls.chosen.isEmpty)
     }
 
-    // MARK: Image area
+    // MARK: Per-card image states
 
-    @Test func imageAreaFollowsTheImageState() {
+    @Test func eachCardHasItsOwnStateKeyedById() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
+        let images = PersonPickerView.Images(cards: [0: .loaded(PickerScenes.card()), 1: .failed, 2: .loading])
+        let v = pickerView(p, s, images: images)
+        #expect(v.cardArea(for: 0) == .image)
+        #expect(v.cardArea(for: 1) == .unavailable(label: Copy.cardUnavailable))
+        #expect(v.cardArea(for: 2) == .loading)
+    }
+
+    @Test func aCardWithNoEntryYetIsLoading() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
+        // Out-of-order delivery: person 3 (id 2) arrived before person 2 (id 1).
+        let v = pickerView(p, s, images: .init(cards: [2: .loaded(PickerScenes.card())]))
+        #expect(v.cardArea(for: 0) == .loading)
+        #expect(v.cardArea(for: 1) == .loading)
+        #expect(v.cardArea(for: 2) == .image)
+        #expect(v.cardArea(for: 99) == .loading, "an unknown id is just 'no entry'")
+    }
+
+    @Test func oneFailedCardDoesNotAffectTheOthers() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
+        let v = pickerView(p, s, images: .init(cards: [0: .loaded(PickerScenes.card()), 1: .failed, 2: .loaded(PickerScenes.card())]))
+        #expect(v.cardArea(for: 0) == .image && v.cardArea(for: 2) == .image)
+        #expect(v.cardArea(for: 1) != .image)
+    }
+
+    @Test func aFailedCardIsStillSelectableAndEnabled() {
         let (p, s) = PickerScenes.handBuilt(count: 2)
-        let v = pickerView(p, s)
-        #expect(v.imageArea(for: .loading) == .loading)
-        #expect(v.imageArea(for: .loaded(PickerScenes.image())) == .image)
-        #expect(v.imageArea(for: .failed) == .unavailable(message: Copy.pickerImageUnavailable))
-        #expect(v.rows.count == 2, "the list stays when the image fails")
+        let calls = PickerCallbacks()
+        let v = pickerView(p, s, images: .init(cards: [0: .failed, 1: .failed]), callbacks: calls)
+        #expect(v.cards.allSatisfy { $0.isEnabled })
+        #expect(v.cards.allSatisfy { $0.accessibilityActions == [.choose, .named(Copy.seeFullFrameButton)] })
+        v.select(0)
+        #expect(calls.chosen == [0])
+        #expect(v.perform(.choose, for: 1) == nil)
+        #expect(calls.chosen == [0, 1])
     }
 
-    @Test func thumbnailPeopleAreThoseNotInTheSharedFrame() {
-        let (p, s) = PickerScenes.handBuilt(count: 4, missing: [1, 3])
-        #expect(pickerView(p, s).thumbnailPeople.map(\.id) == [1, 3])
-        let (all, s2) = PickerScenes.handBuilt(count: 4)
-        #expect(pickerView(all, s2).thumbnailPeople.isEmpty)
+    @Test func theFailedLabelIsACopyString() {
+        #expect(!Copy.cardUnavailable.isEmpty)
+        #expect(CopySource.containsLiteral(Copy.cardUnavailable))
     }
 
-    // MARK: Layout and taps
+    // MARK: Full-frame mode
 
-    @Test func layoutIsRebuiltForTheGivenSizeAndAspect() {
-        let session = PickerScenes.two()
-        let p = PersonPickerPresentation(session: session, returnsToResults: false)
-        let aspect = session.candidates.imageAspectRatio
-        let v = pickerView(p, session.selection, aspect: aspect)
-        let sizes = [CGSize(width: 390, height: 300), CGSize(width: 300, height: 600), CGSize(width: 844, height: 390)]
-        for size in sizes {
-            let expected = PersonPickerLayout(
-                presentation: p, selection: session.selection, viewSize: size, contentAspect: aspect)
-            #expect(v.layout(in: size) == expected, "\(size)")
+    @Test func openingTheFullFrameSetsTheModeAndBackClearsIt() {
+        let session = PickerScenes.real(count: 2)
+        let v = pickerView(session: session)
+        let a = v.presentation.people[0].id, b = v.presentation.people[1].id
+        #expect(v.canOpenFullFrame(for: a))
+        #expect(v.openedFullFrame(a, current: nil) == a)
+        #expect(v.openedFullFrame(b, current: nil) == b)
+        #expect(v.closedFullFrame(from: a) == nil)
+        #expect(v.closedFullFrame(from: nil) == nil)
+    }
+
+    @Test func openingIsAllowedWhileTheCardOrTheFullFrameIsStillLoading() {
+        let session = PickerScenes.real(count: 2)
+        let id = PersonPickerPresentation(session: session, returnsToResults: false).people[0].id
+        for images in [PersonPickerView.Images(), .init(cards: [id: .loading], fullFrame: .loading),
+                       .init(cards: [id: .failed], fullFrame: .failed)] {
+            let v = pickerView(session: session, images: images)
+            #expect(v.canOpenFullFrame(for: id))
+            #expect(v.openedFullFrame(id, current: nil) == id)
         }
-        #expect(v.layout(in: sizes[0]) != v.layout(in: sizes[1]), "a new size gives a new layout")
-        #expect(!v.layout(in: sizes[0]).entries.isEmpty, "setup: both people are outlined")
-
-        let other = pickerView(p, session.selection, aspect: 1)
-        #expect(other.layout(in: sizes[0])
-            == PersonPickerLayout(presentation: p, selection: session.selection, viewSize: sizes[0], contentAspect: 1),
-                "the view's own aspect is used")
     }
 
-    @Test func tapsRouteThroughTheLayoutHitTest() throws {
-        let session = PickerScenes.two()
+    @Test func openingIsDisabledWhileRechoosing() {
+        let session = PickerScenes.real(count: 2)
+        let v = pickerView(session: session, isRechoosing: true)
+        let id = v.presentation.people[0].id
+        #expect(!v.canOpenFullFrame(for: id))
+        #expect(v.openedFullFrame(id, current: nil) == nil, "stays in cards mode")
+    }
+
+    @Test func openingForAnUnknownIdDoesNothing() {
+        let v = pickerView(session: PickerScenes.real(count: 2))
+        #expect(!v.canOpenFullFrame(for: 999))
+        #expect(v.openedFullFrame(999, current: nil) == nil)
+    }
+
+    @Test func aPersonWithoutACardCannotOpenAFullFrame() {
+        var (p, s) = PickerScenes.handBuilt(count: 2)
+        p.people[0].card = nil
+        let v = pickerView(p, s)
+        #expect(!v.canOpenFullFrame(for: 0))
+        #expect(v.canOpenFullFrame(for: 1))
+    }
+
+    // MARK: Full-frame content and taps
+
+    @Test func fullFramePeopleAreOneElementPerPersonPresentThere() throws {
+        let session = PickerScenes.real(count: 3)
+        let v = pickerView(session: session)
+        let focus = try #require(v.presentation.people.first?.id)
+        let ff = try #require(v.presentation.fullFrame(for: focus))
+        try #require(ff.people.count >= 2, "setup: the lifters share the card frame")
+        let items = v.fullFramePeople(for: focus)
+        #expect(items.map(\.id) == ff.people.map(\.id))
+        #expect(items.map(\.accessibilityLabel) == ff.people.map(\.accessibilityLabel))
+        #expect(items.map(\.colorIndex) == ff.people.map(\.colorIndex))
+        #expect(items.allSatisfy { $0.isEnabled })
+        #expect(pickerView(session: session, isRechoosing: true).fullFramePeople(for: focus).allSatisfy { !$0.isEnabled })
+    }
+
+    @Test func aFullFrameShowsOnlyThePeopleDetectedAtThatFrame() throws {
+        let session = PickerScenes.split()
+        let v = pickerView(session: session)
+        for person in v.presentation.people {
+            #expect(v.fullFramePeople(for: person.id).map(\.id) == [person.id], "the other person is absent there")
+            let layout = try #require(v.fullFrameLayout(for: person.id, in: CGSize(width: 390, height: 300)))
+            #expect(layout.entries.map(\.id) == [person.id])
+        }
+    }
+
+    @Test func fullFrameLayoutIsThePeopleAtThatFrameInTheGivenSize() throws {
+        let session = PickerScenes.real(count: 2)
+        let v = pickerView(session: session)
+        let focus = try #require(v.presentation.people.first?.id)
+        let ff = try #require(v.presentation.fullFrame(for: focus))
+        for size in [CGSize(width: 390, height: 300), CGSize(width: 300, height: 600)] {
+            let expected = PersonPickerLayout(
+                people: ff.people, frameIndex: ff.frameIndex, selection: session.selection, viewSize: size,
+                contentAspect: session.candidates.imageAspectRatio)
+            #expect(v.fullFrameLayout(for: focus, in: size) == expected, "\(size)")
+            #expect(!expected.entries.isEmpty, "setup")
+        }
+        #expect(v.fullFrameLayout(for: 999, in: CGSize(width: 390, height: 300)) == nil, "unknown focus")
+    }
+
+    @Test func fullFrameTapsPickThePersonUnderThePoint() throws {
+        let session = PickerScenes.real(count: 3)
         let calls = PickerCallbacks()
         let v = pickerView(session: session, callbacks: calls)
+        let focus = try #require(v.presentation.people.first?.id)
         let size = CGSize(width: 390, height: 300)
-        let layout = v.layout(in: size)
-        try #require(layout.entries.count == 2, "setup: two outlines")
+        let layout = try #require(v.fullFrameLayout(for: focus, in: size))
+        try #require(layout.entries.count >= 2, "setup")
         let loaded = PersonPickerView.ImageState.loaded(PickerScenes.image())
         for entry in layout.entries {
-            let point = entry.anchor
-            #expect(v.tapTarget(at: point, in: size, imageState: loaded) == layout.hitTest(point))
-            #expect(v.tapTarget(at: point, in: size, imageState: loaded) == entry.id)
+            #expect(v.fullFrameTapTarget(at: entry.anchor, in: size, focus: focus, imageState: loaded) == entry.id)
         }
         let miss = CGPoint(x: 1, y: 1)
         try #require(layout.hitTest(miss) == nil, "setup: corner is outside every outline")
-        #expect(v.tapTarget(at: miss, in: size, imageState: loaded) == nil)
-
-        v.handleTap(at: miss, in: size, imageState: loaded)
+        v.handleFullFrameTap(at: miss, in: size, focus: focus, imageState: loaded)
         #expect(calls.chosen.isEmpty, "a miss does nothing")
-        v.handleTap(at: layout.entries[1].anchor, in: size, imageState: loaded)
-        #expect(calls.chosen == [layout.entries[1].id], "a hit chooses exactly that person, once")
+        let last = try #require(layout.entries.last)
+        v.handleFullFrameTap(at: last.anchor, in: size, focus: focus, imageState: loaded)
+        #expect(calls.chosen == [last.id], "a hit chooses exactly that person, once")
     }
 
-    @Test func noTapTargetsWithoutALoadedImage() throws {
-        let session = PickerScenes.two()
+    @Test func fullFrameTapsDoNothingWhileRechoosing() throws {
+        let session = PickerScenes.real(count: 2)
+        let calls = PickerCallbacks()
+        let v = pickerView(session: session, isRechoosing: true, callbacks: calls)
+        let focus = try #require(v.presentation.people.first?.id)
+        let size = CGSize(width: 390, height: 300)
+        let entry = try #require(v.fullFrameLayout(for: focus, in: size)?.entries.first, "setup")
+        let loaded = PersonPickerView.ImageState.loaded(PickerScenes.image())
+        #expect(v.fullFrameTapTarget(at: entry.anchor, in: size, focus: focus, imageState: loaded) == nil)
+        v.handleFullFrameTap(at: entry.anchor, in: size, focus: focus, imageState: loaded)
+        #expect(calls.chosen.isEmpty)
+    }
+
+    @Test func fullFrameTapsDoNothingBeforeTheImageHasLoaded() throws {
+        let session = PickerScenes.real(count: 2)
         let calls = PickerCallbacks()
         let v = pickerView(session: session, callbacks: calls)
+        let focus = try #require(v.presentation.people.first?.id)
         let size = CGSize(width: 390, height: 300)
-        let entry = try #require(v.layout(in: size).entries.first)
+        let entry = try #require(v.fullFrameLayout(for: focus, in: size)?.entries.first, "setup")
         for state in [PersonPickerView.ImageState.loading, .failed] {
-            #expect(v.tapTarget(at: entry.anchor, in: size, imageState: state) == nil, "\(state)")
-            v.handleTap(at: entry.anchor, in: size, imageState: state)
+            #expect(v.fullFrameTapTarget(at: entry.anchor, in: size, focus: focus, imageState: state) == nil, "\(state)")
+            v.handleFullFrameTap(at: entry.anchor, in: size, focus: focus, imageState: state)
         }
         #expect(calls.chosen.isEmpty, "no outlines are drawn, so nothing is tappable")
     }
 
-    @Test func tapsAreNotClippedToTheVideoRect() throws {
+    @Test func fullFrameTapsAreNotClippedToTheVideoRect() throws {
         // Portrait image (aspect 0.5) in a 400 x 400 overlay: video rect x 100...300. A tiny person at the left edge
         // gets a 44 pt hit rect that reaches into the pillarbox; a tap there must still choose them.
         let tiny = NormalizedBox(minX: 0.0, minY: 0.40, maxX: 0.02, maxY: 0.44)
@@ -370,15 +519,46 @@ struct PersonPickerViewTests {
         let calls = PickerCallbacks()
         let v = pickerView(p, s, aspect: 0.5, callbacks: calls)
         let size = CGSize(width: 400, height: 400)
-        let layout = v.layout(in: size)
+        let layout = try #require(v.fullFrameLayout(for: 0, in: size))
         let videoRect = try #require(layout.videoRect)
         let entry = try #require(layout.entries.first { $0.id == 0 })
         let point = CGPoint(x: entry.hitRect.minX + 1, y: entry.hitRect.midY)
         try #require(point.x < videoRect.minX, "setup: the point is in the pillarbox (\(point), \(videoRect))")
         try #require(layout.hitTest(point) == 0, "setup")
-        #expect(v.tapTarget(at: point, in: size, imageState: .loaded(PickerScenes.image())) == 0)
-        v.handleTap(at: point, in: size, imageState: .loaded(PickerScenes.image()))
+        let loaded = PersonPickerView.ImageState.loaded(PickerScenes.image(width: 360, height: 720))
+        #expect(v.fullFrameTapTarget(at: point, in: size, focus: 0, imageState: loaded) == 0)
+        v.handleFullFrameTap(at: point, in: size, focus: 0, imageState: loaded)
         #expect(calls.chosen == [0])
+    }
+
+    // MARK: Accessibility wiring (source; the modifiers cannot be read back from a view value)
+
+    private func viewSource() throws -> String {
+        try String(
+            contentsOf: CopyLintTests.sources.appendingPathComponent("Views/PersonPickerView.swift"), encoding: .utf8)
+    }
+
+    @Test func cardsAreOneAccessibilityElementWithTheButtonTraitAndTheNamedAction() throws {
+        let text = try viewSource()
+        #expect(text.contains(".accessibilityElement(children: .ignore)"), "one element per card")
+        #expect(text.contains(".isButton"), "the card has the button trait")
+        #expect(text.contains(".accessibilityAction(named: Copy.seeFullFrameButton)")
+            || text.contains(".accessibilityAction(named: seeFullFrameLabel)"), "'See full frame' is a named action")
+        #expect(text.contains("accessibilityHint"), "the card hint is spoken")
+    }
+
+    @Test func imagesBadgeOutlinesAndTheVisualFullFrameButtonAreHiddenFromAccessibility() throws {
+        let text = try viewSource()
+        #expect(text.contains(".accessibilityHidden(true)"))
+        #expect(text.components(separatedBy: ".accessibilityHidden(true)").count - 1 >= 3,
+                "images/badge, the visual See full frame button and the full-frame outlines are hidden")
+    }
+
+    @Test func thePickerIsNoLongerAThumbnailAndListPicker() throws {
+        let text = try viewSource()
+        for gone in ["thumbnailStrip", "thumbnailPeople", "personList", "loadThumbnails", "loadImages", "loadShared"] {
+            #expect(!text.contains(gone), "\(gone) belongs to the removed single-frame picker")
+        }
     }
 
     // MARK: Badge
@@ -401,79 +581,84 @@ struct PersonPickerViewTests {
     }
 }
 
-// MARK: - Image loading (pure)
+// MARK: - Copy and removed API
 
-@MainActor
-@Suite("PersonPickerView image loading", .timeLimit(.minutes(1)))
-struct PersonPickerImageLoadingTests {
-    @Test func everyoneInTheSharedFrameRequestsOnlyTheSharedFrame() async throws {
-        let (p, _) = PickerScenes.handBuilt(count: 3)
-        let provider = FakeFrameImageProvider(width: 640, height: 360)
-        let images = await PersonPickerView.loadImages(for: p, videoURL: PickerScenes.url, provider: provider)
-        #expect(provider.requests == [.init(playerTime: PickerScenes.sharedTime, url: PickerScenes.url)])
-        guard case .loaded(let image) = images.shared else {
-            Issue.record("expected .loaded, got \(images.shared)"); return
+@Suite("Picker cards copy and removed API")
+struct PickerCardsCopyTests {
+    @Test func newAndChangedStrings() {
+        #expect(Copy.personPickerInstructions == "Tap a person to analyze.")
+        #expect(Copy.seeFullFrameButton == "See full frame")
+        #expect(Copy.backToPeopleButton == "Back to people")
+        for (name, s) in [("fullFrameInstructions", Copy.fullFrameInstructions), ("cardUnavailable", Copy.cardUnavailable),
+                          ("personCardAccessibilityHint", Copy.personCardAccessibilityHint)] {
+            #expect(!s.trimmingCharacters(in: .whitespaces).isEmpty, "\(name) is empty")
         }
-        #expect(image.width == 640 && image.height == 360)
-        #expect(images.thumbnails.isEmpty)
     }
 
-    @Test func missingPeopleGetThumbnailsFromTheirOwnFrame() async throws {
-        let (p, _) = PickerScenes.handBuilt(count: 3, missing: [2])
-        let provider = FakeFrameImageProvider()
-        let images = await PersonPickerView.loadImages(for: p, videoURL: PickerScenes.url, provider: provider)
-        #expect(Set(provider.requests.map(\.playerTime)) == [PickerScenes.sharedTime, PickerScenes.missingTime])
-        #expect(provider.requests.count == 2)
-        #expect(provider.requests.allSatisfy { $0.url == PickerScenes.url })
-        #expect(Set(images.thumbnails.keys) == [2])
-        if case .loaded = images.shared {} else { Issue.record("expected .loaded, got \(images.shared)") }
-    }
-
-    @Test func realSplitSceneUsesThePresentationTimes() async throws {
-        let session = PickerScenes.split()
-        let p = PersonPickerPresentation(session: session, returnsToResults: false)
-        let missing = try #require(p.people.first { !$0.isInSharedFrame })
-        let shared = try #require(p.frameTime)
-        let missingTime = try #require(missing.frameTime)
-        let provider = FakeFrameImageProvider()
-        let images = await PersonPickerView.loadImages(for: p, videoURL: session.videoURL, provider: provider)
-        #expect(Set(provider.requests.map(\.playerTime)) == [shared, missingTime],
-                "player times as given (they already include originalStartTime)")
-        #expect(Set(images.thumbnails.keys) == [missing.id])
-    }
-
-    @Test func aFailingProviderGivesFailedAndNoThumbnails() async {
-        let (p, _) = PickerScenes.handBuilt(count: 3, missing: [2])
-        let provider = FakeFrameImageProvider(error: FrameImageError.unreadable)
-        let images = await PersonPickerView.loadImages(for: p, videoURL: PickerScenes.url, provider: provider)
-        if case .failed = images.shared {} else { Issue.record("expected .failed, got \(images.shared)") }
-        #expect(images.thumbnails.isEmpty)
-    }
-
-    @Test func noSharedFrameTimeFailsWithoutARequest() async {
-        var (p, _) = PickerScenes.handBuilt(count: 2)
-        p.frameTime = nil
-        let provider = FakeFrameImageProvider()
-        let images = await PersonPickerView.loadImages(for: p, videoURL: PickerScenes.url, provider: provider)
-        if case .failed = images.shared {} else { Issue.record("expected .failed, got \(images.shared)") }
-        #expect(!provider.requests.contains { $0.playerTime == PickerScenes.sharedTime }, "got \(provider.requests)")
-    }
-
-    /// An already-cancelled load (the picker went away) makes no thumbnail requests and returns no thumbnails.
-    /// The shared request may be attempted (the provider itself throws on cancellation); it must not be `.loaded`.
-    @Test func anAlreadyCancelledLoadMakesNoThumbnailRequests() async {
-        let (p, _) = PickerScenes.handBuilt(count: 4, missing: [1, 3])
-        let provider = FakeFrameImageProvider()
-        let url = PickerScenes.url
-        let task = Task { () -> PersonPickerView.Images in
-            withUnsafeCurrentTask { $0?.cancel() }
-            return await PersonPickerView.loadImages(for: p, videoURL: url, provider: provider)
+    @Test func everyNewStringIsALiteralInCopy() {
+        for s in [Copy.personPickerInstructions, Copy.seeFullFrameButton, Copy.backToPeopleButton,
+                  Copy.fullFrameInstructions, Copy.cardUnavailable, Copy.personCardAccessibilityHint] {
+            #expect(CopySource.containsLiteral(s), "'\(s)' must be a literal in Copy.swift")
         }
-        let images = await task.value
-        #expect(!provider.requests.contains { $0.playerTime == PickerScenes.missingTime },
-                "no thumbnail requests once cancelled; got \(provider.requests)")
-        #expect(images.thumbnails.isEmpty)
-        if case .loaded = images.shared { Issue.record("a cancelled load must not report a loaded image") }
+    }
+
+    @Test func fullFrameInstructionsTellTheUserToTapAPersonAndTheHintMentionsTheAction() {
+        #expect(Copy.fullFrameInstructions.lowercased().contains("tap"))
+        #expect(Copy.cardUnavailable.count <= 40, "a short label for a failed card")
+    }
+
+    /// Non-comment source lines of every file under Sources/SquatUI.
+    private func codeLines() throws -> [(file: String, text: String)] {
+        let root = CopyLintTests.sources
+        var out: [(String, String)] = []
+        let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+        while let url = walker?.nextObject() as? URL {
+            guard url.pathExtension == "swift" else { continue }
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for line in text.components(separatedBy: "\n") {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                if t.hasPrefix("//") { continue }
+                out.append((url.lastPathComponent, line))
+            }
+        }
+        return out
+    }
+
+    @Test func removedMembersAreGoneFromTheSources() throws {
+        let lines = try codeLines()
+        for gone in ["personNotInPictureHint", "pickerImageUnavailable", "isInSharedFrame", "thumbnailPeople",
+                     "loadThumbnails"] {
+            let hits = lines.filter { $0.text.contains(gone) }.map(\.file)
+            #expect(hits.isEmpty, "\(gone) must be removed; still in \(Set(hits))")
+        }
+        let frameTime = lines.filter { $0.text.range(of: #"\bframeTime\b"#, options: .regularExpression) != nil }
+        #expect(frameTime.isEmpty, "Person.frameTime / presentation.frameTime must be removed; in \(Set(frameTime.map(\.file)))")
+        let frame = lines.filter {
+            $0.file == "PersonPickerPresentation.swift"
+                && $0.text.range(of: #"\bvar frame\b|\bframe: PickerFrame|\bpresentation\.frame\b"#, options: .regularExpression) != nil
+        }
+        #expect(frame.isEmpty, "presentation.frame must be removed: \(frame.map(\.text))")
+    }
+
+    @Test func theOldLayoutInitWrapperIsGone() throws {
+        let url = CopyLintTests.sources.appendingPathComponent("Overlay/PersonPickerLayout.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(!text.contains("presentation: PersonPickerPresentation"), "init(presentation:...) must be removed")
+    }
+
+    /// The copy-lint test does not flag dead Copy entries, so pin the picker's: each is used by a view.
+    @Test func everyPickerStringIsUsedByAView() throws {
+        let views = CopyLintTests.sources.appendingPathComponent("Views")
+        var all = ""
+        for url in try FileManager.default.contentsOfDirectory(at: views, includingPropertiesForKeys: nil)
+        where url.pathExtension == "swift" {
+            all += try String(contentsOf: url, encoding: .utf8)
+        }
+        for name in ["personPickerTitle", "personPickerInstructions", "noneOfTheseButton", "rechoosingLabel",
+                     "seeFullFrameButton", "backToPeopleButton", "fullFrameInstructions", "cardUnavailable",
+                     "personCardAccessibilityHint"] {
+            #expect(all.contains("Copy.\(name)"), "Copy.\(name) is not used by any view (dead entry)")
+        }
     }
 }
 
@@ -614,43 +799,64 @@ struct ResultsViewPersonChoiceTests {
 
 // MARK: - Smoke renders
 
+/// `smoke` evaluates `body` directly, which a modifier wrapper does not allow: wrap in a view of our own.
+private struct LargeText<Content: View>: View {
+    let content: Content
+    var body: some View { content.environment(\.dynamicTypeSize, .accessibility5) }
+}
+
 extension ViewSmokeTests {
-    @Test func personPickerRendersForEveryImageState() {
-        let (p, s) = PickerScenes.handBuilt(count: 2)
+    @Test func personPickerRendersCardsInEveryImageState() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
         let states: [(String, PersonPickerView.Images)] = [
-            ("loading", .init(shared: .loading)),
-            ("loaded", .init(shared: .loaded(PickerScenes.image()))),
-            ("failed (list only)", .init(shared: .failed)),
+            ("loading", .init()),
+            ("loaded", .init(cards: PickerScenes.loadedCards(p.people))),
+            ("mixed", .init(cards: [0: .loaded(PickerScenes.card()), 1: .failed])),
         ]
         for (name, images) in states { smoke(pickerView(p, s, images: images), name) }
+    }
+
+    @Test func personPickerRendersAtTheLargestDynamicType() {
+        let (p, s) = PickerScenes.handBuilt(count: 6)
+        let view = pickerView(p, s, images: .init(cards: PickerScenes.loadedCards(p.people)))
+        smoke(LargeText(content: view), "accessibility5, 6 people")
+    }
+
+    @Test func personPickerRendersWhileRechoosing() {
+        let (p, s) = PickerScenes.handBuilt(count: 3)
+        smoke(pickerView(p, s, isRechoosing: true, images: .init(cards: PickerScenes.loadedCards(p.people))), "rechoosing")
+    }
+
+    @Test func personPickerRendersWhenEveryCardFailed() {
+        let (p, s) = PickerScenes.handBuilt(count: 4)
+        let failed = Dictionary(uniqueKeysWithValues: p.people.map { ($0.id, PersonPickerView.ImageState.failed) })
+        smoke(pickerView(p, s, images: .init(cards: failed)), "all failed")
     }
 
     @Test func personPickerRendersTwoAndSixPeople() {
         for count in [2, 6] {
             let (p, s) = PickerScenes.handBuilt(count: count)
-            smoke(pickerView(p, s, images: .init(shared: .loaded(PickerScenes.image()))), "\(count) people")
-            smoke(pickerView(p, s, aspect: 9.0 / 16.0, images: .init(shared: .loaded(PickerScenes.image(width: 360, height: 640)))),
-                  "\(count) people, portrait")
+            smoke(pickerView(p, s, images: .init(cards: PickerScenes.loadedCards(p.people))), "\(count) people")
         }
+        let real = PickerScenes.real(count: 6)
+        smoke(pickerView(session: real), "6 real people, cards loading")
     }
 
-    @Test func personPickerRendersMissingPersonThumbnails() {
-        let (p, s) = PickerScenes.handBuilt(count: 4, missing: [1, 3])
-        let thumbs: [TrackID: CGImage] = [1: PickerScenes.image(width: 90, height: 160), 3: PickerScenes.image(width: 90, height: 160)]
-        smoke(pickerView(p, s, images: .init(shared: .loaded(PickerScenes.image()), thumbnails: thumbs)), "thumbnails")
-        smoke(pickerView(p, s, images: .init(shared: .loaded(PickerScenes.image()))), "thumbnails not loaded")
-        smoke(pickerView(p, s, images: .init(shared: .failed, thumbnails: thumbs)), "shared failed, thumbnails loaded")
-    }
-
-    @Test func personPickerRendersWhileRechoosing() {
-        let (p, s) = PickerScenes.handBuilt(count: 3)
-        smoke(pickerView(p, s, isRechoosing: true, images: .init(shared: .loaded(PickerScenes.image()))), "rechoosing")
-        smoke(pickerView(p, s, isRechoosing: true, images: .init(shared: .failed)), "rechoosing, image failed")
-    }
-
-    @Test func personPickerRendersRealScenes() {
-        smoke(pickerView(session: PickerScenes.two(), images: .init(shared: .loaded(PickerScenes.image()))), "real two")
-        smoke(pickerView(session: PickerScenes.split(), images: .init(shared: .loaded(PickerScenes.image()))), "real split")
+    @Test func personPickerRendersInFullFrameMode() {
+        let session = PickerScenes.real(count: 3)
+        let p = PersonPickerPresentation(session: session, returnsToResults: false)
+        guard let focus = p.people.first?.id else { Issue.record("setup: no people"); return }
+        for fullFrame in [PersonPickerView.ImageState.loading, .loaded(PickerScenes.image()), .failed] {
+            smoke(pickerView(session: session, images: .init(cards: PickerScenes.loadedCards(p.people), fullFrame: fullFrame),
+                             fullFrameFor: focus), "full frame \(fullFrame)")
+        }
+        smoke(pickerView(session: session, isRechoosing: true, images: .init(fullFrame: .loaded(PickerScenes.image())),
+                         fullFrameFor: focus), "full frame, rechoosing")
+        let split = PickerScenes.split()
+        if let id = PersonPickerPresentation(session: split, returnsToResults: false).people.first?.id {
+            smoke(pickerView(session: split, images: .init(fullFrame: .loaded(PickerScenes.image())), fullFrameFor: id),
+                  "full frame, one person present")
+        }
     }
 
     @Test func resultsViewRendersWithChangePersonAndChoiceNote() {

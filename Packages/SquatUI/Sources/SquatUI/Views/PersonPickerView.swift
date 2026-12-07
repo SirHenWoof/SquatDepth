@@ -32,10 +32,20 @@ struct PersonPickerView: View {
     struct Images {
         var shared: ImageState
         var thumbnails: [TrackID: CGImage]
+        /// Picker cards (T5): one state per person, keyed by track id (delivery order is not guaranteed).
+        /// A person without an entry is still loading.
+        var cards: [TrackID: ImageState]
+        /// The full-frame picture of the open full-frame mode.
+        var fullFrame: ImageState
 
-        init(shared: ImageState = .loading, thumbnails: [TrackID: CGImage] = [:]) {
+        init(
+            shared: ImageState = .loading, thumbnails: [TrackID: CGImage] = [:], cards: [TrackID: ImageState] = [:],
+            fullFrame: ImageState = .loading
+        ) {
             self.shared = shared
             self.thumbnails = thumbnails
+            self.cards = cards
+            self.fullFrame = fullFrame
         }
     }
 
@@ -57,6 +67,32 @@ struct PersonPickerView: View {
         var isEnabled: Bool
     }
 
+    /// STUB (T5). One card per person: the pure model of the grid and the VoiceOver path.
+    struct CardItem: Equatable, Identifiable {
+        var id: TrackID
+        var number: Int
+        var label: String
+        var accessibilityLabel: String
+        var accessibilityHint: String
+        var colorIndex: Int
+        /// `!isRechoosing`.
+        var isEnabled: Bool
+        /// Exactly [choose (the default action), named "See full frame"].
+        var accessibilityActions: [CardAccessibilityAction]
+    }
+
+    enum CardAccessibilityAction: Equatable {
+        case choose
+        case named(String)
+    }
+
+    /// What a card's picture area shows.
+    enum CardArea: Equatable {
+        case loading
+        case image
+        case unavailable(label: String)
+    }
+
     let presentation: PersonPickerPresentation
     let selection: SubjectSelection
     let contentAspect: Double
@@ -64,6 +100,8 @@ struct PersonPickerView: View {
     let isRechoosing: Bool
     let frameImages: any FrameImageProviding
     let initialImages: Images
+    /// Seeds the in-view full-frame mode (smoke renders and previews; `.task`/taps are not run by any test).
+    let initialFullFrameFor: TrackID?
     var onChoose: (TrackID) -> Void
     var onNoneOfThese: () -> Void
 
@@ -73,6 +111,7 @@ struct PersonPickerView: View {
     init(
         presentation: PersonPickerPresentation, selection: SubjectSelection, contentAspect: Double, videoURL: URL,
         isRechoosing: Bool, frameImages: any FrameImageProviding, initialImages: Images = Images(),
+        initialFullFrameFor: TrackID? = nil,
         onChoose: @escaping (TrackID) -> Void, onNoneOfThese: @escaping () -> Void
     ) {
         self.presentation = presentation
@@ -82,6 +121,7 @@ struct PersonPickerView: View {
         self.isRechoosing = isRechoosing
         self.frameImages = frameImages
         self.initialImages = initialImages
+        self.initialFullFrameFor = initialFullFrameFor
         self.onChoose = onChoose
         self.onNoneOfThese = onNoneOfThese
         _images = State(initialValue: initialImages)
@@ -115,6 +155,41 @@ struct PersonPickerView: View {
                 colorIndex: person.colorIndex, isEnabled: !isRechoosing)
         }
     }
+
+    // MARK: Picker cards (T5) -- STUBS, to be implemented
+
+    var seeFullFrameLabel: String { "" }
+    var backToPeopleLabel: String { "" }
+    var fullFrameInstructionsText: String { "" }
+    var cardUnavailableText: String { "" }
+
+    var cards: [CardItem] { [] }
+
+    func cardArea(for id: TrackID) -> CardArea { .loading }
+
+    /// Full-frame mode may be opened for `id`: not while re-choosing, and only for a person with a full frame.
+    /// Allowed while the card or the full frame is still loading.
+    func canOpenFullFrame(for id: TrackID) -> Bool { false }
+
+    /// The new full-frame focus after "See full frame" on `id` (`current` when it may not open).
+    func openedFullFrame(_ id: TrackID, current: TrackID?) -> TrackID? { current }
+
+    /// The new full-frame focus after "Back to people" (nil: cards mode).
+    func closedFullFrame(from current: TrackID?) -> TrackID? { current }
+
+    /// What a card's accessibility action does: `.choose` = `select(id)`; `.named(Copy.seeFullFrameButton)` opens
+    /// the full frame (returns the new focus, or nil when it did not open).
+    func perform(_ action: CardAccessibilityAction, for id: TrackID) -> TrackID? { nil }
+
+    /// One element per person present in `focus`'s full frame (the VoiceOver path in full-frame mode).
+    func fullFramePeople(for focus: TrackID) -> [CardItem] { [] }
+
+    /// Outlines of everyone present at `focus`'s card frame (`PersonPickerLayout(people:frameIndex:...)`).
+    func fullFrameLayout(for focus: TrackID, in size: CGSize) -> PersonPickerLayout? { nil }
+
+    func fullFrameTapTarget(at point: CGPoint, in size: CGSize, focus: TrackID, imageState: ImageState) -> TrackID? { nil }
+
+    func handleFullFrameTap(at point: CGPoint, in size: CGSize, focus: TrackID, imageState: ImageState) {}
 
     var thumbnailPeople: [PersonPickerPresentation.Person] {
         presentation.people.filter { !$0.isInSharedFrame }
