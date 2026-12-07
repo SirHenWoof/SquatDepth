@@ -51,48 +51,57 @@ public struct PersonPickerLayout: Sendable, Equatable {
     /// `OverlayGeometry.videoRect(contentAspect:in:)`; nil when the aspect or view size is unusable.
     public var videoRect: CGRect?
 
+    /// Outlines for the presentation's people present in its shared picker frame (thin wrapper over
+    /// `init(people:frameIndex:selection:viewSize:contentAspect:)`).
     public init(
         presentation: PersonPickerPresentation, selection: SubjectSelection, viewSize: CGSize, contentAspect: Double
     ) {
-        let rect = OverlayGeometry.videoRect(contentAspect: contentAspect, in: viewSize)
-        self.videoRect = rect
-        guard let rect, let frame = presentation.frame else {
-            self.entries = []
-            return
-        }
-        let present = Set(frame.present)
-        var result: [Entry] = []
-        for person in presentation.people where present.contains(person.id) {
-            guard let track = selection.track(id: person.id),
-                  let box = track.boxes[frame.frameIndex]?.person,
-                  let outline = Self.outline(of: box, in: rect)
-            else { continue }
-            let centre = CGPoint(x: outline.midX, y: outline.midY)
-            var anchor = centre
-            if let a = track.detections[frame.frameIndex]?.anchor,
-               let p = OverlayGeometry.viewPoint(normalized: NormalizedPoint(x: a.x, y: a.y), in: rect) {
-                anchor = p
-            }
-            result.append(
-                Entry(
-                    id: person.id, number: person.number, colorIndex: person.colorIndex, outline: outline,
-                    hitRect: Self.hitRect(around: outline), labelPoint: CGPoint(x: outline.midX, y: outline.minY),
-                    anchor: anchor))
-        }
-        self.entries = result
+        // No shared frame: no people, but the video rect is still computed.
+        let present = Set(presentation.frame?.present ?? [])
+        self.init(
+            people: presentation.people.filter { present.contains($0.id) },
+            frameIndex: presentation.frame?.frameIndex ?? 0, selection: selection, viewSize: viewSize,
+            contentAspect: contentAspect)
     }
 
-    /// Outlines for `people` at `frameIndex` (T3). STUB: empty entries until implemented.
+    /// Outlines for `people` at `frameIndex` (picker cards, T3): one entry per given person whose track is in
+    /// `selection` and has a usable box at that frame, in `people` order. No `present` filter: the caller chooses.
     public init(
         people: [PersonPickerPresentation.Person], frameIndex: Int, selection: SubjectSelection, viewSize: CGSize,
         contentAspect: Double
     ) {
-        self.videoRect = OverlayGeometry.videoRect(contentAspect: contentAspect, in: viewSize)
-        self.entries = []
+        let rect = OverlayGeometry.videoRect(contentAspect: contentAspect, in: viewSize)
+        self.videoRect = rect
+        guard let rect else {
+            self.entries = []
+            return
+        }
+        self.entries = people.compactMap { person in
+            Self.entry(for: person, frameIndex: frameIndex, selection: selection, in: rect)
+        }
+    }
+
+    /// Shared entry maths: outline, hit rect, label point and anchor for one person at one frame; nil when the
+    /// track is unknown or has no usable box there.
+    static func entry(
+        for person: PersonPickerPresentation.Person, frameIndex: Int, selection: SubjectSelection, in rect: CGRect
+    ) -> Entry? {
+        guard let track = selection.track(id: person.id),
+              let box = track.boxes[frameIndex]?.person,
+              let outline = outline(of: box, in: rect)
+        else { return nil }
+        var anchor = CGPoint(x: outline.midX, y: outline.midY)
+        if let a = track.detections[frameIndex]?.anchor,
+           let p = OverlayGeometry.viewPoint(normalized: NormalizedPoint(x: a.x, y: a.y), in: rect) {
+            anchor = p
+        }
+        return Entry(
+            id: person.id, number: person.number, colorIndex: person.colorIndex, outline: outline,
+            hitRect: hitRect(around: outline), labelPoint: CGPoint(x: outline.midX, y: outline.minY), anchor: anchor)
     }
 
     /// Padded, head-extended box clamped to 0...1, in view points; nil for a non-finite or unmappable box.
-    private static func outline(of box: NormalizedBox, in rect: CGRect) -> CGRect? {
+    static func outline(of box: NormalizedBox, in rect: CGRect) -> CGRect? {
         guard box.minX.isFinite, box.minY.isFinite, box.maxX.isFinite, box.maxY.isFinite else { return nil }
         let w = box.maxX - box.minX, h = box.maxY - box.minY
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return nil }  // inverted or empty boxes are skipped

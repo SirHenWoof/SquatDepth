@@ -100,8 +100,9 @@ struct PersonCardCropGeometryTests {
         let r = try #require(PersonCardCrop.rect(forBox: b, imageSize: wide))
         #expect(r.minY == 0, "got \(r)")
         #expect(inside(r, wide) && isInteger(r) && aspectOK(r))
-        // Height is that of P (288 * 1.42 = 408.96), not clipped: shifting keeps the size.
-        #expect(abs(r.height - 408.96) <= 2, "got \(r)")
+        // P is 332.8 x 408.96 (288 * 1.42), wider than 3:4, so the height grows to 332.8 / 0.75 = 443.73; not
+        // clipped: shifting keeps the size.
+        #expect(abs(r.height - 443.73) <= 2, "got \(r)")
         #expect(contains(r, pixelBox(b, wide)))
     }
 
@@ -193,9 +194,10 @@ struct PersonCardCropGeometryTests {
     }
 
     @Test func yIsFlippedVisionBottomIsPixelBottom() throws {
-        let r = try #require(PersonCardCrop.rect(forBox: box(0.4, 0.0, 0.6, 0.1), imageSize: wide))
+        // 128 px wide boxes: the 3:4 card is ~222 px tall, so it stays in one half of the 720 px image.
+        let r = try #require(PersonCardCrop.rect(forBox: box(0.45, 0.0, 0.55, 0.1), imageSize: wide))
         #expect(r.maxY == 720 && r.minY > 360, "a box at Vision y~0 is at the bottom, got \(r)")
-        let t = try #require(PersonCardCrop.rect(forBox: box(0.4, 0.9, 0.6, 1.0), imageSize: wide))
+        let t = try #require(PersonCardCrop.rect(forBox: box(0.45, 0.9, 0.55, 1.0), imageSize: wide))
         #expect(t.minY == 0 && t.maxY < 360, "got \(t)")
     }
 
