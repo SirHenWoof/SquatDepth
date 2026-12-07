@@ -176,7 +176,11 @@ final class FakeStorage: StorageChecking, @unchecked Sendable {
         get { lock.withLock { _free } }
         set { lock.withLock { _free = newValue } }
     }
-    func freeBytes() -> Int64 { free }
+    private var _reads = 0
+    /// Number of `freeBytes()` calls so far.
+    var reads: Int { lock.withLock { _reads } }
+    func resetReads() { lock.withLock { _reads = 0 } }
+    func freeBytes() -> Int64 { lock.withLock { _reads += 1; return _free } }
 }
 
 /// `RecordingClock` fake. `now` starts at 1000 (so absolute vs relative mix-ups show). `advance` moves `now` and

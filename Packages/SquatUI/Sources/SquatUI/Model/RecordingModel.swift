@@ -17,7 +17,7 @@ import Synchronization
 // `.restricted` -> permissionRestricted. On grant: `configure(position: cameraPosition)` then `startPreview()`;
 // `.configured` (from the camera) -> previewing.
 //
-// Countdown. `startCountdown()` (only from previewing): `storage.freeBytes()` must pass `limits.canStart`, else
+// Countdown. `startCountdown()` (only from previewing): a fresh `storage.freeBytes()` read must pass `limits.canStart`, else
 // `.failed(.lowStorage)`. Then `.countdown(countdownLength)`; one `countdownTick` per whole second of clock time
 // since Start. In the step that reaches 0: `store.makeRecordingDestination()` then `camera.startRecording(to:)`.
 // The destination throwing -> `.failed(.lowStorage)` when free space is below the reserve, else
@@ -33,7 +33,10 @@ import Synchronization
 // Recording. Start time = `clock.now` when `recordingStarted` is handled. On each tick: `.elapsed(now - start)`;
 // `showsLimitWarning = limits.shouldWarn(elapsed:)` (false outside recording); `limits.shouldStop(elapsed:freeBytes:)`
 // -> `.limitReached` + `stopRecording()` (low space is a NORMAL finish, never `.failed(.lowStorage)`). The free space
-// is also checked right after `recordingStarted`. `stop()` -> `.stopTapped` + `stopRecording()`.
+// read on ticks is throttled to one per `ThrottledStorageChecker.defaultInterval` (2 s) of clock time, so low space is
+// caught within 2 s plus one tick; it is read fresh right after `recordingStarted` (and the throttle restarts, so the
+// first recording tick reads too), at Start and at the writer request.
+// `stop()` -> `.stopTapped` + `stopRecording()`.
 // `thermal(.shutdown)` while recording -> finalize like `limitReached`.
 //
 // Writers. `writerStopped(url)` of the current writer -> `.failed(.writerFailed)` at once, `cancelRecording(at: url)`,
@@ -108,7 +111,9 @@ public final class RecordingModel {
     @ObservationIgnored private let camera: any CameraCapturing
     @ObservationIgnored private let authorizer: any CameraAuthorizing
     @ObservationIgnored private let store: any VideoStore
-    @ObservationIgnored private let storage: any StorageChecking
+    /// Free-space reads: throttled on ticks (`ThrottledStorageChecker.defaultInterval`), fresh at Start, at the
+    /// writer request and right after `recordingStarted`.
+    @ObservationIgnored private let storage: ThrottledStorageChecker
     @ObservationIgnored private let backgroundTasks: any BackgroundTaskRunning
     @ObservationIgnored private let clock: any RecordingClock
     @ObservationIgnored private let limits: RecordingLimits
@@ -170,7 +175,7 @@ public final class RecordingModel {
         self.camera = camera
         self.authorizer = authorizer
         self.store = store
-        self.storage = storage
+        self.storage = ThrottledStorageChecker(storage: storage, clock: clock)
         self.backgroundTasks = backgroundTasks
         self.clock = clock
         self.limits = limits
@@ -239,7 +244,7 @@ public final class RecordingModel {
 
     public func startCountdown() {
         guard phase == .previewing else { return }
-        guard limits.canStart(freeBytes: storage.freeBytes()) else {
+        guard limits.canStart(freeBytes: storage.freshFreeBytes()) else {
             send(.failed(.lowStorage))
             return
         }
@@ -379,7 +384,9 @@ public final class RecordingModel {
                 writerStartDeadline = nil
                 recordingStart = clock.now
                 send(.recordingStarted(destination: url))
-                evaluateLimits(elapsed: 0)
+                evaluateLimits(elapsed: 0, freeBytes: storage.freshFreeBytes())
+                // The tick throttle starts at the first recording tick, so a drop right after Start is seen on it.
+                storage.invalidate()
             } else if url != currentDestination {
                 camera.cancelRecording(at: url)
                 discardClip(url)
@@ -471,7 +478,7 @@ public final class RecordingModel {
             guard let start = recordingStart else { return }
             let elapsed = now - start
             send(.elapsed(elapsed))
-            if let value = phase.elapsed { evaluateLimits(elapsed: value) }
+            if let value = phase.elapsed { evaluateLimits(elapsed: value, freeBytes: storage.throttledFreeBytes()) }
         default:
             break
         }
@@ -485,16 +492,16 @@ public final class RecordingModel {
             writerStartDeadline = clock.now + CaptureTimeouts.writerStart
             camera.startRecording(to: url)
         } catch {
-            send(.failed(limits.canStart(freeBytes: storage.freeBytes()) ? .writerFailed : .lowStorage))
+            send(.failed(limits.canStart(freeBytes: storage.freshFreeBytes()) ? .writerFailed : .lowStorage))
         }
     }
 
     /// While recording: the warning, then the duration cap / free-space reserve (a normal finish).
-    private func evaluateLimits(elapsed: TimeInterval) {
+    private func evaluateLimits(elapsed: TimeInterval, freeBytes: @autoclosure () -> Int64) {
         guard case .recording = phase else { return }
         let warn = limits.shouldWarn(elapsed: elapsed)
         if warn != showsLimitWarning { showsLimitWarning = warn }
-        if limits.shouldStop(elapsed: elapsed, freeBytes: storage.freeBytes()) {
+        if limits.shouldStop(elapsed: elapsed, freeBytes: freeBytes()) {
             send(.limitReached)
             camera.stopRecording()
         }
