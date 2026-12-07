@@ -5,12 +5,20 @@ device. Check on an iPhone (and an iPad for orientation) before merging `feature
 
 ## Person picker (after analysis)
 - IMG_7330 / IMG_7510 imported: the picker appears; picking the lifter gives reps (compare `squat-cli --track N`).
-- Frame grab: time and HDR tone-mapping on 4K/HEVC/HDR clips; leaving the picker mid-load stops the generator.
-- Picture lines up with outlines: portrait, landscape, rotated, front camera, non-zero start time.
-- Taps: small/distant people (44 pt targets into letterbox), overlapping people go to the nearest, taps inside the ScrollView.
-- VoiceOver: one element per person, "Not in this picture." hint, dimmed rows while re-choosing.
+- Cards: one per person, each a close-up at that person's own moment (`squat-cli --debug` `card frame:` lines say
+  which frame); the lifter's card is at the bottom of their squat; centred, head intact, legible when distant.
+- Card and full-frame grab time, peak memory and HDR tone-mapping on 4K/HEVC/HDR clips (up to 6 grabs at 2560 px);
+  leaving the picker mid-load stops the generator.
+- See full frame: the picture lines up with the outlines (portrait, landscape, rotated, front camera, non-zero
+  start time); taps pick the nearest person; Back to people; quick card / full frame / back switching shows no
+  stale picture; a failed picture shows "Picture unavailable" and the buttons still work.
+- Taps: small/distant people (44 pt targets), overlapping people go to the nearest, taps inside the ScrollView.
+- VoiceOver: one element per card with the "See full frame" action (the visible button is not read); in full
+  frame one button per person plus Back; cards read as dimmed while re-choosing.
+- Largest Dynamic Type: one column of cards, scrolling, "None of these" reachable.
 - Change person -> pick: the video stays on screen (`.rebuilding`), scrubber and play greyed, nothing reloads.
-- Ambiguous clip -> pick / None of these / reset during a re-run; nothing left in tmp; up to 6 people.
+- Ambiguous clip -> pick / None of these / reset during a re-run; nothing left in tmp; up to 6 people, people
+  entering and leaving between card moments; backgrounding with the picker open (cards or full frame).
 
 ## Recording: camera and file
 - Permission prompt; denied screen's Open Settings and Import instead; restricted screen.
