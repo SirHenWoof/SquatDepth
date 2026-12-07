@@ -6,9 +6,9 @@ import SquatPipeline
 /// View-space layout of the person picker's tappable outlines (milestone 5, P8). Pure.
 /// Contract: Tests/SquatUITests/PersonPickerLayoutTests.swift.
 ///
-/// Boxes come from `TrackBox.person` at the shared picker frame and are mapped through `OverlayGeometry`
-/// (aspect-fit video rect, y-up flip). People missing from the shared frame, unknown tracks, missing boxes and
-/// non-finite boxes get no entry (they stay list-only in the picker).
+/// Boxes come from `TrackBox.person` at one frame (a card's full frame) and are mapped through `OverlayGeometry`
+/// (aspect-fit video rect, y-up flip). Unknown tracks, people without a box at that frame and non-finite boxes get
+/// no entry (they are still choosable from their card and the full-frame button list).
 public struct PersonPickerLayout: Sendable, Equatable {
     /// Padding on each side, as a fraction of the person box's width (x) and height (y).
     public static let padFraction = 0.06
@@ -29,7 +29,7 @@ public struct PersonPickerLayout: Sendable, Equatable {
         public var hitRect: CGRect
         /// Number badge position: top centre of the outline, `(outline.midX, outline.minY)`.
         public var labelPoint: CGPoint
-        /// The person's anchor at the picker frame in view points; the outline centre when there is none.
+        /// The person's anchor at the frame in view points; the outline centre when there is none.
         public var anchor: CGPoint
 
         public init(
@@ -46,23 +46,10 @@ public struct PersonPickerLayout: Sendable, Equatable {
         }
     }
 
-    /// One per presentation person present in the shared picker frame with a usable box, presentation order.
+    /// One per given person with a usable box at the frame, in the given order.
     public var entries: [Entry]
     /// `OverlayGeometry.videoRect(contentAspect:in:)`; nil when the aspect or view size is unusable.
     public var videoRect: CGRect?
-
-    /// Outlines for the presentation's people present in its shared picker frame (thin wrapper over
-    /// `init(people:frameIndex:selection:viewSize:contentAspect:)`).
-    public init(
-        presentation: PersonPickerPresentation, selection: SubjectSelection, viewSize: CGSize, contentAspect: Double
-    ) {
-        // No shared frame: no people, but the video rect is still computed.
-        let present = Set(presentation.frame?.present ?? [])
-        self.init(
-            people: presentation.people.filter { present.contains($0.id) },
-            frameIndex: presentation.frame?.frameIndex ?? 0, selection: selection, viewSize: viewSize,
-            contentAspect: contentAspect)
-    }
 
     /// Outlines for `people` at `frameIndex` (picker cards, T3): one entry per given person whose track is in
     /// `selection` and has a usable box at that frame, in `people` order. No `present` filter: the caller chooses.

@@ -2,11 +2,12 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 
-/// Extracts one still frame of a video, upright, for the person picker (milestone 5, P7).
+/// Extracts one still frame of a video, upright, for the person picker cards and full frame (milestone 5, P7;
+/// picker cards T4) and the history thumbnail.
 ///
 /// Contract:
 /// - `playerTime` is a PLAYER time (asset timeline), used as given. Callers pass
-///   `PersonPickerPresentation.frameTime` / `Person.frameTime`, which already include
+///   `PersonPickerPresentation.Card.time` / `FullFrame.time`, which already include
 ///   `candidates.originalStartTime`; the provider never adds it again.
 /// - The image is upright (the track's preferredTransform is applied) and its long side never exceeds 1280 px
 ///   (`maximumDimension` px for the three-argument call).

@@ -19,22 +19,15 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         public var position: Position?
         /// Palette slot for this person's outline/button: `number - 1`.
         public var colorIndex: Int
-        /// Player time of the frame that shows this person: the shared frame when `isInSharedFrame`, else their own
-        /// `frame.missing` frame. nil when that index is outside `candidates.times`.
-        public var frameTime: TimeInterval?
-        /// True exactly when `id` is in `frame.present`.
-        public var isInSharedFrame: Bool
         /// This person's own card moment (picker cards, T4): their `SubjectSelection.cardFrames` frame; nil when
         /// the selection gives none for them.
         public var card: Card?
 
         public init(
             id: TrackID, number: Int, label: String, accessibilityLabel: String, position: Position?, colorIndex: Int,
-            frameTime: TimeInterval? = nil, isInSharedFrame: Bool = false, card: Card? = nil
+            card: Card? = nil
         ) {
             self.card = card
-            self.frameTime = frameTime
-            self.isInSharedFrame = isInSharedFrame
             self.id = id
             self.number = number
             self.label = label
@@ -93,23 +86,16 @@ public struct PersonPickerPresentation: Sendable, Equatable {
 
     /// Pickable people, left to right.
     public var people: [Person]
-    /// `selection.pickerFrame(for: pickable, in: candidates)`; nil when there is nothing to show.
-    public var frame: PickerFrame?
-    /// Player time of `frame.frameIndex`: `candidates.times[i] + candidates.originalStartTime`; nil without a frame or
-    /// when the index is out of bounds.
-    public var frameTime: TimeInterval?
     /// "None of these" is offered (always true: dismissing returns to results).
     public var showsNoneOfThese: Bool
     /// True when reached from results ("Change person"), false when reached from an ambiguous run.
     public var returnsToResults: Bool
 
     public init(session: AnalysisSession, returnsToResults: Bool) {
-        // One config for both calls, so the picker frame's minSquatMotion gate matches the pickable rule.
+        // One config for both calls, so the card frames' minSquatMotion gate matches the pickable rule.
         let config = SubjectSelection.Config()
         let pickable = session.selection.pickableTracks(config: config)
         let candidates = session.candidates
-        let frame = pickable.isEmpty ? nil : session.selection.pickerFrame(for: pickable, in: candidates, config: config)
-        let sharedTime = frame.flatMap { Self.playerTime(frameIndex: $0.frameIndex, in: candidates) }
         let cardFrames = pickable.isEmpty
             ? [:] : session.selection.cardFrames(for: pickable, in: candidates, config: config)
         let tracks = Dictionary(
@@ -118,13 +104,6 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         self.people = pickable.enumerated().map { index, id in
             let number = index + 1
             let position = Self.position(index: index, count: pickable.count)
-            let inShared = frame?.present.contains(id) ?? false
-            let time: TimeInterval?
-            if inShared {
-                time = sharedTime
-            } else {
-                time = frame?.missing[id].flatMap { Self.playerTime(frameIndex: $0, in: candidates) }
-            }
             let card = cardFrames[id].map { cf in
                 Card(
                     frameIndex: cf.frameIndex, time: Self.playerTime(frameIndex: cf.frameIndex, in: candidates),
@@ -133,15 +112,13 @@ public struct PersonPickerPresentation: Sendable, Equatable {
             return Person(
                 id: id, number: number, label: Copy.personLabel(number),
                 accessibilityLabel: Copy.personAccessibilityLabel(number, position: position),
-                position: position, colorIndex: index, frameTime: time, isInSharedFrame: inShared, card: card)
+                position: position, colorIndex: index, card: card)
         }
         var presentAt: [Int: [TrackID]] = [:]
         for index in Set(cardFrames.values.map(\.frameIndex)) {
             presentAt[index] = pickable.filter { tracks[$0]?.boxes[index]?.person != nil }
         }
         self.presentAtCardFrame = presentAt
-        self.frame = frame
-        self.frameTime = sharedTime
         self.showsNoneOfThese = true
         self.returnsToResults = returnsToResults
     }

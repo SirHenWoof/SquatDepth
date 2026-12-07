@@ -267,7 +267,7 @@ struct PersonPickerCopyTests {
     @Test func fixedStrings() {
         #expect(Copy.changePersonButton == "Change person")
         #expect(Copy.personPickerTitle == "Who's lifting?")
-        #expect(Copy.personPickerInstructions == "Tap the person to analyze.")
+        #expect(Copy.personPickerInstructions == "Tap a person to analyze.")  // picker cards T5
         #expect(Copy.noneOfTheseButton == "None of these")
         #expect(Copy.manualChoiceNote == "You chose who to analyze.")
         // Deviation from the brief's "Analyzing…" (ellipsis character): the app already says "Analyzing..." with
