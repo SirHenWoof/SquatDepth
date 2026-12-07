@@ -18,11 +18,15 @@ public struct LiveVideoAnalyzer: VideoAnalyzing {
     public var analyzer: SquatAnalyzer
     /// Per-frame people source; Vision when nil (tests inject scripted detections).
     public var candidateSource: CandidateSource?
+    /// Replaces the probed asset duration (tests only). TODO(engineer): pass to `VideoProbe.probe`.
+    public var probeDurationProvider: (@Sendable (URL) async throws -> TimeInterval)?
 
     public init(
         processor: VideoProcessor = VideoProcessor(), analyzer: SquatAnalyzer = SquatAnalyzer(),
-        candidateSource: CandidateSource? = nil
+        candidateSource: CandidateSource? = nil,
+        probeDurationProvider: (@Sendable (URL) async throws -> TimeInterval)? = nil
     ) {
+        self.probeDurationProvider = probeDurationProvider
         self.processor = processor
         self.analyzer = analyzer
         self.candidateSource = candidateSource

@@ -13,6 +13,10 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
     case couldNotImport
     /// `VideoImportError.insufficientSpace` (not enough free space to copy the video into the workspace).
     case notEnoughSpace
+    /// Clip shorter than `VideoProbe.minDuration` (2 s). TODO(engineer): thrown by LiveVideoAnalyzer.
+    case tooShort
+    /// Clip longer than `VideoProbe.maxDuration` (10 min). TODO(engineer): thrown by LiveVideoAnalyzer.
+    case tooLong
     /// Anything else.
     case unexpected
 
@@ -24,6 +28,8 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
         case .noVideoTrack: Copy.failureNoVideoTrack
         case .couldNotImport: Copy.failureCouldNotImport
         case .notEnoughSpace: Copy.failureNotEnoughSpace
+        case .tooShort: Copy.failureTooShort
+        case .tooLong: Copy.failureTooLong
         case .unexpected: Copy.failureUnexpected
         }
     }

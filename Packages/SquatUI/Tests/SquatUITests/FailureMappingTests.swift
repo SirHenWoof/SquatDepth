@@ -71,3 +71,20 @@ struct NotEnoughSpaceMappingTests {
         #expect(message != AnalysisFailure.couldNotImport.userMessage)
     }
 }
+
+@Suite("FailureMapping tooShort/tooLong (T1.4b)")
+struct TooShortTooLongMappingTests {
+    @Test func passThrough() {
+        #expect(FailureMapping.outcome(for: AnalysisFailure.tooShort) == .failure(.tooShort))
+        #expect(FailureMapping.outcome(for: AnalysisFailure.tooLong) == .failure(.tooLong))
+    }
+
+    @Test func messagesMatchCopyAndNameTheLimit() {
+        #expect(AnalysisFailure.tooShort.userMessage == Copy.failureTooShort)
+        #expect(AnalysisFailure.tooLong.userMessage == Copy.failureTooLong)
+        #expect(Copy.failureTooShort.contains("2 seconds"))
+        #expect(Copy.failureTooLong.contains("10 minutes"))
+        #expect(AnalysisFailure.tooShort.actionTitle == "Choose another video")
+        #expect(AnalysisFailure.tooLong.actionTitle == "Choose another video")
+    }
+}

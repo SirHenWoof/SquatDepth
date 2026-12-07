@@ -47,6 +47,9 @@ public enum Copy {
         "We couldn't copy that video into the app. Make sure it's downloaded and available, then try again."
     public static let failureNotEnoughSpace =
         "There isn't enough free space on this device to open that video. Free up some space, then try again."
+    // TODO(engineer): real copy; tooShort must name 2 seconds, tooLong 10 minutes.
+    public static let failureTooShort = "TODO"
+    public static let failureTooLong = "TODO "
     public static let failureUnexpected = "Something went wrong while analyzing the video. Please try again."
 
     // Recording failures (M5 C8)
