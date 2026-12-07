@@ -47,8 +47,10 @@ public enum Copy {
     public static let failureNoVideoTrack = "That file doesn't contain any video."
     public static let failureCouldNotImport =
         "We couldn't copy that video into the app. Make sure it's fully downloaded and available, then choose it again."
+    /// Names the real Storage path (the "Free up space" button cannot open it) and the real next step: the
+    /// copy is gone, so the video must be chosen again (pinned by FailureRecoveryTests).
     public static let failureNotEnoughSpace =
-        "There isn't enough free space on this device to open that video. Free up some space in the Settings app under General, then choose the video again."
+        "There isn't enough free space on this device to open that video. Free up some space in Settings > General > iPhone Storage (iPad Storage on iPad), then choose the video again."
     public static let failureUnexpected = "Something went wrong while analyzing the video. Choose the video again, or choose another one."
 
     // Recording failures (M5 C8)

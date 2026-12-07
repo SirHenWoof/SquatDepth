@@ -198,7 +198,6 @@ public struct RootView: View {
                 contentAspect: session.candidates.imageAspectRatio, onChooseAnother: model.reset,
                 onChangePerson: model.canChangePerson ? { model.changePerson() } : nil)
         case .failed(let failure):
-            // No onTryAgain: a failure discards the working copy, so there is nothing to re-run (T1.7).
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:
             CancelledView(onAnalyzeAgain: model.canRetry ? { model.retry() } : nil, onChooseAnother: model.reset)

@@ -27,35 +27,34 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
         case .unexpected: Copy.failureUnexpected
         }
     }
-    /// Title of the recovery action when no working copy is kept (today's failure path). Never empty.
-    public var actionTitle: String { recovery(hasRetainedCopy: false).title }
+    /// Title of the failure screen's one action (`recovery.title`). Never empty.
+    public var actionTitle: String { recovery.title }
 
-    /// The action that fits this failure (T1.7). `hasRetainedCopy` is true when the working copy of the video is still kept.
-    /// - `notEnoughSpace` -> `.freeUpSpace` (with or without a copy: retrying cannot help until space is freed).
-    /// - `unexpected` / `couldNotImport` with a kept copy -> `.tryAgain` (a transient problem a re-run may clear).
-    /// - Bad inputs (`fileMissing`, `unreadable`, `noVideoTrack`) -> `.chooseAnotherVideo`: retrying the same file cannot help.
-    /// - Without a copy there is nothing to re-run -> `.chooseAnotherVideo`.
-    public func recovery(hasRetainedCopy: Bool) -> FailureRecovery {
+    /// The action that fits this failure (T1.7).
+    /// - `notEnoughSpace` -> `.freeUpSpace`: the message names where to free space; the button returns to the start
+    ///   screen (iOS has no public link to Storage settings).
+    /// - Everything else -> `.chooseAnotherVideo`. A failure always discards the working copy
+    ///   (`AnalysisViewModel`), so there is nothing to re-run: the retained-copy action ("Analyze again") lives on
+    ///   the cancelled and interrupted screens only, where the copy is kept.
+    /// Exhaustive on purpose: a new case (e.g. T1.4b's `tooShort` / `tooLong`) must pick its action here.
+    public var recovery: FailureRecovery {
         switch self {
         case .notEnoughSpace: .freeUpSpace
-        case .unexpected, .couldNotImport: hasRetainedCopy ? .tryAgain : .chooseAnotherVideo
-        case .fileMissing, .unreadable, .noVideoTrack: .chooseAnotherVideo
+        case .fileMissing, .unreadable, .noVideoTrack, .couldNotImport, .unexpected: .chooseAnotherVideo
         }
     }
 }
 
-/// The recovery action offered on the failure screen.
+/// The recovery action offered on the failure screen. Both return to the start screen; only the wording differs.
 public enum FailureRecovery: Sendable, Equatable, CaseIterable {
     case chooseAnotherVideo
     case freeUpSpace
-    case tryAgain
 
     /// Button title from `Copy`.
     public var title: String {
         switch self {
         case .chooseAnotherVideo: Copy.chooseAnotherVideo
         case .freeUpSpace: Copy.freeUpSpace
-        case .tryAgain: Copy.tryAgain
         }
     }
 }
