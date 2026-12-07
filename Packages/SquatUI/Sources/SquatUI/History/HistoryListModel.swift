@@ -12,8 +12,7 @@ public protocol HistoryManaging: Sendable {
 
 extension HistoryStore: HistoryManaging {}
 
-/// State behind `HistoryListView`.
-// TODO(engineer): implement.
+/// State behind `HistoryListView`. Store calls run on the store's own actor; state changes stay on the main actor.
 @MainActor @Observable
 public final class HistoryListModel {
     public enum LoadState: Equatable, Sendable { case idle, loading, loaded, failed }
@@ -30,9 +29,42 @@ public final class HistoryListModel {
     }
 
     /// Lists entries and total bytes, then rebuilds `presentation`. On failure: `loadState == .failed`, rows kept.
-    public func load() async {}
+    public func load() async {
+        loadState = .loading
+        do {
+            let listings = try await store.list()
+            let bytes = try await store.totalBytes()
+            presentation = HistoryListPresentation.present(listings: listings, totalBytes: bytes)
+            loadState = .loaded
+        } catch {
+            loadState = .failed
+        }
+    }
     /// Deletes one entry, then reloads. On failure keeps the rows and sets `actionError`.
-    public func delete(id: UUID) async {}
+    public func delete(id: UUID) async {
+        do {
+            try await store.delete(id)
+            actionError = nil
+        } catch {
+            actionError = Copy.historyActionFailed
+            return
+        }
+        await load()
+    }
     /// Deletes everything (unreadable rows too), then reloads. On failure keeps the rows and sets `actionError`.
-    public func deleteAll() async {}
+    public func deleteAll() async {
+        do {
+            try await store.deleteAll()
+            actionError = nil
+        } catch {
+            actionError = Copy.historyActionFailed
+            return
+        }
+        await load()
+    }
+
+    /// The thumbnail file of a row (nil for unreadable rows). The file may be missing or empty.
+    public func thumbnailURL(for row: HistoryListPresentation.Row) -> URL? {
+        row.entryID.map { store.thumbnailURL(for: $0) }
+    }
 }

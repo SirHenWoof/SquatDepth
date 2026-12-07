@@ -14,8 +14,10 @@ struct ImportView: View {
     var recorder: RecorderPresenter? = nil
     /// T3.4: the History entry. nil hides it.
     var history: HistoryListModel? = nil
+    /// T3.6: "Keep videos in history", shown in the history list.
+    var historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
 
-    var showsHistoryButton: Bool { false } // TODO(engineer): history != nil
+    var showsHistoryButton: Bool { history != nil }
     var historyLabel: String { Copy.historyTitle }
 
     var showsRecordButton: Bool { recorder?.isAvailable == true }
@@ -31,8 +33,19 @@ struct ImportView: View {
     /// The failure shown under the intro (nil = none).
     @State private var importError: AnalysisFailure?
     @State private var showsFileImporter = false
+    /// T3.4: the history list is pushed on this screen's NavigationStack (outside the Phase machine).
+    @State private var showsHistory = false
 
     var body: some View {
+        NavigationStack {
+            screen
+                .navigationDestination(isPresented: $showsHistory) {
+                    if let history { HistoryListView(model: history, settings: historySettings) }
+                }
+        }
+    }
+
+    private var screen: some View {
         Group {
             if isLoadingPhoto {
                 // The system is exporting the video (possibly downloading from iCloud); allow cancelling.
@@ -114,6 +127,17 @@ struct ImportView: View {
                 case .failure(let error):
                     if (error as? CocoaError)?.code != .userCancelled { importError = .couldNotImport }
                 }
+            }
+
+            if showsHistoryButton {
+                Button {
+                    showsHistory = true
+                } label: {
+                    Label(historyLabel, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.large)
+                .accessibilityLabel(historyLabel)
             }
         }
         .padding()

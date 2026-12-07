@@ -296,22 +296,27 @@ public enum Copy {
         return "\(total) \(noun): \(passed) depth met, \(failed) above parallel, \(uncertain) couldn't tell."
     }
 
-    // History (T3.4/T3.6). TODO(engineer): real wording; tests only require these to be non-empty and distinct.
-    public static let historyTitle = "TODO History"
-    public static let historyEmptyTitle = "TODO empty title"
-    public static let historyEmptyMessage = "TODO empty message"
-    public static let historyDelete = "TODO Delete"
-    public static let historyDeleteAll = "TODO Delete all"
-    public static let historyDeleteAllConfirmTitle = "TODO confirm title"
-    public static let historyDeleteAllConfirmMessage = "TODO confirm message"
-    public static let historyUnreadableTitle = "TODO unreadable"
-    public static let historyUnreadableCorrupt = "TODO corrupt"
-    public static let historyUnreadableNewer = "TODO newer app"
-    public static let historyLoadFailed = "TODO load failed"
-    public static let historyActionFailed = "TODO action failed"
-    public static let keepVideosToggle = "TODO Keep videos in history"
-    public static let keepVideosFootnote = "TODO keep videos footnote"
-    public static let videoNotKept = "TODO Video not kept"
-    public static func historyRepSummary(total: Int, passed: Int, failed: Int, uncertain: Int) -> String { "TODO" }
-    public static func historyStorageUsed(_ size: String) -> String { "TODO \(size)" }
+    // History (T3.4/T3.6)
+    public static let historyTitle = "History"
+    public static let historyEmptyTitle = "No saved sets yet"
+    public static let historyEmptyMessage = "Analyzed sets are saved here automatically, on this device only."
+    public static let historyDelete = "Delete"
+    public static let historyDeleteAll = "Delete all"
+    public static let historyDeleteAllConfirmTitle = "Delete all saved sets?"
+    public static let historyDeleteAllConfirmMessage = "This removes every saved result and video from this device. It can't be undone."
+    public static let historyDeleteAllCancel = "Cancel"
+    public static let historyUnreadableTitle = "Can't open this entry"
+    public static let historyUnreadableCorrupt = "The saved files are damaged. Delete all removes them."
+    public static let historyUnreadableNewer = "Saved by a newer version of the app. Update to open it."
+    public static let historyLoadFailed = "Couldn't load your history."
+    public static let historyActionFailed = "Couldn't delete. Please try again."
+    public static let keepVideosToggle = "Keep videos in history"
+    public static let keepVideosFootnote = "Off: only results are saved. On: new sets also keep their video, which uses more storage."
+    public static let videoNotKept = "Video not kept"
+    /// "N reps: a depth met, b above parallel, c couldn't tell." ("1 rep" when singular).
+    public static func historyRepSummary(total: Int, passed: Int, failed: Int, uncertain: Int) -> String {
+        summary(total: total, passed: passed, failed: failed, uncertain: uncertain)
+    }
+    /// "Storage used: 12 MB".
+    public static func historyStorageUsed(_ size: String) -> String { "Storage used: \(size)" }
 }
