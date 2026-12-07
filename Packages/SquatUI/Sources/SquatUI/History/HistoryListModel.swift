@@ -22,10 +22,56 @@ public final class HistoryListModel {
     /// Non-nil after a failed delete / delete all (rows are kept); cleared by the next successful operation.
     public private(set) var actionError: String?
     @ObservationIgnored public let store: any HistoryManaging
+    /// Builds the detail of an entry (T3.5). nil: rows do not open.
+    @ObservationIgnored private let makeDetail: (@MainActor (UUID) -> HistoryDetailModel)?
+    /// The detail pushed on the list's NavigationStack (nil = the list is on top).
+    private(set) var detail: HistoryDetailModel?
 
-    public init(store: any HistoryManaging, initial: HistoryListPresentation = .empty) {
+    public convenience init(store: any HistoryManaging, initial: HistoryListPresentation = .empty) {
+        self.init(store: store, initial: initial, makeDetail: nil)
+    }
+
+    init(
+        store: any HistoryManaging, initial: HistoryListPresentation = .empty,
+        makeDetail: (@MainActor (UUID) -> HistoryDetailModel)?
+    ) {
         self.store = store
         self.presentation = initial
+        self.makeDetail = makeDetail
+    }
+
+    /// Production wiring: the list and its details read the same store actor; details play through
+    /// `AVPlayerAdapter` (iOS) or a no-op player (macOS).
+    static func live(store: HistoryStore) -> HistoryListModel {
+        HistoryListModel(store: store, makeDetail: { id in
+            #if os(iOS)
+            let player: any PlayerControlling = AVPlayerAdapter()
+            #else
+            let player: any PlayerControlling = NoOpPlayer()
+            #endif
+            return HistoryDetailModel(id: id, source: store, playback: PlaybackModel(player: player))
+        })
+    }
+
+    /// True for entry rows when details can be built; unreadable rows never open.
+    func canOpen(_ row: HistoryListPresentation.Row) -> Bool {
+        makeDetail != nil && row.opensDetail && row.entryID != nil
+    }
+
+    /// Pushes the detail of `row` (ignored when `canOpen(row)` is false).
+    func open(_ row: HistoryListPresentation.Row) {
+        guard canOpen(row), let id = row.entryID, let makeDetail else { return }
+        detail = makeDetail(id)
+    }
+
+    /// Pops the detail ("Done", or the back button). The detail view tears its player down when it goes away.
+    func closeDetail() { detail = nil }
+
+    /// The open entry was deleted from its detail: pops at once, then reloads so the row and storage line update.
+    @discardableResult
+    func detailDeleted() -> Task<Void, Never> {
+        detail = nil
+        return Task { await load() }
     }
 
     /// Lists entries and total bytes, then rebuilds `presentation`. On failure: `loadState == .failed`, rows kept.

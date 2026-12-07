@@ -84,7 +84,7 @@ public struct RootView: View {
                 pauseGate: pauseGate,
                 diagnostics: DiagnosticsExport.live(workspaceDirectory: importer.workspaceDirectory)),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder,
-            history: historyStore.map { HistoryListModel(store: $0) }, historySettings: settings)
+            history: historyStore.map { HistoryListModel.live(store: $0) }, historySettings: settings)
     }
 
     /// Injection seam for tests and previews. `makeRecorder` builds the recorder (C13); nil hides "Record a set".

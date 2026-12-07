@@ -60,7 +60,7 @@ struct HistoryListView: View {
             } else {
                 Section {
                     ForEach(presentation.rows) { row in
-                        HistoryRowView(row: row, thumbnailURL: model.thumbnailURL(for: row))
+                        rowView(row)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 if row.canDelete, let id = row.entryID {
                                     Button(role: .destructive) {
@@ -77,6 +77,9 @@ struct HistoryListView: View {
             }
         }
         .navigationTitle(Copy.historyTitle)
+        .navigationDestination(isPresented: detailIsPresented) {
+            if let detail = model.detail { detailView(for: detail) }
+        }
         .toolbar {
             if presentation.canDeleteAll {
                 ToolbarItem(placement: .destructiveAction) {
@@ -96,6 +99,39 @@ struct HistoryListView: View {
         .onChange(of: model.actionError) { _, error in
             if let error { AccessibilityNotification.Announcement(error).post() }
         }
+    }
+
+    /// Entry rows are buttons that push the detail; unreadable rows are plain.
+    @ViewBuilder private func rowView(_ row: HistoryListPresentation.Row) -> some View {
+        let content = HistoryRowView(row: row, thumbnailURL: model.thumbnailURL(for: row))
+        if model.canOpen(row) {
+            Button { model.open(row) } label: {
+                HStack {
+                    content
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    /// The back button (or a swipe back) pops via the binding; Done and a delete pop via the model.
+    private var detailIsPresented: Binding<Bool> {
+        Binding(get: { model.detail != nil }, set: { if !$0 { model.closeDetail() } })
+    }
+
+    /// The pushed T3.5 detail. Done pops; a delete pops and reloads the list. Test seam (HistoryListNavigationTests).
+    func detailView(for detail: HistoryDetailModel) -> HistoryDetailView {
+        HistoryDetailView(
+            model: detail, onDone: { model.closeDetail() },
+            onDeleted: { model.detailDeleted() })
     }
 
     private func message(_ text: String) -> some View {
