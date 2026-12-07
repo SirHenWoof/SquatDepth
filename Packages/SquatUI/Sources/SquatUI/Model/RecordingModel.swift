@@ -89,7 +89,8 @@ import Synchronization
 // - C13 failed camera switch: a `runtimeError` after `switchCamera()` and before the camera's next `.configured`
 //   reverts `cameraPosition` to the camera that was working (and restarts the guide); the next `retry()` always calls
 //   `configure(position:)` + `startPreview()` with it, even if the session reports running (the controller's last
-//   configure was the failed camera). Several switches before a `.configured` revert to the last confirmed camera.
+//   configure was the failed camera). Several switches before a `.configured` revert to the last confirmed camera,
+//   including A -> B -> A (the position is unchanged but the retry still reconfigures it).
 
 @MainActor @Observable
 public final class RecordingModel {
@@ -335,8 +336,9 @@ public final class RecordingModel {
     public func switchCamera() {
         guard phase == .previewing else { return }
         if switchedFrom == nil { switchedFrom = cameraPosition }
+        // Kept even when this lands back on the confirmed camera: that configure is unconfirmed too (A -> B -> A),
+        // so a failure before its `.configured` must still reconfigure on retry.
         cameraPosition = cameraPosition == .front ? .back : .front
-        if cameraPosition == switchedFrom { switchedFrom = nil }  // back on the confirmed camera
         restartGuide()
         camera.configure(position: cameraPosition)
     }
