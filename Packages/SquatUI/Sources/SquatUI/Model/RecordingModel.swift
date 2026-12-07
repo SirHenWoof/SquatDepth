@@ -76,6 +76,10 @@ import Synchronization
 // - When all interruption sources end in `.previewInterrupted` with the session NOT running and the interruption did
 //   not begin while configuring, the model calls `startPreview()` and resumes on the camera's next `.configured`
 //   (only while no source is on; a new source cancels the pending resume).
+// - T4.5 finishing watchdog (checked on ticks): in `.finishing` with the scene not backgrounded, no writer event by
+//   `clock.now >= finishing start + CaptureTimeouts.writerFinish` -> `cancelRecording(at:)`, `store.discard`,
+//   `.failed(.writerFailed)`. While backgrounded only the background-task expiry applies; returning to `.active`
+//   while still finishing restarts the timeout from that moment.
 // - A scene `.background` while already finishing a normal Stop or limit finish also holds one background task until
 //   the writer is done (expiry: cancel, discard, `.failed(.writerFailed)`).
 // - `runtimeError` while the preview is interrupted: `.configurationFailed` if that interruption began while
@@ -137,6 +141,10 @@ public final class RecordingModel {
     /// Writer-start watchdog: `clock.now` at countdown(0) + `CaptureTimeouts.writerStart`. Tied to
     /// `awaitedDestination` (cleared with it), so a deadline from an earlier attempt never applies to the next.
     @ObservationIgnored private var writerStartDeadline: TimeInterval?
+    /// Finishing watchdog (T4.5): `clock.now` when `.finishing` began (or the scene last became `.active` while
+    /// finishing) + `CaptureTimeouts.writerFinish`. Checked on ticks only while the scene is not backgrounded;
+    /// cleared whenever the phase leaves `.finishing`.
+    @ObservationIgnored private var writerFinishDeadline: TimeInterval?
     /// `clock.now` when the current writer's `recordingStarted` was handled.
     @ObservationIgnored private var recordingStart: TimeInterval?
     @ObservationIgnored private var thermal: ThermalLevel = .nominal
@@ -357,6 +365,8 @@ public final class RecordingModel {
         case .active:
             guard sceneBackgrounded else { return }
             sceneBackgrounded = false
+            // Back in the foreground while still finishing: a full watchdog timeout from now.
+            if case .finishing = phase { writerFinishDeadline = clock.now + CaptureTimeouts.writerFinish }
             releaseHeldHandOver()
             interruptionSourceEnded()
         default:
@@ -473,6 +483,10 @@ public final class RecordingModel {
         case .countdown(0):
             if let deadline = writerStartDeadline, awaitedDestination != nil, now >= deadline {
                 giveUpAwaitedWriter()
+            }
+        case .finishing(_, let destination):
+            if !sceneBackgrounded, let deadline = writerFinishDeadline, now >= deadline {
+                giveUpFinishingWriter(destination)
             }
         case .recording:
             guard let start = recordingStart else { return }
@@ -592,7 +606,12 @@ public final class RecordingModel {
             recordingStart = nil
             if showsLimitWarning { showsLimitWarning = false }
         }
-        if case .finishing = phase {} else { endBackgroundTask() }
+        if case .finishing = phase {
+            if writerFinishDeadline == nil { writerFinishDeadline = clock.now + CaptureTimeouts.writerFinish }
+        } else {
+            writerFinishDeadline = nil
+            endBackgroundTask()
+        }
         if phase != .previewInterrupted { resumeOnConfigured = false }
         updateGuide()
     }
@@ -621,6 +640,13 @@ public final class RecordingModel {
     /// The awaited writer died, or never started in time: `afterTransition` cancels and discards it.
     private func giveUpAwaitedWriter() {
         send(.failed(.writerFailed))
+    }
+
+    /// Foreground finishing watchdog fired: the writer never reported. Same outcome as a background-task expiry.
+    private func giveUpFinishingWriter(_ destination: URL) {
+        camera.cancelRecording(at: destination)
+        discardClip(destination)
+        send(.writerFailed(destination))  // -> failed(.writerFailed); afterTransition clears the deadline
     }
 
     /// The writer the phase is tied to (recording or finishing).
