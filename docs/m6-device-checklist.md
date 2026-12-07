@@ -70,7 +70,10 @@ section when its branch lands, and drop any that do not land.
 - T3.4+T3.6 (`HistoryListView`, `HistoryListModel`, `UserDefaultsHistorySettings`, branch `m6/T3.4+T3.6`):
   - List on the import screen: swipe delete, "Delete all" with confirmation, empty state, total size, unreadable
     rows listed and never auto-deleted; VoiceOver one element per row; largest Dynamic Type; Reduce Motion.
-  - Detail (merged in T3.5 but reachable only from the list): Done and delete return to the list; the "re-measured
+  - Detail (merged in T3.5 but reachable only from the list): tapping an entry row (chevron) pushes it, unreadable
+    rows do not open; Done, the back button and swipe-back return to the list and stop the player; a delete from
+    the detail returns to the list with the row and storage line updated (package tests call the `onDeleted`
+    closure directly; the `.onChange` that fires it only runs on a device); the "re-measured
     with the current version" note appears only after a pipeline version change; no Change person. Open time for
     a 5-minute, 2-person entry (re-measure from stored candidates).
   - "Keep videos in history" toggle: off by default. Off: detail shows results and "Video not kept". On: new
