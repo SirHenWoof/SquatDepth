@@ -88,7 +88,13 @@ struct ViewSmokeTests {
         for failure in AnalysisFailure.allCases { smoke(FailureView(failure: failure, onChooseAnother: {})) }
     }
 
-    @Test func cancelledViewBuilds() { smoke(CancelledView(onChooseAnother: {})) }
+    @Test func cancelledViewBuilds() { smoke(CancelledView(onAnalyzeAgain: {}, onChooseAnother: {})) }
+
+    @Test func cancelledAndInterruptedViewsBuildWithoutAnalyzeAgain() {
+        smoke(CancelledView(onAnalyzeAgain: nil, onChooseAnother: {}), "no copy")
+        smoke(InterruptedView(onAnalyzeAgain: nil, onChooseAnother: {}), "no copy")
+        smoke(InterruptedView(onAnalyzeAgain: {}, onChooseAnother: {}), "with copy")
+    }
 
     @Test func importViewBuilds() { smoke(ImportView(store: FakeImporter(), onPick: { _, _ in })) }
 

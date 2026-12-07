@@ -35,17 +35,7 @@ public enum DebugWriter {
         sampleCount: Int = 0, processor: VideoProcessor = VideoProcessor()
     ) async throws -> Output {
         let fm = FileManager.default
-        try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        // Remove stale key-frame images from a previous run so the folder matches this run.
-        // Only plain regular files with generated names are deleted: symlinks (removing the link would be
-        // fine, but we leave it) and directories are skipped, and nothing is ever recursed into.
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
-        for old in (try? fm.contentsOfDirectory(at: outputDirectory, includingPropertiesForKeys: Array(keys))) ?? []
-        where isGeneratedKeyFrameName(old.lastPathComponent) || isGeneratedSampleName(old.lastPathComponent) {
-            guard let v = try? old.resourceValues(forKeys: keys),
-                  v.isSymbolicLink != true, v.isDirectory != true, v.isRegularFile == true else { continue }
-            try? fm.removeItem(at: old)
-        }
+        try prepareDirectory(outputDirectory)
 
         let csvURL = outputDirectory.appendingPathComponent("frames.csv")
         let summaryURL = outputDirectory.appendingPathComponent("summary.txt")
@@ -73,6 +63,43 @@ public enum DebugWriter {
             keyFramePNGs: written.map { outputDirectory.appendingPathComponent($0.fileName) },
             samplePNGs: writtenSamples.map { outputDirectory.appendingPathComponent($0.fileName) },
             keyFrames: keyFrames)
+    }
+
+    /// Note written to summary.txt and printed by `squat-cli --replay --debug`: a replayed `.squatdiag` has no video.
+    public static let imagesSkippedNote = "PNGs skipped: replay of a diagnostics file has no video"
+
+    /// Replay mode (`squat-cli --replay --debug`): there is no video to grab frames from, so this writes
+    /// frames.csv, summary.txt (the normal summary plus `imagesSkippedNote` as its own last line) and
+    /// index.html (no figures) under `outputDirectory`, and NO png files. Stale generated PNGs are still
+    /// removed so the folder matches this run. `Output.keyFramePNGs`/`samplePNGs` are empty; `keyFrames`
+    /// lists the frames that would have been rendered.
+    public static func writeWithoutImages(_ debug: DebugReport, clipName: String, outputDirectory: URL) throws -> Output {
+        try prepareDirectory(outputDirectory)
+        let csvURL = outputDirectory.appendingPathComponent("frames.csv")
+        let summaryURL = outputDirectory.appendingPathComponent("summary.txt")
+        let indexURL = outputDirectory.appendingPathComponent("index.html")
+        try csv(debug).write(to: csvURL, atomically: true, encoding: .utf8)
+        let keyFrames = debug.trace.keyFrames()
+        try (summary(debug, clipName: clipName, keyFrames: keyFrames) + imagesSkippedNote + "\n")
+            .write(to: summaryURL, atomically: true, encoding: .utf8)
+        try indexHTML(clipName: clipName, items: [], debug: debug).write(to: indexURL, atomically: true, encoding: .utf8)
+        return Output(directory: outputDirectory, csv: csvURL, summary: summaryURL, index: indexURL,
+                      keyFramePNGs: [], samplePNGs: [], keyFrames: keyFrames)
+    }
+
+    /// Creates `directory` if needed and removes stale generated keyframe_*.png / sample_*.png files.
+    /// Only plain regular files with generated names are deleted: symlinks (removing the link would be
+    /// fine, but we leave it) and directories are skipped, and nothing is ever recursed into.
+    private static func prepareDirectory(_ directory: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
+        for old in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+        where isGeneratedKeyFrameName(old.lastPathComponent) || isGeneratedSampleName(old.lastPathComponent) {
+            guard let v = try? old.resourceValues(forKeys: keys),
+                  v.isSymbolicLink != true, v.isDirectory != true, v.isRegularFile == true else { continue }
+            try? fm.removeItem(at: old)
+        }
     }
 
     // MARK: - frames.csv
@@ -173,18 +200,34 @@ public enum DebugWriter {
     /// detections), which `poseFrames` has whenever it was built from the CandidateSet.
     static func pickerSummary(_ debug: DebugReport) -> String {
         let sel = debug.selection
-        let pickable = sel.pickableTracks()
+        // One config for both calls, so the picker frame's minSquatMotion gate matches the pickable rule.
+        let config = SubjectSelection.Config()
+        let pickable = sel.pickableTracks(config: config)
         guard pickable.count >= 2 else { return "" }
         let frameCount = debug.poseFrames.isEmpty ? debug.trace.frames.count : debug.poseFrames.count
         func list(_ ids: [TrackID]) -> String { "[" + ids.map(String.init).joined(separator: ", ") + "]" }
         var s = "pickable: \(list(pickable))\n"
-        guard let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount) else { return s }
+        guard let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount, config: config) else { return s }
         let time: Double? = pf.frameIndex < debug.poseFrames.count ? debug.poseFrames[pf.frameIndex].time
             : (pf.frameIndex < debug.trace.frames.count ? debug.trace.frames[pf.frameIndex].time : nil)
         let missing = pf.missing.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
         s += "picker frame: \(pf.frameIndex) (t=\(time.map { String(format: "%.3f", $0) } ?? "?")s) "
             + "present \(list(pf.present)) missing {\(missing)}\n"
+        s += pickerBasisLine(pf) + "\n"
         return s
+    }
+
+    /// The `picker basis:` summary line for T4.3 (no trailing newline).
+    /// `.mostPeople` -> `picker basis: most people present`;
+    /// `.strongestRep(track: 1, window: 40...80)` -> `picker basis: strongest rep of track 1 (frames 40-80)`.
+    /// Emitted by `pickerSummary` right after the `picker frame:` line.
+    static func pickerBasisLine(_ pf: PickerFrame) -> String {
+        switch pf.basis {
+        case .mostPeople:
+            return "picker basis: most people present"
+        case let .strongestRep(track, window):
+            return "picker basis: strongest rep of track \(track) (frames \(window.lowerBound)-\(window.upperBound))"
+        }
     }
 
     /// One track's raw detection on one frame, with how to draw it.

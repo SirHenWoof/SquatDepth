@@ -40,11 +40,14 @@ struct RecorderPresenterTests {
     func rig(status: CameraAuthorizationStatus = .authorized) -> (RecorderPresenter, FakeRecorderFactory, Log) {
         let factory = FakeRecorderFactory(store: FakeImporter(), status: status)
         let log = Log()
-        var presenter: RecorderPresenter!
-        presenter = RecorderPresenter(factory: factory.factory, onRecorded: { url in
+        // The presenter owns this closure, so it must not capture the presenter strongly (retain cycle).
+        final class WeakBox { weak var presenter: RecorderPresenter? }
+        let box = WeakBox()
+        let presenter = RecorderPresenter(factory: factory.factory, onRecorded: { [box] url in
             log.urls.append(url)
-            log.presentedWhenRecorded.append(presenter.isPresented)
+            log.presentedWhenRecorded.append(box.presenter?.isPresented ?? true)
         })
+        box.presenter = presenter
         return (presenter, factory, log)
     }
 

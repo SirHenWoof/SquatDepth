@@ -17,7 +17,7 @@ import Synchronization
 // `.restricted` -> permissionRestricted. On grant: `configure(position: cameraPosition)` then `startPreview()`;
 // `.configured` (from the camera) -> previewing.
 //
-// Countdown. `startCountdown()` (only from previewing): `storage.freeBytes()` must pass `limits.canStart`, else
+// Countdown. `startCountdown()` (only from previewing): a fresh `storage.freeBytes()` read must pass `limits.canStart`, else
 // `.failed(.lowStorage)`. Then `.countdown(countdownLength)`; one `countdownTick` per whole second of clock time
 // since Start. In the step that reaches 0: `store.makeRecordingDestination()` then `camera.startRecording(to:)`.
 // The destination throwing -> `.failed(.lowStorage)` when free space is below the reserve, else
@@ -33,7 +33,10 @@ import Synchronization
 // Recording. Start time = `clock.now` when `recordingStarted` is handled. On each tick: `.elapsed(now - start)`;
 // `showsLimitWarning = limits.shouldWarn(elapsed:)` (false outside recording); `limits.shouldStop(elapsed:freeBytes:)`
 // -> `.limitReached` + `stopRecording()` (low space is a NORMAL finish, never `.failed(.lowStorage)`). The free space
-// is also checked right after `recordingStarted`. `stop()` -> `.stopTapped` + `stopRecording()`.
+// read on ticks is throttled to one per `ThrottledStorageChecker.defaultInterval` (2 s) of clock time, so low space is
+// caught within 2 s plus one tick; it is read fresh right after `recordingStarted` (and the throttle restarts, so the
+// first recording tick reads too), at Start and at the writer request.
+// `stop()` -> `.stopTapped` + `stopRecording()`.
 // `thermal(.shutdown)` while recording -> finalize like `limitReached`.
 //
 // Writers. `writerStopped(url)` of the current writer -> `.failed(.writerFailed)` at once, `cancelRecording(at: url)`,
@@ -73,6 +76,10 @@ import Synchronization
 // - When all interruption sources end in `.previewInterrupted` with the session NOT running and the interruption did
 //   not begin while configuring, the model calls `startPreview()` and resumes on the camera's next `.configured`
 //   (only while no source is on; a new source cancels the pending resume).
+// - T4.5 finishing watchdog (checked on ticks): in `.finishing` with the scene not backgrounded, no writer event by
+//   `clock.now >= finishing start + CaptureTimeouts.writerFinish` -> `cancelRecording(at:)`, `store.discard`,
+//   `.failed(.writerFailed)`. While backgrounded only the background-task expiry applies; returning to `.active`
+//   while still finishing restarts the timeout from that moment.
 // - A scene `.background` while already finishing a normal Stop or limit finish also holds one background task until
 //   the writer is done (expiry: cancel, discard, `.failed(.writerFailed)`).
 // - `runtimeError` while the preview is interrupted: `.configurationFailed` if that interruption began while
@@ -82,7 +89,8 @@ import Synchronization
 // - C13 failed camera switch: a `runtimeError` after `switchCamera()` and before the camera's next `.configured`
 //   reverts `cameraPosition` to the camera that was working (and restarts the guide); the next `retry()` always calls
 //   `configure(position:)` + `startPreview()` with it, even if the session reports running (the controller's last
-//   configure was the failed camera). Several switches before a `.configured` revert to the last confirmed camera.
+//   configure was the failed camera). Several switches before a `.configured` revert to the last confirmed camera,
+//   including A -> B -> A (the position is unchanged but the retry still reconfigures it).
 
 @MainActor @Observable
 public final class RecordingModel {
@@ -108,7 +116,9 @@ public final class RecordingModel {
     @ObservationIgnored private let camera: any CameraCapturing
     @ObservationIgnored private let authorizer: any CameraAuthorizing
     @ObservationIgnored private let store: any VideoStore
-    @ObservationIgnored private let storage: any StorageChecking
+    /// Free-space reads: throttled on ticks (`ThrottledStorageChecker.defaultInterval`), fresh at Start, at the
+    /// writer request and right after `recordingStarted`.
+    @ObservationIgnored private let storage: ThrottledStorageChecker
     @ObservationIgnored private let backgroundTasks: any BackgroundTaskRunning
     @ObservationIgnored private let clock: any RecordingClock
     @ObservationIgnored private let limits: RecordingLimits
@@ -132,6 +142,10 @@ public final class RecordingModel {
     /// Writer-start watchdog: `clock.now` at countdown(0) + `CaptureTimeouts.writerStart`. Tied to
     /// `awaitedDestination` (cleared with it), so a deadline from an earlier attempt never applies to the next.
     @ObservationIgnored private var writerStartDeadline: TimeInterval?
+    /// Finishing watchdog (T4.5): `clock.now` when `.finishing` began (or the scene last became `.active` while
+    /// finishing) + `CaptureTimeouts.writerFinish`. Checked on ticks only while the scene is not backgrounded;
+    /// cleared whenever the phase leaves `.finishing`.
+    @ObservationIgnored private var writerFinishDeadline: TimeInterval?
     /// `clock.now` when the current writer's `recordingStarted` was handled.
     @ObservationIgnored private var recordingStart: TimeInterval?
     @ObservationIgnored private var thermal: ThermalLevel = .nominal
@@ -170,7 +184,7 @@ public final class RecordingModel {
         self.camera = camera
         self.authorizer = authorizer
         self.store = store
-        self.storage = storage
+        self.storage = ThrottledStorageChecker(storage: storage, clock: clock)
         self.backgroundTasks = backgroundTasks
         self.clock = clock
         self.limits = limits
@@ -239,7 +253,7 @@ public final class RecordingModel {
 
     public func startCountdown() {
         guard phase == .previewing else { return }
-        guard limits.canStart(freeBytes: storage.freeBytes()) else {
+        guard limits.canStart(freeBytes: storage.freshFreeBytes()) else {
             send(.failed(.lowStorage))
             return
         }
@@ -322,8 +336,9 @@ public final class RecordingModel {
     public func switchCamera() {
         guard phase == .previewing else { return }
         if switchedFrom == nil { switchedFrom = cameraPosition }
+        // Kept even when this lands back on the confirmed camera: that configure is unconfirmed too (A -> B -> A),
+        // so a failure before its `.configured` must still reconfigure on retry.
         cameraPosition = cameraPosition == .front ? .back : .front
-        if cameraPosition == switchedFrom { switchedFrom = nil }  // back on the confirmed camera
         restartGuide()
         camera.configure(position: cameraPosition)
     }
@@ -352,6 +367,8 @@ public final class RecordingModel {
         case .active:
             guard sceneBackgrounded else { return }
             sceneBackgrounded = false
+            // Back in the foreground while still finishing: a full watchdog timeout from now.
+            if case .finishing = phase { writerFinishDeadline = clock.now + CaptureTimeouts.writerFinish }
             releaseHeldHandOver()
             interruptionSourceEnded()
         default:
@@ -379,7 +396,9 @@ public final class RecordingModel {
                 writerStartDeadline = nil
                 recordingStart = clock.now
                 send(.recordingStarted(destination: url))
-                evaluateLimits(elapsed: 0)
+                evaluateLimits(elapsed: 0, freeBytes: storage.freshFreeBytes())
+                // The tick throttle starts at the first recording tick, so a drop right after Start is seen on it.
+                storage.invalidate()
             } else if url != currentDestination {
                 camera.cancelRecording(at: url)
                 discardClip(url)
@@ -467,11 +486,15 @@ public final class RecordingModel {
             if let deadline = writerStartDeadline, awaitedDestination != nil, now >= deadline {
                 giveUpAwaitedWriter()
             }
+        case .finishing(_, let destination):
+            if !sceneBackgrounded, let deadline = writerFinishDeadline, now >= deadline {
+                giveUpFinishingWriter(destination)
+            }
         case .recording:
             guard let start = recordingStart else { return }
             let elapsed = now - start
             send(.elapsed(elapsed))
-            if let value = phase.elapsed { evaluateLimits(elapsed: value) }
+            if let value = phase.elapsed { evaluateLimits(elapsed: value, freeBytes: storage.throttledFreeBytes()) }
         default:
             break
         }
@@ -485,16 +508,16 @@ public final class RecordingModel {
             writerStartDeadline = clock.now + CaptureTimeouts.writerStart
             camera.startRecording(to: url)
         } catch {
-            send(.failed(limits.canStart(freeBytes: storage.freeBytes()) ? .writerFailed : .lowStorage))
+            send(.failed(limits.canStart(freeBytes: storage.freshFreeBytes()) ? .writerFailed : .lowStorage))
         }
     }
 
     /// While recording: the warning, then the duration cap / free-space reserve (a normal finish).
-    private func evaluateLimits(elapsed: TimeInterval) {
+    private func evaluateLimits(elapsed: TimeInterval, freeBytes: @autoclosure () -> Int64) {
         guard case .recording = phase else { return }
         let warn = limits.shouldWarn(elapsed: elapsed)
         if warn != showsLimitWarning { showsLimitWarning = warn }
-        if limits.shouldStop(elapsed: elapsed, freeBytes: storage.freeBytes()) {
+        if limits.shouldStop(elapsed: elapsed, freeBytes: freeBytes()) {
             send(.limitReached)
             camera.stopRecording()
         }
@@ -585,7 +608,12 @@ public final class RecordingModel {
             recordingStart = nil
             if showsLimitWarning { showsLimitWarning = false }
         }
-        if case .finishing = phase {} else { endBackgroundTask() }
+        if case .finishing = phase {
+            if writerFinishDeadline == nil { writerFinishDeadline = clock.now + CaptureTimeouts.writerFinish }
+        } else {
+            writerFinishDeadline = nil
+            endBackgroundTask()
+        }
         if phase != .previewInterrupted { resumeOnConfigured = false }
         updateGuide()
     }
@@ -614,6 +642,13 @@ public final class RecordingModel {
     /// The awaited writer died, or never started in time: `afterTransition` cancels and discards it.
     private func giveUpAwaitedWriter() {
         send(.failed(.writerFailed))
+    }
+
+    /// Foreground finishing watchdog fired: the writer never reported. Same outcome as a background-task expiry.
+    private func giveUpFinishingWriter(_ destination: URL) {
+        camera.cancelRecording(at: destination)
+        discardClip(destination)
+        send(.writerFailed(destination))  // -> failed(.writerFailed); afterTransition clears the deadline
     }
 
     /// The writer the phase is tied to (recording or finishing).

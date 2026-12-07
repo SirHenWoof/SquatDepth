@@ -53,9 +53,11 @@ public struct PersonPickerPresentation: Sendable, Equatable {
     public var returnsToResults: Bool
 
     public init(session: AnalysisSession, returnsToResults: Bool) {
-        let pickable = session.selection.pickableTracks()
+        // One config for both calls, so the picker frame's minSquatMotion gate matches the pickable rule.
+        let config = SubjectSelection.Config()
+        let pickable = session.selection.pickableTracks(config: config)
         let candidates = session.candidates
-        let frame = pickable.isEmpty ? nil : session.selection.pickerFrame(for: pickable, in: candidates)
+        let frame = pickable.isEmpty ? nil : session.selection.pickerFrame(for: pickable, in: candidates, config: config)
         let sharedTime = frame.flatMap { Self.playerTime(frameIndex: $0.frameIndex, in: candidates) }
         self.people = pickable.enumerated().map { index, id in
             let number = index + 1

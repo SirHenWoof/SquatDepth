@@ -15,6 +15,9 @@ public enum Phase: Sendable, Equatable {
     case failed(AnalysisFailure)
     /// The user cancelled (importing or processing).
     case cancelled
+    /// The app was backgrounded mid-run and the run then failed (D1): the working copy is kept and "Analyze again"
+    /// re-runs it. Reached only from `.importing`/`.processing` via `PhaseEvent.interrupted`.
+    case interrupted
     /// The user is choosing which person to analyze. `returnTo` is nil when reached from an ambiguous
     /// run, and the previous results session when reached from results ("Change person").
     case choosingPerson(AnalysisSession, returnTo: AnalysisSession?)
@@ -35,7 +38,11 @@ public enum PhaseEvent: Sendable, Equatable {
     case failed(AnalysisFailure)
     /// Cancellation. Valid from `.importing` and `.processing` -> `.cancelled`.
     case cancelled
-    /// Back to `.idle`. Valid from `.idle`, `.results`, `.failed`, `.cancelled`, `.choosingPerson`; IGNORED while
+    /// The run threw after a background episode. Valid from `.importing` and `.processing` -> `.interrupted`.
+    case interrupted
+    /// "Analyze again" on the kept working copy. Valid from `.cancelled` and `.interrupted` -> `.processing(progress: 0)`.
+    case retried
+    /// Back to `.idle`. Valid from `.idle`, `.results`, `.failed`, `.cancelled`, `.interrupted`, `.choosingPerson`; IGNORED while
     /// `.importing`/`.processing` (cancel first).
     case reset
     /// The run was ambiguous; the user must pick a person. Valid only from `.processing`
@@ -65,7 +72,12 @@ public enum PhaseReducer {
             return .failed(failure)
         case (.importing, .cancelled), (.processing, .cancelled):
             return .cancelled
-        case (.idle, .reset), (.results, .reset), (.failed, .reset), (.cancelled, .reset), (.choosingPerson, .reset):
+        case (.importing, .interrupted), (.processing, .interrupted):
+            return .interrupted
+        case (.cancelled, .retried), (.interrupted, .retried):
+            return .processing(progress: 0)
+        case (.idle, .reset), (.results, .reset), (.failed, .reset), (.cancelled, .reset), (.interrupted, .reset),
+             (.choosingPerson, .reset):
             return .idle
         case (.processing, .needsPersonChoice(let session)):
             return .choosingPerson(session, returnTo: nil)

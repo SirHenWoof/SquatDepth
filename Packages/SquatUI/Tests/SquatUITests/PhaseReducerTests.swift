@@ -272,4 +272,54 @@ struct PhaseReducerTests {
         for phase in busy { #expect(phase.isBusy, "\(phase)") }
         for phase in idle { #expect(!phase.isBusy, "\(phase)") }
     }
+
+    // MARK: Interrupted / retried (T1.5, T1.6)
+
+    @Test func interruptedFromImportingAndProcessing() {
+        #expect(PhaseReducer.reduce(.importing, event: .interrupted) == .interrupted)
+        #expect(PhaseReducer.reduce(.processing(progress: 0.3), event: .interrupted) == .interrupted)
+    }
+
+    @Test func interruptedIsIgnoredElsewhere() {
+        let others: [Phase] = [
+            .idle, .results(session), .failed(.unreadable), .cancelled, .interrupted, choosingFromAmbiguous, choosingFromResults,
+        ]
+        for phase in others {
+            #expect(PhaseReducer.reduce(phase, event: .interrupted) == phase, "from \(phase)")
+        }
+    }
+
+    @Test func retriedFromCancelledAndInterruptedGoesToProcessingAtZero() {
+        #expect(PhaseReducer.reduce(.cancelled, event: .retried) == .processing(progress: 0))
+        #expect(PhaseReducer.reduce(.interrupted, event: .retried) == .processing(progress: 0))
+    }
+
+    @Test func retriedIsIgnoredElsewhere() {
+        let others: [Phase] = [
+            .idle, .importing, .processing(progress: 0.4), .results(session), .failed(.unreadable),
+            choosingFromAmbiguous, choosingFromResults,
+        ]
+        for phase in others {
+            #expect(PhaseReducer.reduce(phase, event: .retried) == phase, "from \(phase)")
+        }
+    }
+
+    @Test func interruptedAcceptsResetAndNewImport() {
+        #expect(PhaseReducer.reduce(.interrupted, event: .reset) == .idle)
+        #expect(PhaseReducer.reduce(.interrupted, event: .startedImporting) == .importing)
+    }
+
+    @Test func interruptedIgnoresEveryOtherEvent() {
+        let events: [PhaseEvent] = [
+            .imported, .progress(0.5), .finished(session), .failed(.unreadable), .cancelled, .needsPersonChoice(session),
+            .changePerson, .dismissChoice,
+        ]
+        for event in events {
+            #expect(PhaseReducer.reduce(.interrupted, event: event) == .interrupted, "event \(event)")
+        }
+    }
+
+    @Test func interruptedIsNotBusy() {
+        #expect(!Phase.interrupted.isBusy)
+    }
 }
