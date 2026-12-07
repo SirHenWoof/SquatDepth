@@ -75,6 +75,18 @@ public enum DebugWriter {
             keyFrames: keyFrames)
     }
 
+    /// Note written to summary.txt and printed by `squat-cli --replay --debug`: a replayed `.squatdiag` has no video.
+    public static let imagesSkippedNote = "PNGs skipped: replay of a diagnostics file has no video"
+
+    /// TODO(engineer) T4.1: replay mode. Writes frames.csv, summary.txt (with `imagesSkippedNote` as its own
+    /// line) and, optionally, index.html under `outputDirectory`; NO png files (stale generated ones are still
+    /// removed). `Output.keyFramePNGs`/`samplePNGs` are empty. Stub: writes nothing.
+    public static func writeWithoutImages(_ debug: DebugReport, clipName: String, outputDirectory: URL) throws -> Output {
+        Output(directory: outputDirectory, csv: outputDirectory.appendingPathComponent("frames.csv"),
+               summary: outputDirectory.appendingPathComponent("summary.txt"),
+               index: outputDirectory.appendingPathComponent("index.html"), keyFramePNGs: [], samplePNGs: [], keyFrames: [])
+    }
+
     // MARK: - frames.csv
 
     static func csv(_ debug: DebugReport) -> String {
