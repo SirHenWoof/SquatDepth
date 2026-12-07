@@ -42,12 +42,16 @@ struct ImportView: View {
         store: any VideoStore,
         onPick: @escaping (_ url: URL, _ isStagedCopy: Bool) -> Void,
         onLoadingChange: @escaping (Bool) -> Void = { _ in },
-        recorder: RecorderPresenter? = nil
+        recorder: RecorderPresenter? = nil,
+        history: HistoryListModel? = nil,
+        historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
     ) {
         self.store = store
         self.onPick = onPick
         self.onLoadingChange = onLoadingChange
         self.recorder = recorder
+        self.history = history
+        self.historySettings = historySettings
         _photoLoad = State(initialValue: PhotoLoadModel(
             store: store, onLoaded: { onPick($0, true) }, onLoadingChange: onLoadingChange))
     }
