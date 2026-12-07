@@ -87,7 +87,8 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         return FullFrame(frameIndex: card.frameIndex, time: card.time, people: shown, focus: personID)
     }
 
-    /// Pickable ids with a detection at each card frame index (only card frames are stored).
+    /// Pickable ids with a box at each card frame index (only card frames are stored). Same source as `Card.box`, so
+    /// everyone listed in a full frame has an outline there (boxes and detections share keys in `SubjectTrack`).
     private var presentAtCardFrame: [Int: [TrackID]]
 
     /// Pickable people, left to right.
@@ -136,7 +137,7 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         }
         var presentAt: [Int: [TrackID]] = [:]
         for index in Set(cardFrames.values.map(\.frameIndex)) {
-            presentAt[index] = pickable.filter { tracks[$0]?.detections[index] != nil }
+            presentAt[index] = pickable.filter { tracks[$0]?.boxes[index]?.person != nil }
         }
         self.presentAtCardFrame = presentAt
         self.frame = frame

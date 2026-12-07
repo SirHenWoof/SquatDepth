@@ -13,14 +13,16 @@ import SquatPipeline
 /// - Cancellation is checked before every grab and every delivery; nothing is delivered after a cancel.
 enum PersonCardLoader {
     static let cardMaximumDimension = 2560
-    /// Long-side cap for the on-demand full frame (the picker's 1280 frame).
-    static let fullFrameMaximumDimension = 1280
+    /// Long-side cap for the on-demand full frame: the provider's own default (1280), not a second copy of it.
+    static let fullFrameMaximumDimension = Int(LiveFrameImageProvider.maximumDimension)
 
     enum CardImage {
         case loaded(CGImage)
         case failed
     }
 
+    /// Delivery order is NOT guaranteed to be presentation order: everyone on a shared frame is delivered together,
+    /// right after the first of them (people 1 and 3 on one frame deliver 1, 3, 2). Consumers must key by `TrackID`.
     static func loadCards(
         for people: [PersonPickerPresentation.Person], videoURL: URL, provider: any FrameImageProviding,
         onEach: @MainActor (TrackID, CardImage) -> Void

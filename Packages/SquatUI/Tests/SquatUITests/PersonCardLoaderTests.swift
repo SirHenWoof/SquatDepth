@@ -160,6 +160,64 @@ struct PersonCardLoaderTests {
         #expect(px[0] < 20 && px[1] < 20 && px[2] > 200, "a blue frame stays blue")
     }
 
+    /// Pins the y-flip and the `-rect.minX` term of the redraw: every crop must come from its own quadrant, at its top
+    /// AND bottom rows. Boxes are Vision-style (y up), so a box in the upper half has minY >= 0.5.
+    @Test func theCropComesFromTheRightRegion() async throws {
+        let size = CGSize(width: 1280, height: 720)
+        let yellow = ColorClipWriter.RGB(r: 255, g: 255, b: 0)
+        let quads = FakeFrameImageProvider.Quadrants(
+            topLeft: .red, topRight: .green, bottomLeft: .blue, bottomRight: yellow)
+        let fake = FakeFrameImageProvider()
+        fake.setQuadrants(width: 1280, height: 720, quads)
+
+        // Self-check of the fake: the image's first row (data row 0 = top) is red at the left, green at the right.
+        let probe = try FakeFrameImageProvider.quadrantImage(width: 1280, height: 720, quads)
+        let probeData = try #require(probe.dataProvider?.data as Data?)
+        #expect(probeData[0] == 255 && probeData[1] == 0, "fake: top-left is red")
+        #expect(probeData[(1279) * 4 + 1] == 255 && probeData[1279 * 4] == 0, "fake: top-right is green")
+
+        // (id, box, expected colour, quadrant rect in top-left pixels)
+        let cases: [(TrackID, NormalizedBox, ColorClipWriter.RGB, CGRect)] = [
+            // Top-left, clamped at the left edge (minX == 0).
+            (1, NormalizedBox(minX: 0.0, minY: 0.70, maxX: 0.04, maxY: 0.82), .red, CGRect(x: 0, y: 0, width: 640, height: 360)),
+            // Top-right, clamped at the top edge (maxY == 1).
+            (2, NormalizedBox(minX: 0.75, minY: 0.88, maxX: 0.79, maxY: 1.0), .green, CGRect(x: 640, y: 0, width: 640, height: 360)),
+            // Bottom-left.
+            (3, NormalizedBox(minX: 0.20, minY: 0.18, maxX: 0.24, maxY: 0.30), .blue, CGRect(x: 0, y: 360, width: 640, height: 360)),
+            // Bottom-right.
+            (4, NormalizedBox(minX: 0.80, minY: 0.18, maxX: 0.84, maxY: 0.30), yellow, CGRect(x: 640, y: 360, width: 640, height: 360)),
+        ]
+        for (id, box, _, quadrant) in cases {
+            let rect = try #require(PersonCardCrop.rect(forBox: box, imageSize: size))
+            try #require(quadrant.contains(rect), "setup: person \(id) crop \(rect) lies inside \(quadrant)")
+        }
+        let people = cases.map { person($0.0, frame: $0.0, time: Double($0.0), box: $0.1) }
+        let sink = await run(people, provider: fake)
+
+        for (id, _, want, _) in cases {
+            let img = try #require(sink.image(id), "person \(id)")
+            for (rowName, row) in [("top", 0), ("bottom", img.height - 1)] {
+                for col in [0, img.width - 1] {
+                    let got = try pixel(img, row: row, col: col)
+                    #expect(
+                        abs(got.r - want.r) < 20 && abs(got.g - want.g) < 20 && abs(got.b - want.b) < 20,
+                        "person \(id) \(rowName) row, col \(col): got \(got), want \(want)")
+                }
+            }
+        }
+    }
+
+    /// The pixel at (`row` from the top, `col` from the left) of `img`, read through a 1x1 sRGB context.
+    private func pixel(_ img: CGImage, row: Int, col: Int) throws -> ColorClipWriter.RGB {
+        let ctx = try #require(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Image row `row` (from the top) spans context y [h-1-row+y0, h-row+y0]; put it on [0, 1].
+        ctx.draw(img, in: CGRect(x: -col, y: -(img.height - 1 - row), width: img.width, height: img.height))
+        let px = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
+        return ColorClipWriter.RGB(r: Int(px[0]), g: Int(px[1]), b: Int(px[2]))
+    }
+
     @Test func cardsAreRequestedAtTheCardMaximumDimension() async {
         let fake = FakeFrameImageProvider(width: 1280, height: 720)
         _ = await run([person(1, frame: 1, time: 1.0), person(2, frame: 2, time: 2.0)], provider: fake)
