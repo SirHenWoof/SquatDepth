@@ -17,6 +17,16 @@ struct ResultsView: View {
     var onChooseAnother: () -> Void
     /// P9: "Change person" action (`model.changePerson`); nil = no button. Contract: PersonPickerViewTests.
     var onChangePerson: (() -> Void)?
+    /// T3.5: title of the bottom action (default `Copy.chooseAnotherVideo`; history detail uses `Copy.historyDone`).
+    var bottomActionTitle: String = Copy.chooseAnotherVideo
+    /// T3.5: shown under the summary when the entry was re-measured with the current version; nil = none.
+    var remeasuredNote: String?
+    /// T3.5: "Video not kept" line shown with the (unavailable) player area; nil = none.
+    var videoNotKeptNote: String?
+
+    var bottomActionLabel: String { Copy.chooseAnotherVideo }  // TODO(engineer): bottomActionTitle
+    var remeasuredNoteText: String? { nil }  // TODO(engineer): remeasuredNote, shown on screen
+    var videoNotKeptText: String? { nil }  // TODO(engineer): videoNotKeptNote, shown on screen
 
     /// P9: the button shows iff `presentation.canChangePerson` and `onChangePerson` is set.
     var showsChangePersonButton: Bool { presentation.canChangePerson && onChangePerson != nil }
@@ -30,8 +40,12 @@ struct ResultsView: View {
     init(
         presentation: ResultsPresentation, playback: PlaybackModel? = nil, topOfKneeOffset: Double = 0,
         contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void,
-        onChangePerson: (() -> Void)? = nil
+        onChangePerson: (() -> Void)? = nil, bottomActionTitle: String = Copy.chooseAnotherVideo,
+        remeasuredNote: String? = nil, videoNotKeptNote: String? = nil
     ) {
+        self.bottomActionTitle = bottomActionTitle
+        self.remeasuredNote = remeasuredNote
+        self.videoNotKeptNote = videoNotKeptNote
         self.onChangePerson = onChangePerson
         self.presentation = presentation
         self.playback = playback

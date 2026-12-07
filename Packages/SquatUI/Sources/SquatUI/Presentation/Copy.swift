@@ -127,6 +127,11 @@ public enum Copy {
     /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
     public static let showInVideo = "Show in video"
 
+    // History detail (M6, T3.5).
+    public static let historyDone = ""  // TODO(engineer): "Done"
+    public static let videoNotKept = ""  // TODO(engineer): "Video not kept"
+    public static let remeasuredNote = ""  // TODO(engineer): "re-measured with the current version" note
+
     // Person picker (Milestone 5, P6).
     /// Shown on results when the user chose who to analyze (any choice other than automatic).
     public static let manualChoiceNote = "You chose who to analyze."
