@@ -248,8 +248,20 @@ struct AVPlayerAdapterTests {
         let unavailable = await waitForPlayback(model, "NEW: unavailable after the item failed") { $0 == .unavailable }
         #expect(unavailable, "NEW: got \(model.state)")
         #expect(!model.isPlaying, "NEW: a failed item must not leave the model playing")
-        #expect(adapter.player.rate == 0,
-                "the model's pause on failure must stop the real AVPlayer (it otherwise stays at rate 1); rate \(adapter.player.rate)")
+        // The model's pause on failure must stop the real AVPlayer (it otherwise stays at rate 1). Under load,
+        // AVFoundation briefly reports the in-flight play()'s rate 1 again just after that pause (measured: pause
+        // reads 0, a moment later 1, then it settles at 0), so wait a bounded time for rate 0 instead of reading
+        // it once, then check it stays there.
+        var stopped = adapter.player.rate == 0
+        for _ in 0..<100 where !stopped {
+            try await Task.sleep(for: .milliseconds(20))
+            stopped = adapter.player.rate == 0
+        }
+        #expect(stopped, "the real AVPlayer must end stopped after the item failed; rate \(adapter.player.rate)")
+        // ...and stay stopped.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(adapter.player.rate == 0, "the real AVPlayer resumed after the failure; rate \(adapter.player.rate)")
+        #expect(!model.isPlaying)
         model.tearDown()
     }
 
