@@ -73,7 +73,9 @@ struct VideoProbeAnalyzerTests {
         #expect(counter.count == 0)
     }
 
-    @Test func audioOnlyFileHasNoVideoTrack() async throws {
+    /// Writes a 3 s silent AAC .m4a and CLOSES it before returning: an open `AVAudioFile` has not written
+    /// its moov atom yet, so analyzing it while the writer lives would race (unreadable instead of noVideoTrack).
+    private static func writeAudioOnly() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("audio-\(UUID()).m4a")
         let file = try AVAudioFile(
             forWriting: url,
@@ -82,9 +84,39 @@ struct VideoProbeAnalyzerTests {
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
         buffer.frameLength = frames
         try file.write(from: buffer)
+        file.close()  // explicit; the function scope also ends the writer's lifetime before the caller reads
+        return url
+    }
+
+    @Test func audioOnlyFileHasNoVideoTrack() async throws {
+        let url = try Self.writeAudioOnly()
         defer { try? FileManager.default.removeItem(at: url) }
         let counter = Counter()
         await #expect(throws: VideoProcessorError.noVideoTrack) { try await Self.run(Self.analyzer(counter), url) }
+        #expect(counter.count == 0)
+    }
+
+    enum BadFile: String, CaseIterable, Sendable { case zeroByte, renamedText, truncated }
+
+    /// Zero-byte, renamed-text and truncated files are rejected by the probe: `.unreadable`, Vision never runs,
+    /// so there is no partial verdict.
+    @Test(arguments: BadFile.allCases)
+    func badFileIsUnreadableWithNoPartialVerdict(kind: BadFile) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(kind.rawValue)-\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: url) }
+        switch kind {
+        case .zeroByte:
+            #expect(FileManager.default.createFile(atPath: url.path, contents: Data()))
+        case .renamedText:
+            try Data("this is not a movie".utf8).write(to: url)
+        case .truncated:
+            let good = try await TinyVideoWriter.write(frameCount: 60, fps: 30)
+            defer { try? FileManager.default.removeItem(at: good) }
+            let data = try Data(contentsOf: good)
+            try data.prefix(min(512, data.count / 4)).write(to: url)
+        }
+        let counter = Counter()
+        await #expect(throws: VideoProcessorError.unreadable) { try await Self.run(Self.analyzer(counter), url) }
         #expect(counter.count == 0)
     }
 
