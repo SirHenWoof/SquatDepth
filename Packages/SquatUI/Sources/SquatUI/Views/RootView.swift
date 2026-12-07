@@ -66,7 +66,8 @@ public struct RootView: View {
         let makeRecorder: RecorderPresenter.Factory? = nil
         #endif
         self.init(
-            viewModel: AnalysisViewModel(analyzer: LiveVideoAnalyzer(), importer: importer),
+            viewModel: AnalysisViewModel(
+                analyzer: LiveVideoAnalyzer(), importer: importer, history: HistoryStoreRecorder.live()),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder)
     }
 
