@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import PhotosUI
+import SwiftUI
 
 /// One Photos export: starts `loadTransferable(type:completionHandler:)` (or a fake) and hands back its `Progress`.
 ///
@@ -8,6 +10,25 @@ import Observation
 /// system to stop; the completion may still arrive afterwards (with a staged file or an error).
 protocol PhotoLoading: Sendable {
     func startLoading(completion: @escaping @Sendable (Result<URL, Error>) -> Void) -> Progress
+}
+
+/// The real loader: `PhotosPickerItem.loadTransferable(type:completionHandler:)` into `VideoFileTransferable`,
+/// which stages the file into the import workspace. A nil value (the item had no video) becomes an error, which
+/// `importFailure(for:)` shows as "couldn't import".
+struct PhotosPickerLoader: PhotoLoading {
+    let item: PhotosPickerItem
+
+    private struct NoVideo: Error {}
+
+    func startLoading(completion: @escaping @Sendable (Result<URL, Error>) -> Void) -> Progress {
+        item.loadTransferable(type: VideoFileTransferable.self) { result in
+            switch result {
+            case .success(let value?): completion(.success(value.url))
+            case .success(nil): completion(.failure(NoVideo()))
+            case .failure(let error): completion(.failure(error))
+            }
+        }
+    }
 }
 
 /// Drives a Photos export with progress and a real cancel.
@@ -31,6 +52,29 @@ final class PhotoLoadModel {
     @ObservationIgnored private let store: any VideoStore
     @ObservationIgnored private let onLoaded: (URL) -> Void
     @ObservationIgnored private let onLoadingChange: (Bool) -> Void
+    /// The load in flight (nil when idle).
+    @ObservationIgnored private var current: Load?
+
+    /// One load: its progress, the KVO observations and a thread-safe "superseded" flag that the completion
+    /// (any thread) reads to discard a late result without waiting for the main actor.
+    private final class Load {
+        let ticket: Ticket
+        let progress: Progress
+        var observations: [NSKeyValueObservation] = []
+        init(progress: Progress, ticket: Ticket) { self.progress = progress; self.ticket = ticket }
+        func end() {
+            ticket.retire()
+            observations.forEach { $0.invalidate() }
+            observations = []
+        }
+    }
+
+    private final class Ticket: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _retired = false
+        var isRetired: Bool { lock.withLock { _retired } }
+        func retire() { lock.withLock { _retired = true } }
+    }
 
     init(
         store: any VideoStore,
@@ -43,15 +87,103 @@ final class PhotoLoadModel {
     }
 
     func start(_ loader: any PhotoLoading) {
-        // TODO(engineer): implement per the contract above.
+        cancel()
+        failure = nil
+        fraction = nil
+        isLoading = true
+        onLoadingChange(true)
+
+        // The ticket exists before the loader starts, so a completion that arrives synchronously or after a
+        // cancel is judged correctly.
+        let ticket = Ticket()
+        let store = store
+        let progress = loader.startLoading { [weak self] result in
+            if ticket.isRetired {
+                Self.discardLate(result, store: store)
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    Self.discardLate(result, store: store)
+                    return
+                }
+                self.finish(result, ticket: ticket)
+            }
+        }
+        let load = Load(progress: progress, ticket: ticket)
+        current = load
+        load.observations = Self.observe(progress) { [weak self] value in
+            self?.progressChanged(value, ticket: ticket)
+        }
+        progressChanged(Self.fraction(of: progress), ticket: ticket)
     }
 
     func cancel() {
-        // TODO(engineer): implement per the contract above.
+        guard let load = current else { return }
+        current = nil
+        load.end()
+        load.progress.cancel()
+        isLoading = false
+        fraction = nil
+        onLoadingChange(false)
     }
 
     func clearFailure() {
-        // TODO(engineer): implement (ImportView shows `failure` under the intro).
         failure = nil
+    }
+
+    // MARK: - Private
+
+    private func finish(_ result: Result<URL, Error>, ticket: Ticket) {
+        guard let load = current, load.ticket === ticket, !ticket.isRetired else {
+            Self.discardLate(result, store: store)
+            return
+        }
+        current = nil
+        load.end()
+        isLoading = false
+        fraction = nil
+        switch result {
+        case .success(let url):
+            onLoadingChange(false)
+            onLoaded(url)
+        case .failure(let error):
+            failure = importFailure(for: error)
+            onLoadingChange(false)
+        }
+    }
+
+    private func progressChanged(_ value: Double?, ticket: Ticket) {
+        guard let load = current, load.ticket === ticket, !ticket.isRetired else { return }
+        if fraction != value { fraction = value }
+    }
+
+    /// A result nobody wants any more: remove the file it staged (errors need no cleanup).
+    nonisolated private static func discardLate(_ result: Result<URL, Error>, store: any VideoStore) {
+        if case .success(let url) = result { store.discard(url) }
+    }
+
+    nonisolated private static func fraction(of progress: Progress) -> Double? {
+        guard progress.totalUnitCount > 0 else { return nil }
+        return min(max(progress.fractionCompleted, 0), 1)
+    }
+
+    /// KVO on the progress. Updates arriving on the main thread apply at once (so a test or the system
+    /// changing the progress on main sees the new value immediately); others hop to the main actor.
+    nonisolated private static func observe(
+        _ progress: Progress, onChange: @escaping @MainActor (Double?) -> Void
+    ) -> [NSKeyValueObservation] {
+        let deliver: @Sendable (Progress) -> Void = { progress in
+            let value = fraction(of: progress)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { onChange(value) }
+            } else {
+                Task { @MainActor in onChange(value) }
+            }
+        }
+        return [
+            progress.observe(\.fractionCompleted) { progress, _ in deliver(progress) },
+            progress.observe(\.totalUnitCount) { progress, _ in deliver(progress) },
+        ]
     }
 }
