@@ -53,6 +53,10 @@ public struct RootView: View {
     /// True while ImportView exports a Photos pick; counts as busy alongside the phase.
     @State private var isLoadingPhoto = false
     @Environment(\.scenePhase) private var scenePhase
+    /// T3.4: the history list behind ImportView's "History" entry (nil hides it). @State-held like the recorder.
+    @State private var historyList: HistoryListModel?
+    /// T3.6: "Keep videos in history"; the same instance the view model reads at save time.
+    private let historySettings: UserDefaultsHistorySettings
     /// T4.2: the "Share diagnostics" confirmation is showing.
     @State private var isConfirmingDiagnostics = false
     /// Loads the person picker's still frames (P9).
@@ -70,20 +74,28 @@ public struct RootView: View {
         #endif
         // D1: one gate shared by the model (closes it in the background) and the analyzer (awaits it per Vision call).
         let pauseGate = PauseGate()
+        // One HistoryStore actor shared by auto-save and the history list, so their file operations serialize.
+        let historyStore = (try? HistoryStore.defaultRoot()).map { HistoryStore(root: $0) }
+        let settings = UserDefaultsHistorySettings()
         self.init(
             viewModel: AnalysisViewModel(
                 analyzer: LiveVideoAnalyzer(pauseGate: pauseGate), importer: importer,
-                history: HistoryStoreRecorder.live(), pauseGate: pauseGate,
+                history: historyStore.map { HistoryStoreRecorder(store: $0) }, historySettings: settings,
+                pauseGate: pauseGate,
                 diagnostics: DiagnosticsExport.live(workspaceDirectory: importer.workspaceDirectory)),
-            store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder)
+            store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder,
+            history: historyStore.map { HistoryListModel.live(store: $0) }, historySettings: settings)
     }
 
     /// Injection seam for tests and previews. `makeRecorder` builds the recorder (C13); nil hides "Record a set".
     init(
         viewModel: AnalysisViewModel, store: any VideoStore, isBusy: Binding<Bool> = .constant(false),
         frameImages: any FrameImageProviding = LiveFrameImageProvider(),
-        makeRecorder: RecorderPresenter.Factory? = nil
+        makeRecorder: RecorderPresenter.Factory? = nil,
+        history: HistoryListModel? = nil, historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
     ) {
+        _historyList = State(initialValue: history)
+        self.historySettings = historySettings
         let staged = StagedImportTracker(model: viewModel, store: store)
         _staged = State(initialValue: staged)
         _recorderState = State(initialValue: RecorderPresenter(factory: makeRecorder, onRecorded: { url in
@@ -189,7 +201,7 @@ public struct RootView: View {
             }, onLoadingChange: { loading in
                 isLoadingPhoto = loading
                 updateBusy(phase: model.phase)
-            }, recorder: recorder)
+            }, recorder: recorder, history: historyList, historySettings: historySettings)
         case .importing:
             ProcessingView(progress: nil, onCancel: model.cancel)
         case .processing(let progress):

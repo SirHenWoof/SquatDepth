@@ -12,6 +12,13 @@ struct ImportView: View {
     var onLoadingChange: (Bool) -> Void = { _ in }
     /// M5 C13: the recorder cover. "Record a set" shows only when `recorder?.isAvailable == true`.
     var recorder: RecorderPresenter? = nil
+    /// T3.4: the History entry. nil hides it.
+    var history: HistoryListModel? = nil
+    /// T3.6: "Keep videos in history", shown in the history list.
+    var historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
+
+    var showsHistoryButton: Bool { history != nil }
+    var historyLabel: String { Copy.historyTitle }
 
     var showsRecordButton: Bool { recorder?.isAvailable == true }
     var recordSetLabel: String { Copy.recordSet }
@@ -28,6 +35,8 @@ struct ImportView: View {
     /// The Files failure shown under the intro (nil = none). Photos failures live in `photoLoad.failure`.
     @State private var importError: AnalysisFailure?
     @State private var showsFileImporter = false
+    /// T3.4: the history list is pushed on this screen's NavigationStack (outside the Phase machine).
+    @State private var showsHistory = false
 
     init(
         store: any VideoStore,
@@ -47,6 +56,15 @@ struct ImportView: View {
     private var shownFailure: AnalysisFailure? { importError ?? photoLoad.failure }
 
     var body: some View {
+        NavigationStack {
+            screen
+                .navigationDestination(isPresented: $showsHistory) {
+                    if let history { HistoryListView(model: history, settings: historySettings) }
+                }
+        }
+    }
+
+    private var screen: some View {
         Group {
             if photoLoad.isLoading {
                 // The system is exporting the video (possibly downloading from iCloud): percent when known, cancel.
@@ -133,6 +151,17 @@ struct ImportView: View {
                     photoLoad.clearFailure()
                     if (error as? CocoaError)?.code != .userCancelled { importError = .couldNotImport }
                 }
+            }
+
+            if showsHistoryButton {
+                Button {
+                    showsHistory = true
+                } label: {
+                    Label(historyLabel, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.large)
+                .accessibilityLabel(historyLabel)
             }
         }
         .padding()
