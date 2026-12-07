@@ -422,3 +422,85 @@ struct PersonPickerLayoutDeterminismTests {
         #expect(hitsA.contains(1) && hitsA.contains(2), "the grid touches both people")
     }
 }
+
+// Picker cards, T3: `init(people:frameIndex:selection:viewSize:contentAspect:)`.
+//  * Outlines every given person whose track exists in `selection` and has a finite, usable box at `frameIndex`
+//    (no `present` filter: the people array is the caller's choice). Same maths, order, videoRect and hitTest as
+//    the old init at that frame. A person with no box (or no track) at `frameIndex` gets no entry.
+@Suite("PersonPickerLayout: any frame (people:frameIndex:)")
+struct PersonPickerLayoutAnyFrameTests {
+    private let view = CGSize(width: 390, height: 844)
+    private let aspect = 16.0 / 9.0
+    private let specs = [
+        Spec(id: 1, box: NormalizedBox(minX: 0.2, minY: 0.2, maxX: 0.5, maxY: 0.7), hip: (0.33, 0.45)),
+        Spec(id: 2, box: NormalizedBox(minX: 0.4, minY: 0.15, maxX: 0.7, maxY: 0.75), hip: (0.57, 0.42)),
+    ]
+
+    @Test func equalsTheOldInitAtTheSameFrame() {
+        let old = PickerLayoutScene.layout(specs, view: view, aspect: aspect)
+        let new = PersonPickerLayout(
+            people: PickerLayoutScene.presentation(specs).people, frameIndex: PickerLayoutScene.pickerFrame,
+            selection: PickerLayoutScene.selection(specs, aspect: aspect), viewSize: view, contentAspect: aspect)
+        #expect(old.entries.count == 2)
+        #expect(new == old)
+    }
+
+    @Test func hitTestMatchesTheOldInit() {
+        let old = PickerLayoutScene.layout(specs, view: view, aspect: aspect)
+        let new = PersonPickerLayout(
+            people: PickerLayoutScene.presentation(specs).people, frameIndex: PickerLayoutScene.pickerFrame,
+            selection: PickerLayoutScene.selection(specs, aspect: aspect), viewSize: view, contentAspect: aspect)
+        var seen = Set<TrackID>()
+        for x in stride(from: 0.0, through: 390.0, by: 13) {
+            for y in stride(from: 300.0, through: 550.0, by: 11) {
+                let p = CGPoint(x: x, y: y)
+                #expect(new.hitTest(p) == old.hitTest(p))
+                if let id = new.hitTest(p) { seen.insert(id) }
+            }
+        }
+        #expect(seen == [1, 2], "the grid touches both people")
+    }
+
+    @Test func personWithoutABoxAtTheFrameGetsNoEntry() {
+        let withNoBox = specs + [Spec(id: 3, box: nil, hip: (0.8, 0.4))]
+        let layout = PersonPickerLayout(
+            people: PickerLayoutScene.presentation(withNoBox).people, frameIndex: PickerLayoutScene.pickerFrame,
+            selection: PickerLayoutScene.selection(withNoBox, aspect: aspect), viewSize: view, contentAspect: aspect)
+        #expect(layout.entries.map(\.id) == [1, 2])
+    }
+
+    @Test func personWithoutATrackGetsNoEntry() {
+        let people = PickerLayoutScene.presentation(specs + [Spec(id: 9, box: nil, hip: nil)]).people
+        let layout = PersonPickerLayout(
+            people: people, frameIndex: PickerLayoutScene.pickerFrame,
+            selection: PickerLayoutScene.selection(specs, aspect: aspect), viewSize: view, contentAspect: aspect)
+        #expect(layout.entries.map(\.id) == [1, 2])
+    }
+
+    @Test func usesTheBoxAtTheRequestedFrameNotTheSharedOne() throws {
+        // Frame 0 holds the decoy box (0,0)-(0.05,0.05); frame 1 the real one. Asking for frame 0 must use the decoy.
+        let people = PickerLayoutScene.presentation(specs).people
+        let sel = PickerLayoutScene.selection(specs, aspect: 1)
+        let l0 = PersonPickerLayout(people: people, frameIndex: 0, selection: sel, viewSize: CGSize(width: 1000, height: 1000), contentAspect: 1)
+        let l1 = PersonPickerLayout(people: people, frameIndex: 1, selection: sel, viewSize: CGSize(width: 1000, height: 1000), contentAspect: 1)
+        try #require(l0.entries.count == 2 && l1.entries.count == 2)
+        #expect(l0.entries[0].outline.maxX < 100, "decoy box is tiny and at the bottom-left, got \(l0.entries[0].outline)")
+        #expect(l1.entries[0].outline.minX > 100)
+    }
+
+    @Test func personNotMarkedPresentStillGetsAnEntryWhenTheyHaveABox() {
+        // The new init has no `present` filter; the old one skips this person.
+        let s = [Spec(id: 1, box: NormalizedBox(minX: 0.2, minY: 0.2, maxX: 0.5, maxY: 0.7), hip: (0.33, 0.45), present: false)]
+        let layout = PersonPickerLayout(
+            people: PickerLayoutScene.presentation(s).people, frameIndex: PickerLayoutScene.pickerFrame,
+            selection: PickerLayoutScene.selection(s, aspect: aspect), viewSize: view, contentAspect: aspect)
+        #expect(layout.entries.map(\.id) == [1])
+    }
+
+    @Test func unusableViewGivesNoVideoRectAndNoEntries() {
+        let layout = PersonPickerLayout(
+            people: PickerLayoutScene.presentation(specs).people, frameIndex: 1,
+            selection: PickerLayoutScene.selection(specs, aspect: aspect), viewSize: .zero, contentAspect: aspect)
+        #expect(layout.videoRect == nil && layout.entries.isEmpty)
+    }
+}
