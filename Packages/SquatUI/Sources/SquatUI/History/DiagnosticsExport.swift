@@ -22,11 +22,51 @@ public struct DiagnosticsExport: Sendable {
         self.appVersion = appVersion
     }
 
-    public func export(_ session: AnalysisSession) throws -> URL {
-        throw CocoaError(.featureUnsupported)  // TODO(engineer)
+    /// Production exporter: the importer's workspace and the bundle's "short (build)" version.
+    public static func live(workspaceDirectory: URL, bundle: Bundle = .main) -> DiagnosticsExport {
+        DiagnosticsExport(workspaceDirectory: workspaceDirectory, appVersion: appVersion(of: bundle))
     }
 
+    /// "1.2 (34)" from the bundle's Info.plist; "unknown" parts when missing (e.g. under `swift test`).
+    static func appVersion(of bundle: Bundle) -> String {
+        let short = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        return "\(short) (\(build))"
+    }
+
+    /// Encodes the session's keypoints and metadata only. `session.videoURL` is deliberately never read.
+    public func export(_ session: AnalysisSession) throws -> URL {
+        let file = DiagnosticsFile(
+            appVersion: appVersion, choice: session.choice, analyzerConfiguration: session.analyzerConfiguration,
+            selection: session.selection, candidates: session.candidates)
+        let data = try DiagnosticsFileCodec.encode(file)
+
+        let fileManager = FileManager.default
+        let directory = workspaceDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableDirectory = directory
+        // Best effort, as for imports: the temporary directory is not backed up anyway.
+        try? mutableDirectory.setResourceValues(values)
+
+        let destination = directory.appendingPathComponent(Self.fileName, isDirectory: false)
+        do {
+            try data.write(to: destination, options: .atomic)
+        } catch {
+            try? fileManager.removeItem(at: directory)
+            throw error
+        }
+        return destination
+    }
+
+    /// Deletes the file and its `<uuid>` directory. Only ever deletes `<workspace>/<uuid>/`; a missing file is fine.
     public func remove(_ file: URL) {
-        // TODO(engineer)
+        let directory = file.deletingLastPathComponent()
+        guard UUID(uuidString: directory.lastPathComponent) != nil,
+              directory.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+                == workspaceDirectory.resolvingSymlinksInPath().standardizedFileURL
+        else { return }
+        try? FileManager.default.removeItem(at: directory)
     }
 }
