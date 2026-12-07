@@ -82,6 +82,15 @@ public struct PersonPickerLayout: Sendable, Equatable {
         self.entries = result
     }
 
+    /// Outlines for `people` at `frameIndex` (T3). STUB: empty entries until implemented.
+    public init(
+        people: [PersonPickerPresentation.Person], frameIndex: Int, selection: SubjectSelection, viewSize: CGSize,
+        contentAspect: Double
+    ) {
+        self.videoRect = OverlayGeometry.videoRect(contentAspect: contentAspect, in: viewSize)
+        self.entries = []
+    }
+
     /// Padded, head-extended box clamped to 0...1, in view points; nil for a non-finite or unmappable box.
     private static func outline(of box: NormalizedBox, in rect: CGRect) -> CGRect? {
         guard box.minX.isFinite, box.minY.isFinite, box.maxX.isFinite, box.maxY.isFinite else { return nil }
