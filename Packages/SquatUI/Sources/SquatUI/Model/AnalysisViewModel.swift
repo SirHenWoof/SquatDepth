@@ -12,7 +12,8 @@ import SquatPipeline
 /// - `cancel()` is synchronous: while importing/processing it sets `.cancelled` immediately and cancels the
 ///   task; a result that arrives afterwards (or from a superseded run) is discarded. No-op otherwise.
 /// - `reset()` from results/failed/cancelled/choosingPerson discards the working copy and returns to `.idle`.
-/// - The working copy is discarded on new import, reset and failure, always after `playback.tearDown()`.
+/// - The working copy is discarded on new import, reset and failure, always after `playback.tearDown()` (and after the
+///   clip's pending history write, if any; see History).
 /// - An ambiguous run with >= 2 pickable tracks ends in `.choosingPerson(session, returnTo: nil)` with playback
 ///   NOT loaded; every other run ends in `.results` and loads `playback` (the overlay is built off the main actor).
 /// - Person choice (milestone 5): `changePerson()` (only when `canChangePerson`: `.results` with >= 2 pickable)
@@ -28,7 +29,8 @@ import SquatPipeline
 ///   source only when `historySettings.keepVideos`. That covers a run ending in results, the first pick after an
 ///   ambiguous run and "None of these" after one (saved as shown). A re-pick from results updates the same entry
 ///   (`updateChoice` with the id the save returned, after the save finished; a new save if it failed). Failed and
-///   cancelled runs save nothing. Errors are swallowed: phase and playback never depend on history.
+///   cancelled runs save nothing. Errors are swallowed: phase and playback never depend on history. Discarding the
+///   working copy (reset, new import, failure) waits for the clip's pending history write, so it still sees the copy.
 /// - `waitForInFlightWork()` covers imports, re-runs and history writes (`tasks` and `historyTasks`).
 @MainActor @Observable
 public final class AnalysisViewModel {
@@ -87,7 +89,8 @@ public final class AnalysisViewModel {
     /// The history entry of the clip on screen: its pending or finished save, resolving to the entry id (nil when the
     /// save failed). Cleared with the working copy, so a new clip starts a new entry.
     @ObservationIgnored private var historyEntry: Task<UUID?, Never>?
-    /// History writes not finished yet (never cancelled: a shown result is saved even after reset or a new import).
+    /// History writes, and working-copy deletions waiting for one, not finished yet (never cancelled: a shown result
+    /// is saved, with its thumbnail and kept video, even after reset or a new import).
     @ObservationIgnored private var historyTasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextHistoryTask = 0
 
@@ -259,10 +262,15 @@ public final class AnalysisViewModel {
             }
         }
         historyEntry = entry
+        track { _ = await entry.value }
+    }
+
+    /// Runs `work` as a history task (never cancelled) that `waitForInFlightWork()` waits for.
+    private func track(_ work: @escaping @Sendable () async -> Void) {
         nextHistoryTask += 1
         let key = nextHistoryTask
         historyTasks[key] = Task { [self] in
-            _ = await entry.value
+            await work()
             historyTasks[key] = nil
         }
     }
@@ -283,13 +291,27 @@ public final class AnalysisViewModel {
         if next != phase { phase = next }
     }
 
-    /// Tears the player down first (pause, release the item), then deletes the copy.
+    /// Tears the player down first (pause, release the item), then deletes the copy. While the clip's history entry
+    /// is still being written (thumbnail grab, keep-video clone, re-pick update), the deletion waits for it, so a shown
+    /// result is saved complete even after reset, a new import or a failure. The wait is scheduled here, before the
+    /// next import starts; that import copies into its own `<uuid>` directory, so it never waits for the old save.
+    /// The deferred deletion is tracked in `historyTasks` (covered by `waitForInFlightWork()`); if the app dies first,
+    /// the launch sweep removes the copy.
     private func discardWorkingCopy() {
         playback.tearDown()
+        let pendingEntry = historyEntry
         historyEntry = nil  // the next clip gets its own entry
         guard let clip = workingCopy else { return }
         workingCopy = nil
-        importer.discard(clip)
+        guard let pendingEntry else {
+            importer.discard(clip)
+            return
+        }
+        let importer = importer
+        track { [importer] in
+            _ = await pendingEntry.value
+            importer.discard(clip)
+        }
     }
 
     private func isCurrent(_ run: Int) -> Bool { run == currentRun && !Task.isCancelled }
