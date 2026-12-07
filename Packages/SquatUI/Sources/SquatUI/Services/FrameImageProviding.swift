@@ -15,6 +15,15 @@ import Foundation
 /// - A task that is already cancelled throws `CancellationError` without returning an image.
 protocol FrameImageProviding: Sendable {
     func image(at playerTime: TimeInterval, in url: URL) async throws -> CGImage
+    /// Same, with the long side capped at `maximumDimension` px (cards use 2560).
+    func image(at playerTime: TimeInterval, in url: URL, maximumDimension: Int) async throws -> CGImage
+}
+
+extension FrameImageProviding {
+    /// STUB default: ignores `maximumDimension` and forwards to the 1280 call.
+    func image(at playerTime: TimeInterval, in url: URL, maximumDimension: Int) async throws -> CGImage {
+        try await image(at: playerTime, in: url)
+    }
 }
 
 enum FrameImageError: Error, Equatable {

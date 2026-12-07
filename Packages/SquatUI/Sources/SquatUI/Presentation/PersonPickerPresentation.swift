@@ -24,11 +24,14 @@ public struct PersonPickerPresentation: Sendable, Equatable {
         public var frameTime: TimeInterval?
         /// True exactly when `id` is in `frame.present`.
         public var isInSharedFrame: Bool
+        /// This person's own card moment (picker cards, T4). STUB: always nil until implemented.
+        public var card: Card?
 
         public init(
             id: TrackID, number: Int, label: String, accessibilityLabel: String, position: Position?, colorIndex: Int,
-            frameTime: TimeInterval? = nil, isInSharedFrame: Bool = false
+            frameTime: TimeInterval? = nil, isInSharedFrame: Bool = false, card: Card? = nil
         ) {
+            self.card = card
             self.frameTime = frameTime
             self.isInSharedFrame = isInSharedFrame
             self.id = id
@@ -39,6 +42,43 @@ public struct PersonPickerPresentation: Sendable, Equatable {
             self.colorIndex = colorIndex
         }
     }
+
+    /// A person's card moment: the `SubjectSelection.cardFrames` frame for them.
+    public struct Card: Sendable, Equatable {
+        public var frameIndex: Int
+        /// Player time (`playerTime(frameIndex:in:)`); nil when `frameIndex` is outside `candidates.times`.
+        public var time: TimeInterval?
+        public var basis: CardFrameBasis
+        /// The person's box at `frameIndex`; nil without one.
+        public var box: NormalizedBox?
+
+        public init(frameIndex: Int, time: TimeInterval?, basis: CardFrameBasis, box: NormalizedBox?) {
+            self.frameIndex = frameIndex
+            self.time = time
+            self.basis = basis
+            self.box = box
+        }
+    }
+
+    /// The full frame behind one card: everyone detected at that frame.
+    public struct FullFrame: Sendable, Equatable {
+        public var frameIndex: Int
+        public var time: TimeInterval?
+        /// Everyone with a detection at `frameIndex`, in presentation order.
+        public var people: [Person]
+        /// The card person this frame belongs to (always in `people`).
+        public var focus: TrackID
+
+        public init(frameIndex: Int, time: TimeInterval?, people: [Person], focus: TrackID) {
+            self.frameIndex = frameIndex
+            self.time = time
+            self.people = people
+            self.focus = focus
+        }
+    }
+
+    /// STUB (T4): returns nil.
+    public func fullFrame(for personID: TrackID) -> FullFrame? { nil }
 
     /// Pickable people, left to right.
     public var people: [Person]
