@@ -167,18 +167,20 @@ public enum PosePipeline {
     ///   - analyzer: Analyzer (and thresholds) to apply to the keypoint series.
     ///   - progress: Optional progress stream (0...1); always finished.
     ///   - candidateSource: Per-frame people source; Vision when nil (tests inject scripted detections).
+    ///   - pauseGate: Awaited before each source call (D1 background pause); nil = never pauses.
     public static func report(
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
-        stageTiming: StageTimingHandler? = nil
+        stageTiming: StageTimingHandler? = nil,
+        pauseGate: PauseGate? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            stageTiming: stageTiming)
+            stageTiming: stageTiming, pauseGate: pauseGate)
         guard let stageTiming else { return report(from: set, choice: .automatic, analyzer: analyzer, started: started) }
         // Same steps as `report(from:choice:analyzer:started:)`, split so link/score and analyze are timed apart.
         let selecting = ContinuousClock.now
@@ -220,15 +222,28 @@ public enum PosePipeline {
         processor: VideoProcessor = VideoProcessor(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
-        stageTiming: StageTimingHandler? = nil
+        stageTiming: StageTimingHandler? = nil,
+        pauseGate: PauseGate? = nil
     ) async throws -> CandidateSet {
         let opening = ContinuousClock.now
-        let source: CandidateSource
+        let base: CandidateSource
         if let candidateSource {
-            source = candidateSource
+            base = candidateSource
         } else {
             let provider = VisionPoseProvider()  // stateless for candidates; one per video anyway
-            source = { frame in try await provider.detectCandidates(in: frame) }
+            base = { frame in try await provider.detectCandidates(in: frame) }
+        }
+        // D1: wait at the gate before each Vision call (never mid-request). No gate = the source unchanged.
+        // The wait sits inside the timed `source` call only when gated; a paused stretch would then count
+        // as Vision time, but timing (CLI) and pausing (app) are never used together.
+        let source: CandidateSource
+        if let pauseGate {
+            source = { frame in
+                try await pauseGate.waitUntilOpen()
+                return try await base(frame)
+            }
+        } else {
+            source = base
         }
         let accumulator = CandidateAccumulator()
         // Clock reads only when timing is requested, so the untimed path is unchanged.
