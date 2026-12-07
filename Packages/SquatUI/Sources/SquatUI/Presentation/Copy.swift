@@ -40,14 +40,18 @@ public enum Copy {
 
     // Failures
     public static let chooseAnotherVideo = "Choose another video"
+    /// Failure action for `notEnoughSpace`; returns to the start screen (iOS has no public link to Storage settings).
+    public static let freeUpSpace = "Free up space"
     public static let failureFileMissing = "We couldn't find that video. It may have been moved or deleted."
     public static let failureUnreadable = "That file couldn't be opened as a video. It may be damaged or in an unsupported format."
     public static let failureNoVideoTrack = "That file doesn't contain any video."
     public static let failureCouldNotImport =
-        "We couldn't copy that video into the app. Make sure it's downloaded and available, then try again."
+        "We couldn't copy that video into the app. Make sure it's fully downloaded and available, then choose it again."
+    /// Names the real Storage path (the "Free up space" button cannot open it) and the real next step: the
+    /// copy is gone, so the video must be chosen again (pinned by FailureRecoveryTests).
     public static let failureNotEnoughSpace =
-        "There isn't enough free space on this device to open that video. Free up some space, then try again."
-    public static let failureUnexpected = "Something went wrong while analyzing the video. Please try again."
+        "There isn't enough free space on this device to open that video. Free up some space in Settings > General > iPhone Storage (iPad Storage on iPad), then choose the video again."
+    public static let failureUnexpected = "Something went wrong while analyzing the video. Choose the video again, or choose another one."
 
     // Recording failures (M5 C8)
     /// Must name `RecordingLimits.defaultMinClipDuration` (pinned by RecordingFailureTests).
