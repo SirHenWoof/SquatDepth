@@ -51,6 +51,12 @@ public enum Copy {
     /// copy is gone, so the video must be chosen again (pinned by FailureRecoveryTests).
     public static let failureNotEnoughSpace =
         "There isn't enough free space on this device to open that video. Free up some space in Settings > General > iPhone Storage (iPad Storage on iPad), then choose the video again."
+    /// Names `VideoProbe.minDuration` (2 s); pinned by the T1.4b tests.
+    public static let failureTooShort =
+        "That video is too short to analyze. Choose a video of at least 2 seconds that shows a full squat."
+    /// Names `VideoProbe.maxDuration` (10 min); pinned by the T1.4b tests.
+    public static let failureTooLong =
+        "That video is too long to analyze. Choose a video of 10 minutes or less, or trim it first."
     public static let failureUnexpected = "Something went wrong while analyzing the video. Choose the video again, or choose another one."
 
     // Recording failures (M5 C8)

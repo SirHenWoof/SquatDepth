@@ -13,6 +13,10 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
     case couldNotImport
     /// `VideoImportError.insufficientSpace` (not enough free space to copy the video into the workspace).
     case notEnoughSpace
+    /// Clip shorter than `VideoProbe.minDuration` (2 s); thrown by `LiveVideoAnalyzer` after the probe.
+    case tooShort
+    /// Clip longer than `VideoProbe.maxDuration` (10 min); thrown by `LiveVideoAnalyzer` after the probe.
+    case tooLong
     /// Anything else.
     case unexpected
 
@@ -24,6 +28,8 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
         case .noVideoTrack: Copy.failureNoVideoTrack
         case .couldNotImport: Copy.failureCouldNotImport
         case .notEnoughSpace: Copy.failureNotEnoughSpace
+        case .tooShort: Copy.failureTooShort
+        case .tooLong: Copy.failureTooLong
         case .unexpected: Copy.failureUnexpected
         }
     }
@@ -36,11 +42,13 @@ public enum AnalysisFailure: Error, Sendable, Equatable, CaseIterable {
     /// - Everything else -> `.chooseAnotherVideo`. A failure always discards the working copy
     ///   (`AnalysisViewModel`), so there is nothing to re-run: the retained-copy action ("Analyze again") lives on
     ///   the cancelled and interrupted screens only, where the copy is kept.
-    /// Exhaustive on purpose: a new case (e.g. T1.4b's `tooShort` / `tooLong`) must pick its action here.
+    ///   `tooShort` / `tooLong` included: the clip itself is the problem, so the user must pick a different one.
+    /// Exhaustive on purpose: a new case must pick its action here.
     public var recovery: FailureRecovery {
         switch self {
         case .notEnoughSpace: .freeUpSpace
-        case .fileMissing, .unreadable, .noVideoTrack, .couldNotImport, .unexpected: .chooseAnotherVideo
+        case .fileMissing, .unreadable, .noVideoTrack, .couldNotImport, .tooShort, .tooLong, .unexpected:
+            .chooseAnotherVideo
         }
     }
 }
@@ -70,7 +78,7 @@ public enum FailureOutcome: Sendable, Equatable {
 public enum FailureMapping {
     /// `VideoProcessorError.fileNotFound` -> `.fileMissing`; `.unreadable` -> `.unreadable`;
     /// `.noVideoTrack` -> `.noVideoTrack`; `CancellationError` -> `.cancelled`;
-    /// `VideoImportError.insufficientSpace` -> `.notEnoughSpace`; `.copyFailed` -> `.couldNotImport`; an `AnalysisFailure` passes through; anything else -> `.unexpected`.
+    /// `VideoImportError.insufficientSpace` -> `.notEnoughSpace`; `.copyFailed` -> `.couldNotImport`; an `AnalysisFailure` (incl. `.tooShort`/`.tooLong`) passes through; anything else -> `.unexpected`.
     public static func outcome(for error: Error) -> FailureOutcome {
         if error is CancellationError { return .cancelled }
         if let failure = error as? AnalysisFailure { return .failure(failure) }

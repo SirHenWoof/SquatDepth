@@ -18,7 +18,7 @@ struct EndToEndTests {
     ]
 
     @Test func liveAnalyzerRunsDetectionThenSelectionAndForwardsProgress() async throws {
-        let url = try await TinyVideoWriter.write(frameCount: 12)
+        let url = try await TinyVideoWriter.write(frameCount: 75)  // 2.5 s: above the 2 s minimum (T1.4b)
         defer { try? FileManager.default.removeItem(at: url) }
         let person = Self.standing
         let analyzer = LiveVideoAnalyzer(candidateSource: { _ in [person] })
@@ -32,7 +32,7 @@ struct EndToEndTests {
 
         #expect(session.videoURL == url)
         #expect(session.choice == .automatic)
-        #expect(session.candidates.times.count == 12)
+        #expect(session.candidates.times.count == 75)
         #expect(session.candidates.candidates.allSatisfy { $0.count == 1 })
         #expect(progress.last == 1.0)
         #expect(progress == progress.sorted())

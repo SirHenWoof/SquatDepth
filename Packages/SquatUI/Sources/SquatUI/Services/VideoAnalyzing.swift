@@ -11,8 +11,11 @@ public protocol VideoAnalyzing: Sendable {
     func analyze(videoAt url: URL, progress: AsyncStream<Double>.Continuation) async throws -> AnalysisSession
 }
 
-/// Production analyzer: `PosePipeline.detectCandidates` (forwarding progress) then
-/// `PosePipeline.reportWithSelection(from:choice: .automatic)`.
+/// Production analyzer: `VideoProbe.probe` (cheap, no decode), then `PosePipeline.detectCandidates`
+/// (forwarding progress), then `PosePipeline.reportWithSelection(from:choice: .automatic)`.
+/// The probe rejects a clip before Vision runs: its `VideoProcessorError`s pass through unchanged,
+/// a duration below `VideoProbe.minDuration` throws `AnalysisFailure.tooShort` and one above
+/// `VideoProbe.maxDuration` throws `AnalysisFailure.tooLong` (exactly 2 s and 10 min are accepted).
 public struct LiveVideoAnalyzer: VideoAnalyzing {
     public var processor: VideoProcessor
     public var analyzer: SquatAnalyzer
@@ -20,12 +23,16 @@ public struct LiveVideoAnalyzer: VideoAnalyzing {
     public var candidateSource: CandidateSource?
     /// Awaited before each Vision call (D1 background pause); nil = never pauses.
     public var pauseGate: PauseGate?
+    /// Replaces the probed asset duration (tests only); passed to `VideoProbe.probe`.
+    public var probeDurationProvider: (@Sendable (URL) async throws -> TimeInterval)?
 
     public init(
         processor: VideoProcessor = VideoProcessor(), analyzer: SquatAnalyzer = SquatAnalyzer(),
-        candidateSource: CandidateSource? = nil, pauseGate: PauseGate? = nil
+        candidateSource: CandidateSource? = nil, pauseGate: PauseGate? = nil,
+        probeDurationProvider: (@Sendable (URL) async throws -> TimeInterval)? = nil
     ) {
         self.pauseGate = pauseGate
+        self.probeDurationProvider = probeDurationProvider
         self.processor = processor
         self.analyzer = analyzer
         self.candidateSource = candidateSource
@@ -34,6 +41,10 @@ public struct LiveVideoAnalyzer: VideoAnalyzing {
     public func analyze(videoAt url: URL, progress: AsyncStream<Double>.Continuation) async throws -> AnalysisSession {
         // The pipeline finishes `progress` itself; this guarantees it on every other exit path too.
         defer { progress.finish() }
+        let probe = try await VideoProbe.probe(url, durationProvider: probeDurationProvider)
+        if probe.duration < VideoProbe.minDuration { throw AnalysisFailure.tooShort }
+        if probe.duration > VideoProbe.maxDuration { throw AnalysisFailure.tooLong }
+        try Task.checkCancellation()
         let candidates = try await PosePipeline.detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
             pauseGate: pauseGate)

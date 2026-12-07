@@ -347,7 +347,7 @@ struct LiveVideoAnalyzerGateTests {
     }
 
     @Test func aClosedGateStopsVisionCallsAndCancelThrowsPromptly() async throws {
-        let url = try await TinyVideoWriter.write(frameCount: 12)
+        let url = try await TinyVideoWriter.write(frameCount: 75)  // 2.5 s: passes the probe's 2 s minimum (T1.4b)
         defer { try? FileManager.default.removeItem(at: url) }
         let gate = PauseGate(isOpen: false)
         let calls = Counter()
@@ -363,7 +363,7 @@ struct LiveVideoAnalyzerGateTests {
     }
 
     @Test func openingTheGateLetsTheRunFinish() async throws {
-        let url = try await TinyVideoWriter.write(frameCount: 12)
+        let url = try await TinyVideoWriter.write(frameCount: 75)  // 2.5 s: passes the probe's 2 s minimum (T1.4b)
         defer { try? FileManager.default.removeItem(at: url) }
         let gate = PauseGate(isOpen: false)
         let calls = Counter()
@@ -376,7 +376,7 @@ struct LiveVideoAnalyzerGateTests {
         #expect(calls.value == 0)
         gate.open()
         let session = try await task.value
-        #expect(session.candidates.times.count == 12)
-        #expect(calls.value == 12)
+        #expect(session.candidates.times.count == 75)
+        #expect(calls.value == 75)
     }
 }

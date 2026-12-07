@@ -7,8 +7,7 @@ import Testing
 /// - `notEnoughSpace` -> "Free up space"; every other failure -> "Choose another video".
 /// - No "Try again" on the failure screen: a failure always discards the working copy (pinned below at the
 ///   view-model level), so the kept-copy action is "Analyze again" on the cancelled / interrupted screens.
-/// - `tooShort` / `tooLong` (T1.4b) are not on this branch; `AnalysisFailure.recovery` is exhaustive, so they
-///   must pick an action when they land (T1.4b pins `actionTitle == "Choose another video"`).
+/// - `tooShort` / `tooLong` (T1.4b): the clip itself is the problem, so "Choose another video".
 @Suite("Failure recovery (T1.7)")
 struct FailureRecoveryTests {
     private func name(_ f: AnalysisFailure) -> String { String(describing: f) }
@@ -25,7 +24,7 @@ struct FailureRecoveryTests {
     }
 
     @Test(arguments: [
-        AnalysisFailure.fileMissing, .unreadable, .noVideoTrack, .couldNotImport, .unexpected,
+        AnalysisFailure.fileMissing, .unreadable, .noVideoTrack, .couldNotImport, .tooShort, .tooLong, .unexpected,
     ])
     func everyOtherFailureChoosesAnotherVideo(failure: AnalysisFailure) {
         #expect(failure.recovery == .chooseAnotherVideo)
@@ -65,6 +64,11 @@ struct FailureRecoveryTests {
         #expect(Copy.failureFileMissing.contains("moved or deleted"))
         #expect(Copy.failureUnreadable.contains("damaged or in an unsupported format"))
         #expect(Copy.failureNoVideoTrack.contains("doesn't contain any video"))
+    }
+
+    @Test func durationFailuresChooseAnotherVideo() {
+        #expect(AnalysisFailure.tooShort.recovery == .chooseAnotherVideo)
+        #expect(AnalysisFailure.tooLong.recovery == .chooseAnotherVideo)
     }
 
     @Test func messagesAreCleanSentences() {
