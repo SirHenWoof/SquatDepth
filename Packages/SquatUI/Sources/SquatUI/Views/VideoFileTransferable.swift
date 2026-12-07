@@ -21,3 +21,20 @@ struct VideoFileTransferable: Transferable, Sendable {
         }
     }
 }
+
+/// Pure staging of a file received from `PhotosPicker` into the import workspace of `store`.
+///
+/// Contract (T1.2): throws `CancellationError` when cancelled before or during staging; checks `storage.freeBytes()`
+/// against the received file's size BEFORE touching the workspace (free < size -> `VideoImportError.insufficientSpace`,
+/// free == size passes; unknown size skips the check); tries `moveItem` first and falls back to a copy when the move
+/// throws; out-of-space errors map to `.insufficientSpace`, other failures to `.copyFailed`; the staged file is
+/// `<workspace>/<uuid>/<received filename>`; nothing is left in the workspace on any failure or cancellation.
+func stageReceivedFile(
+    _ received: URL,
+    store: VideoImporter,
+    storage: any StorageChecking,
+    moveItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+) async throws -> URL {
+    // TODO(engineer): implement per the contract above; wire into FileRepresentation and ImportView.
+    throw VideoImportError.copyFailed
+}
