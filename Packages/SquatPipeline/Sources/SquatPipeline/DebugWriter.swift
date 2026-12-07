@@ -195,7 +195,7 @@ public enum DebugWriter {
         debug.selection.resolve(debug.choice)
     }
 
-    /// `pickable:` and `picker frame:` lines, only when the picker would be offered (>= 2 pickable tracks).
+    /// `pickable:`, `picker frame:`, `picker basis:` and `card frame:` lines, only when the picker would be offered (>= 2 pickable tracks).
     /// Independent of `choice`. The clip length is the kept-frame count (same index space as the track
     /// detections), which `poseFrames` has whenever it was built from the CandidateSet.
     static func pickerSummary(_ debug: DebugReport) -> String {
@@ -207,14 +207,36 @@ public enum DebugWriter {
         let frameCount = debug.poseFrames.isEmpty ? debug.trace.frames.count : debug.poseFrames.count
         func list(_ ids: [TrackID]) -> String { "[" + ids.map(String.init).joined(separator: ", ") + "]" }
         var s = "pickable: \(list(pickable))\n"
-        guard let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount, config: config) else { return s }
-        let time: Double? = pf.frameIndex < debug.poseFrames.count ? debug.poseFrames[pf.frameIndex].time
-            : (pf.frameIndex < debug.trace.frames.count ? debug.trace.frames[pf.frameIndex].time : nil)
-        let missing = pf.missing.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
-        s += "picker frame: \(pf.frameIndex) (t=\(time.map { String(format: "%.3f", $0) } ?? "?")s) "
-            + "present \(list(pf.present)) missing {\(missing)}\n"
-        s += pickerBasisLine(pf) + "\n"
+        // `t=1.900` from poseFrames, else the trace, else `?` (shared by the picker and card lines).
+        func timeText(_ i: Int) -> String {
+            let time: Double? = i >= 0 && i < debug.poseFrames.count ? debug.poseFrames[i].time
+                : (i >= 0 && i < debug.trace.frames.count ? debug.trace.frames[i].time : nil)
+            return "t=" + (time.map { String(format: "%.3f", $0) } ?? "?")
+        }
+        if let pf = sel.pickerFrame(for: pickable, clipFrameCount: frameCount, config: config) {
+            let missing = pf.missing.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
+            s += "picker frame: \(pf.frameIndex) (\(timeText(pf.frameIndex))s) "
+                + "present \(list(pf.present)) missing {\(missing)}\n"
+            s += pickerBasisLine(pf) + "\n"
+        }
+        // T2: one card line per pickable track, in `pickable` order (same config and clip length as above).
+        let cards = sel.cardFrames(for: pickable, clipFrameCount: frameCount, config: config)
+        for id in pickable {
+            guard let card = cards[id] else { continue }
+            s += "card frame: track \(id) frame \(card.frameIndex) (\(timeText(card.frameIndex))s) "
+                + cardBasisText(card.basis) + "\n"
+        }
         return s
+    }
+
+    /// `basis deepest rep (frames 40-80)` or `basis clearest`.
+    static func cardBasisText(_ basis: CardFrameBasis) -> String {
+        switch basis {
+        case let .deepestRep(window):
+            return "basis deepest rep (frames \(window.lowerBound)-\(window.upperBound))"
+        case .clearest:
+            return "basis clearest"
+        }
     }
 
     /// The `picker basis:` summary line for T4.3 (no trailing newline).
