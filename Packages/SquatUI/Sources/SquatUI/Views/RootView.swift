@@ -53,6 +53,8 @@ public struct RootView: View {
     /// True while ImportView exports a Photos pick; counts as busy alongside the phase.
     @State private var isLoadingPhoto = false
     @Environment(\.scenePhase) private var scenePhase
+    /// T4.2: the "Share diagnostics" confirmation is showing.
+    @State private var isConfirmingDiagnostics = false
     /// Loads the person picker's still frames (P9).
     let frameImages: any FrameImageProviding
 
@@ -71,7 +73,8 @@ public struct RootView: View {
         self.init(
             viewModel: AnalysisViewModel(
                 analyzer: LiveVideoAnalyzer(pauseGate: pauseGate), importer: importer,
-                history: HistoryStoreRecorder.live(), pauseGate: pauseGate),
+                history: HistoryStoreRecorder.live(), pauseGate: pauseGate,
+                diagnostics: DiagnosticsExport.live(workspaceDirectory: importer.workspaceDirectory)),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder)
     }
 
@@ -196,7 +199,9 @@ public struct RootView: View {
                 presentation: ResultsFormatter.present(session), playback: model.playback,
                 topOfKneeOffset: session.analyzerConfiguration.topOfKneeOffset,
                 contentAspect: session.candidates.imageAspectRatio, onChooseAnother: model.reset,
-                onChangePerson: model.canChangePerson ? { model.changePerson() } : nil)
+                onChangePerson: model.canChangePerson ? { model.changePerson() } : nil,
+                onShareDiagnostics: model.canShareDiagnostics ? { isConfirmingDiagnostics = true } : nil)
+            .modifier(DiagnosticsShareFlow(model: model, isConfirming: $isConfirmingDiagnostics))
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:

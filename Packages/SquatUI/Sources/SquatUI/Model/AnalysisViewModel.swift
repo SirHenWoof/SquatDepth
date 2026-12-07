@@ -80,7 +80,8 @@ public final class AnalysisViewModel {
     /// `pauseGate` must be the gate the analyzer awaits (D1), so backgrounding pauses the run.
     public convenience init(
         analyzer: any VideoAnalyzing, importer: any VideoImporting, history: (any HistoryRecording)?,
-        historySettings: any HistorySettings = KeepVideosOff(), pauseGate: PauseGate = PauseGate()
+        historySettings: any HistorySettings = KeepVideosOff(), pauseGate: PauseGate = PauseGate(),
+        diagnostics: DiagnosticsExport? = nil
     ) {
         #if os(iOS)
         let player: any PlayerControlling = AVPlayerAdapter()
@@ -89,7 +90,7 @@ public final class AnalysisViewModel {
         #endif
         self.init(
             analyzer: analyzer, importer: importer, playback: PlaybackModel(player: player),
-            history: history, historySettings: historySettings, pauseGate: pauseGate)
+            history: history, historySettings: historySettings, pauseGate: pauseGate, diagnostics: diagnostics)
     }
 
     @ObservationIgnored private let history: (any HistoryRecording)?
@@ -108,7 +109,8 @@ public final class AnalysisViewModel {
         analyzer: any VideoAnalyzing, importer: any VideoImporting, playback: PlaybackModel,
         reanalyze: @escaping @Sendable (AnalysisSession, SubjectChoice) -> PipelineReport = AnalysisViewModel.reanalyze,
         history: (any HistoryRecording)? = nil, historySettings: any HistorySettings = KeepVideosOff(),
-        thumbnails: any FrameImageProviding = LiveFrameImageProvider(), pauseGate: PauseGate = PauseGate()
+        thumbnails: any FrameImageProviding = LiveFrameImageProvider(), pauseGate: PauseGate = PauseGate(),
+        diagnostics: DiagnosticsExport? = nil
     ) {
         self.pauseGate = pauseGate
         self.analyzer = analyzer
@@ -118,6 +120,52 @@ public final class AnalysisViewModel {
         self.history = history
         self.historySettings = historySettings
         self.thumbnails = thumbnails
+        self.diagnostics = diagnostics
+    }
+
+    // MARK: Share diagnostics (T4.2) -- contract: Tests/SquatUITests/DiagnosticsExportTests.swift
+
+    @ObservationIgnored private let diagnostics: DiagnosticsExport?
+    /// Bumped by every `prepareDiagnostics()` and `finishSharing()`, so an export that finishes after a newer prepare,
+    /// a finish, reset or a new import is deleted instead of remembered.
+    @ObservationIgnored private var diagnosticsGeneration = 0
+
+    /// True when results are on screen and an exporter is wired (the results footer shows "Share diagnostics").
+    public var canShareDiagnostics: Bool {
+        guard diagnostics != nil, case .results = phase else { return false }
+        return true
+    }
+
+    /// The exported `.squatdiag` of the results on screen, while it awaits sharing; nil otherwise.
+    public private(set) var diagnosticsFileURL: URL?
+
+    /// In `.results` with an exporter: writes the current session to the import workspace (off the main actor),
+    /// remembers and returns the file; nil otherwise or when writing fails (any earlier file is removed first).
+    /// Keypoints only: the exporter never reads the video.
+    public func prepareDiagnostics() async -> URL? {
+        guard let diagnostics, case .results(let session) = phase else { return nil }
+        finishSharing()
+        let generation = diagnosticsGeneration
+        let run = currentRun
+        let url = await Task.detached(priority: .userInitiated) { try? diagnostics.export(session) }.value
+        guard let url else { return nil }
+        // Superseded meanwhile (another prepare, finish, reset, new import, re-pick): never leave the file behind.
+        guard generation == diagnosticsGeneration, run == currentRun, case .results(let current) = phase,
+              current == session
+        else {
+            diagnostics.remove(url)
+            return nil
+        }
+        diagnosticsFileURL = url
+        return url
+    }
+
+    /// Deletes the exported file (after the share sheet closes or the user cancels). Safe when there is none.
+    public func finishSharing() {
+        diagnosticsGeneration += 1
+        guard let url = diagnosticsFileURL else { return }
+        diagnosticsFileURL = nil
+        diagnostics?.remove(url)
     }
 
     // MARK: Person choice (milestone 5, P5) -- contract: Tests/SquatUITests/PersonChoiceViewModelTests.swift
@@ -136,6 +184,7 @@ public final class AnalysisViewModel {
     /// "Change person" on results: pauses playback, then `.changePerson`. No-op unless `canChangePerson`.
     public func changePerson() {
         guard canChangePerson else { return }
+        finishSharing()  // a re-pick changes the results the file describes
         playback.pause()
         apply(.changePerson)
     }
@@ -354,6 +403,7 @@ public final class AnalysisViewModel {
     /// The deferred deletion is tracked in `historyTasks` (covered by `waitForInFlightWork()`); if the app dies first,
     /// the launch sweep removes the copy.
     private func discardWorkingCopy() {
+        finishSharing()  // the diagnostics file belongs to the results being left
         playback.tearDown()
         let pendingEntry = historyEntry
         historyEntry = nil  // the next clip gets its own entry

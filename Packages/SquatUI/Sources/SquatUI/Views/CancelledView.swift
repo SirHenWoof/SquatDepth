@@ -6,6 +6,9 @@ struct CancelledView: View {
     var onAnalyzeAgain: (() -> Void)?
     var onChooseAnother: () -> Void
 
+    /// The actions shown; read by tests.
+    var actions: RetryActions { RetryActions(onAnalyzeAgain: onAnalyzeAgain, onChooseAnother: onChooseAnother) }
+
     var body: some View {
         VStack(spacing: 20) {
             Spacer()
@@ -20,7 +23,7 @@ struct CancelledView: View {
                 .font(.body)
                 .multilineTextAlignment(.center)
             Spacer()
-            RetryActions(onAnalyzeAgain: onAnalyzeAgain, onChooseAnother: onChooseAnother)
+            actions
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -32,6 +35,9 @@ struct CancelledView: View {
 struct InterruptedView: View {
     var onAnalyzeAgain: (() -> Void)?
     var onChooseAnother: () -> Void
+
+    /// The actions shown; read by tests.
+    var actions: RetryActions { RetryActions(onAnalyzeAgain: onAnalyzeAgain, onChooseAnother: onChooseAnother) }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -47,7 +53,7 @@ struct InterruptedView: View {
                 .font(.body)
                 .multilineTextAlignment(.center)
             Spacer()
-            RetryActions(onAnalyzeAgain: onAnalyzeAgain, onChooseAnother: onChooseAnother)
+            actions
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,9 +66,14 @@ struct RetryActions: View {
     var onAnalyzeAgain: (() -> Void)?
     var onChooseAnother: () -> Void
 
+    /// Title of the prominent action; read by tests.
+    var primaryTitle: String { onAnalyzeAgain == nil ? Copy.chooseAnotherVideo : Copy.analyzeAgain }
+    /// Title of the second action, nil when only one is shown; read by tests.
+    var secondaryTitle: String? { onAnalyzeAgain == nil ? nil : Copy.chooseAnotherVideo }
+
     var body: some View {
         if let onAnalyzeAgain {
-            Button(Copy.analyzeAgain, action: onAnalyzeAgain)
+            Button(primaryTitle, action: onAnalyzeAgain)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             Button(Copy.chooseAnotherVideo, action: onChooseAnother)

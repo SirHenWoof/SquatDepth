@@ -40,14 +40,18 @@ public enum Copy {
 
     // Failures
     public static let chooseAnotherVideo = "Choose another video"
+    /// Failure action for `notEnoughSpace`; returns to the start screen (iOS has no public link to Storage settings).
+    public static let freeUpSpace = "Free up space"
     public static let failureFileMissing = "We couldn't find that video. It may have been moved or deleted."
     public static let failureUnreadable = "That file couldn't be opened as a video. It may be damaged or in an unsupported format."
     public static let failureNoVideoTrack = "That file doesn't contain any video."
     public static let failureCouldNotImport =
-        "We couldn't copy that video into the app. Make sure it's downloaded and available, then try again."
+        "We couldn't copy that video into the app. Make sure it's fully downloaded and available, then choose it again."
+    /// Names the real Storage path (the "Free up space" button cannot open it) and the real next step: the
+    /// copy is gone, so the video must be chosen again (pinned by FailureRecoveryTests).
     public static let failureNotEnoughSpace =
-        "There isn't enough free space on this device to open that video. Free up some space, then try again."
-    public static let failureUnexpected = "Something went wrong while analyzing the video. Please try again."
+        "There isn't enough free space on this device to open that video. Free up some space in Settings > General > iPhone Storage (iPad Storage on iPad), then choose the video again."
+    public static let failureUnexpected = "Something went wrong while analyzing the video. Choose the video again, or choose another one."
 
     // Recording failures (M5 C8)
     /// Must name `RecordingLimits.defaultMinClipDuration` (pinned by RecordingFailureTests).
@@ -122,6 +126,41 @@ public enum Copy {
     public static let repMarkersLabel = "Rep markers"
     /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
     public static let showInVideo = "Show in video"
+
+    // History detail (M6, T3.5).
+    /// Bottom action of a saved result: back to the history list.
+    public static let historyDone = "Done"
+    /// Shown in place of the player when the entry was saved without its video (D3); the results stay.
+    public static let videoNotKept = "Video not kept"
+    /// Shown under the summary when the saved entry was measured by an older version (D4) and re-measured on open.
+    public static let remeasuredNote =
+        "These results were re-measured with the current version of the app, so they may differ from what you saw before."
+    /// While a saved result is being re-measured from its stored keypoints.
+    public static let historyOpening = "Opening saved result..."
+    /// The saved result could not be read (missing or damaged files).
+    public static let historyOpenFailed = "This saved result couldn't be opened."
+    /// Toolbar button and confirmation action on a saved result.
+    public static let historyDeleteResult = "Delete result"
+    public static let historyDeleteConfirmTitle = "Delete this result?"
+    public static let historyDeleteConfirmMessage = "The saved result and its video, if kept, are removed from this device."
+    public static let historyCancel = "Cancel"
+    /// A delete from the detail screen failed; the result stays open.
+    public static let historyDeleteFailed = "Couldn't delete this result. Try again."
+    public static let historyOK = "OK"
+
+    // Share diagnostics (M6, T4.2, D9).
+    /// Results footer button that opens the confirmation sheet.
+    public static let diagnosticsShareButton = "Share diagnostics"
+    public static let diagnosticsConfirmTitle = "Share diagnostics?"
+    /// Must say: body keypoints only, no video, no file paths.
+    public static let diagnosticsConfirmMessage =
+        "The file holds the body keypoints the app measured, its settings and version numbers. No video, no pictures, no file paths and no names. Share it only with someone helping you check a result."
+    /// Confirmation action that writes the file and opens the share sheet.
+    public static let diagnosticsConfirmShare = "Share"
+    public static let diagnosticsCancel = "Cancel"
+    /// Writing the file failed.
+    public static let diagnosticsFailed = "Couldn't prepare the diagnostics file. Try again."
+    public static let diagnosticsOK = "OK"
 
     // Person picker (Milestone 5, P6).
     /// Shown on results when the user chose who to analyze (any choice other than automatic).
