@@ -5,7 +5,8 @@ import SwiftUI
 /// with a `playback` model), rep rows, footnotes. The summary and the honesty banners come first so they are
 /// on screen without scrolling even when a portrait clip makes the player tall. Each row offers "Show in
 /// video" while `playback.canJumpToReps`; it scrolls so the player's top is visible. Without a `playback`
-/// model (previews, older call sites) the player is simply absent.
+/// model (previews, older call sites) the player is simply absent. "Share diagnostics" (T4.2) closes the footer,
+/// after the footnotes, only when given an action.
 struct ResultsView: View {
     let presentation: ResultsPresentation
     /// nil = no player.
@@ -23,6 +24,13 @@ struct ResultsView: View {
     var remeasuredNote: String?
     /// T3.5: "Video not kept" line shown with the (unavailable) player area; nil = none.
     var videoNotKeptNote: String?
+
+    /// T4.2: "Share diagnostics" action (opens the confirmation sheet); nil = no button (history detail passes nil).
+    var onShareDiagnostics: (() -> Void)?
+    /// T4.2: the footer button shows iff `onShareDiagnostics` is set.
+    var showsShareDiagnosticsButton: Bool { onShareDiagnostics != nil }
+    /// T4.2: `Copy.diagnosticsShareButton`.
+    var shareDiagnosticsLabel: String { Copy.diagnosticsShareButton }
 
     /// The bottom button's title and accessibility label.
     var bottomActionLabel: String { bottomActionTitle }
@@ -44,8 +52,10 @@ struct ResultsView: View {
         presentation: ResultsPresentation, playback: PlaybackModel? = nil, topOfKneeOffset: Double = 0,
         contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void,
         onChangePerson: (() -> Void)? = nil, bottomActionTitle: String = Copy.chooseAnotherVideo,
-        remeasuredNote: String? = nil, videoNotKeptNote: String? = nil
+        remeasuredNote: String? = nil, videoNotKeptNote: String? = nil,
+        onShareDiagnostics: (() -> Void)? = nil
     ) {
+        self.onShareDiagnostics = onShareDiagnostics
         self.bottomActionTitle = bottomActionTitle
         self.remeasuredNote = remeasuredNote
         self.videoNotKeptNote = videoNotKeptNote
@@ -211,6 +221,13 @@ struct ResultsView: View {
                 Text(note)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+
+            if showsShareDiagnosticsButton, let onShareDiagnostics {
+                Button(shareDiagnosticsLabel, systemImage: "square.and.arrow.up", action: onShareDiagnostics)
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(shareDiagnosticsLabel)
+                    .padding(.top, 4)
             }
         }
     }

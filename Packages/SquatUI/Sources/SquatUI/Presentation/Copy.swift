@@ -148,6 +148,20 @@ public enum Copy {
     public static let historyDeleteFailed = "Couldn't delete this result. Try again."
     public static let historyOK = "OK"
 
+    // Share diagnostics (M6, T4.2, D9).
+    /// Results footer button that opens the confirmation sheet.
+    public static let diagnosticsShareButton = "Share diagnostics"
+    public static let diagnosticsConfirmTitle = "Share diagnostics?"
+    /// Must say: body keypoints only, no video, no file paths.
+    public static let diagnosticsConfirmMessage =
+        "The file holds the body keypoints the app measured, its settings and version numbers. No video, no pictures, no file paths and no names. Share it only with someone helping you check a result."
+    /// Confirmation action that writes the file and opens the share sheet.
+    public static let diagnosticsConfirmShare = "Share"
+    public static let diagnosticsCancel = "Cancel"
+    /// Writing the file failed.
+    public static let diagnosticsFailed = "Couldn't prepare the diagnostics file. Try again."
+    public static let diagnosticsOK = "OK"
+
     // Person picker (Milestone 5, P6).
     /// Shown on results when the user chose who to analyze (any choice other than automatic).
     public static let manualChoiceNote = "You chose who to analyze."
