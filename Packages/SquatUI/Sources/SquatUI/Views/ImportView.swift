@@ -23,7 +23,8 @@ struct ImportView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var loadTask: Task<Void, Never>?
     @State private var isLoadingPhoto = false
-    @State private var showsError = false
+    /// The failure shown under the intro (nil = none).
+    @State private var importError: AnalysisFailure?
     @State private var showsFileImporter = false
 
     var body: some View {
@@ -59,13 +60,13 @@ struct ImportView: View {
             Text(Copy.importIntro)
                 .font(.body)
                 .multilineTextAlignment(.center)
-            if showsError {
-                Text(AnalysisFailure.couldNotImport.userMessage)
+            if let importError {
+                Text(importError.userMessage)
                     .font(.callout)
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
                     .onAppear {
-                        AccessibilityNotification.Announcement(AnalysisFailure.couldNotImport.userMessage).post()
+                        AccessibilityNotification.Announcement(importError.userMessage).post()
                     }
             }
             Spacer()
@@ -103,10 +104,10 @@ struct ImportView: View {
             .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: [.movie]) { result in
                 switch result {
                 case .success(let url):
-                    showsError = false
+                    importError = nil
                     onPick(url, false)
                 case .failure(let error):
-                    if (error as? CocoaError)?.code != .userCancelled { showsError = true }
+                    if (error as? CocoaError)?.code != .userCancelled { importError = .couldNotImport }
                 }
             }
         }
@@ -114,15 +115,18 @@ struct ImportView: View {
     }
 
     private func startPhotoLoad(_ item: PhotosPickerItem) {
-        showsError = false
+        importError = nil
         isLoadingPhoto = true
         loadTask?.cancel()
         loadTask = Task { @MainActor in
             let loaded: VideoFileTransferable?
+            var failure: AnalysisFailure? = .couldNotImport
             do {
                 loaded = try await item.loadTransferable(type: VideoFileTransferable.self)
             } catch {
                 loaded = nil
+                // The specific reason (e.g. not enough space); nil for a cancellation.
+                failure = importFailure(for: error)
             }
             photoItem = nil
             if Task.isCancelled {
@@ -134,7 +138,7 @@ struct ImportView: View {
             if let loaded {
                 onPick(loaded.url, true)
             } else {
-                showsError = true
+                importError = failure
             }
         }
     }
