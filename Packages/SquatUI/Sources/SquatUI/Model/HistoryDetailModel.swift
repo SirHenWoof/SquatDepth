@@ -42,10 +42,65 @@ final class HistoryDetailModel {
         self.playback = playback
     }
 
-    var remeasuredNote: String? { nil }  // TODO(engineer)
-    var videoNotKeptNote: String? { nil }  // TODO(engineer)
+    /// Set by `tearDown()`: a load that finishes afterwards must not start the player again.
+    @ObservationIgnored private var isTornDown = false
 
-    func load() async {}  // TODO(engineer)
-    func delete() async {}  // TODO(engineer)
-    func tearDown() {}  // TODO(engineer)
+    var remeasuredNote: String? { isRemeasured ? Copy.remeasuredNote : nil }
+    var videoNotKeptNote: String? { state == .loaded && !hasVideo ? Copy.videoNotKept : nil }
+
+    /// Reads the entry (re-measured off main by the store) and shows it. Ignored while a load is in flight or
+    /// after the entry was deleted.
+    func load() async {
+        switch state {
+        case .loading, .deleted: return
+        case .idle, .loaded, .failed: break
+        }
+        isTornDown = false
+        state = .loading
+        do {
+            let loaded = try await source.load(id)
+            guard state == .loading else { return }
+            var shown = ResultsFormatter.present(loaded.session)
+            shown.canChangePerson = false  // D13: no Change person inside history.
+            session = loaded.session
+            presentation = shown
+            isRemeasured = loaded.remeasured
+            hasVideo = loaded.videoURL != nil
+            state = .loaded
+            if !isTornDown { playback.load(session: loaded.session) }
+        } catch {
+            guard state == .loading else { return }
+            session = nil
+            presentation = nil
+            isRemeasured = false
+            hasVideo = false
+            state = .failed
+        }
+    }
+
+    /// Releases the player (the video file is about to go), then deletes the entry. On failure the result stays
+    /// open, `deleteFailed` is set and the player is loaded again.
+    func delete() async {
+        guard state == .loaded || state == .failed else { return }
+        deleteFailed = false
+        let previous = state
+        playback.tearDown()
+        do {
+            try await source.delete(id)
+            state = .deleted
+        } catch {
+            state = previous
+            deleteFailed = true
+            if let session, !isTornDown { playback.load(session: session) }
+        }
+    }
+
+    /// The user saw the delete failure.
+    func acknowledgeDeleteFailure() { deleteFailed = false }
+
+    /// Leaving the detail: stop and release the player. Repeatable.
+    func tearDown() {
+        isTornDown = true
+        playback.tearDown()
+    }
 }
