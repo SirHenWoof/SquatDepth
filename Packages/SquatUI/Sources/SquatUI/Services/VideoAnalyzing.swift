@@ -35,7 +35,8 @@ public struct LiveVideoAnalyzer: VideoAnalyzing {
         // The pipeline finishes `progress` itself; this guarantees it on every other exit path too.
         defer { progress.finish() }
         let candidates = try await PosePipeline.detectCandidates(
-            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)  // TODO(engineer): pass pauseGate
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
+            pauseGate: pauseGate)
         try Task.checkCancellation()
         let result = PosePipeline.reportWithSelection(from: candidates, choice: .automatic, analyzer: analyzer)
         return AnalysisSession(

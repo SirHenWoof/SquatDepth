@@ -72,7 +72,12 @@ public enum PhaseReducer {
             return .failed(failure)
         case (.importing, .cancelled), (.processing, .cancelled):
             return .cancelled
-        case (.idle, .reset), (.results, .reset), (.failed, .reset), (.cancelled, .reset), (.choosingPerson, .reset):
+        case (.importing, .interrupted), (.processing, .interrupted):
+            return .interrupted
+        case (.cancelled, .retried), (.interrupted, .retried):
+            return .processing(progress: 0)
+        case (.idle, .reset), (.results, .reset), (.failed, .reset), (.cancelled, .reset), (.interrupted, .reset),
+             (.choosingPerson, .reset):
             return .idle
         case (.processing, .needsPersonChoice(let session)):
             return .choosingPerson(session, returnTo: nil)
@@ -85,5 +90,3 @@ public enum PhaseReducer {
         }
     }
 }
-
-// TODO(engineer): reducer transitions for `.interrupted` / `.retried` (and reset from `.interrupted`).

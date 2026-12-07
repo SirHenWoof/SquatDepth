@@ -1,3 +1,4 @@
+import SquatPipeline
 import SwiftUI
 
 extension Phase {
@@ -65,9 +66,12 @@ public struct RootView: View {
         #else
         let makeRecorder: RecorderPresenter.Factory? = nil
         #endif
+        // D1: one gate shared by the model (closes it in the background) and the analyzer (awaits it per Vision call).
+        let pauseGate = PauseGate()
         self.init(
             viewModel: AnalysisViewModel(
-                analyzer: LiveVideoAnalyzer(), importer: importer, history: HistoryStoreRecorder.live()),
+                analyzer: LiveVideoAnalyzer(pauseGate: pauseGate), importer: importer,
+                history: HistoryStoreRecorder.live(), pauseGate: pauseGate),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder)
     }
 
@@ -143,7 +147,7 @@ public struct RootView: View {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 recorder.scenePhaseChanged(newPhase)
-                // TODO(engineer): model.scenePhaseChanged(newPhase)
+                model.scenePhaseChanged(newPhase)
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $recorderState.isPresented) {
