@@ -88,7 +88,7 @@ struct ViewSmokeTests {
         for failure in AnalysisFailure.allCases { smoke(FailureView(failure: failure, onChooseAnother: {})) }
     }
 
-    @Test func cancelledViewBuilds() { smoke(CancelledView(onChooseAnother: {})) }
+    @Test func cancelledViewBuilds() { smoke(CancelledView(onAnalyzeAgain: {}, onChooseAnother: {})) }
 
     @Test func importViewBuilds() { smoke(ImportView(store: FakeImporter(), onPick: { _, _ in })) }
 

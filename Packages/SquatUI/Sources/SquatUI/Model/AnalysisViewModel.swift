@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import SquatCore
 import SquatPipeline
 
@@ -183,6 +184,15 @@ public final class AnalysisViewModel {
             playback.replaceSession(chosen)  // same clip, same item: only the overlay changes
         }
     }
+
+    /// Shared with `LiveVideoAnalyzer` (D1): closed in the background, open when active.
+    let pauseGate = PauseGate()
+
+    /// TODO(engineer): `.background` closes `pauseGate` (and marks the run), `.active` opens it, `.inactive` ignored.
+    public func scenePhaseChanged(_ scenePhase: ScenePhase) {}
+
+    /// TODO(engineer): "Analyze again" from `.cancelled`/`.interrupted` on the kept working copy; no-op elsewhere.
+    public func retry() {}
 
     /// Starts the import-and-analyze flow for a picked file.
     public func importVideo(from url: URL) {

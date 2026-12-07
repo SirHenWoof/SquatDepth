@@ -5,7 +5,7 @@ extension Phase {
     var isBusy: Bool {
         switch self {
         case .importing, .processing: true
-        case .idle, .results, .failed, .cancelled: false
+        case .idle, .results, .failed, .cancelled, .interrupted: false
         case .choosingPerson: false
         }
     }
@@ -143,6 +143,7 @@ public struct RootView: View {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 recorder.scenePhaseChanged(newPhase)
+                // TODO(engineer): model.scenePhaseChanged(newPhase)
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $recorderState.isPresented) {
@@ -195,7 +196,9 @@ public struct RootView: View {
         case .failed(let failure):
             FailureView(failure: failure, onChooseAnother: model.reset)
         case .cancelled:
-            CancelledView(onChooseAnother: model.reset)
+            CancelledView(onAnalyzeAgain: model.retry, onChooseAnother: model.reset)
+        case .interrupted:
+            InterruptedView(onAnalyzeAgain: model.retry, onChooseAnother: model.reset)
         case .choosingPerson:
             if let picker = personPicker { picker }
         }

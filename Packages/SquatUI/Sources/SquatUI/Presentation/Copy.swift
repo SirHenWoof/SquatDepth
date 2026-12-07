@@ -62,6 +62,9 @@ public enum Copy {
     public static let preparingVideo = "Preparing video..."
     public static let analyzing = "Analyzing..."
     public static let cancel = "Cancel"
+    public static let analyzeAgain = "Analyze again"
+    public static let interruptedTitle = "Analysis interrupted"
+    public static let interruptedMessage = "The analysis was interrupted while the app was in the background. Your video is still here."
     public static let cancelledTitle = "Cancelled"
 
     // Screens and controls (views)
