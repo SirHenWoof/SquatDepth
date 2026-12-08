@@ -26,6 +26,12 @@ import Foundation
 @MainActor
 protocol PlayerControlling: AnyObject {
     func load(url: URL)
+    /// Trimmed playback (T2): replaces the current item with one that plays only `segments` (source-time ranges
+    /// in seconds, ascending, non-overlapping) of `url`, joined back to back, then seeks to `time`, a DISPLAY
+    /// time on the joined timeline. Empty `segments` is the same as `load(url:)` plus the seek. The default
+    /// forwards to `load(url:)` and a zero-tolerance seek (no trimming); `AVPlayerAdapter` overrides it with an
+    /// asynchronously built composition. A later `load` or `tearDown` makes an unfinished build a no-op.
+    func load(url: URL, segments: [Range<TimeInterval>], startingAt time: CMTime)
     func tearDown()
     func play()
     func pause()
@@ -48,6 +54,10 @@ protocol PlayerControlling: AnyObject {
 }
 
 extension PlayerControlling {
+    func load(url: URL, segments: [Range<TimeInterval>], startingAt time: CMTime) {
+        load(url: url)
+        seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
     func setPlaybackEndHandler(_ handler: @escaping @MainActor () -> Void) {}
     func setPeriodicTimeHandler(interval: TimeInterval, _ handler: @escaping @MainActor (CMTime) -> Void) {}
     func itemDuration() async -> TimeInterval? { nil }
