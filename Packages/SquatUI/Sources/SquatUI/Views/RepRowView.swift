@@ -16,6 +16,10 @@ struct RepRowView: View {
     /// apart. `ResultsView` passes it only when `playback.canJumpToReps` (wired to
     /// `playback.jump(toRep: row.repNumber)`). Defaults to nil, so `RepRowView(row:)` keeps compiling.
     var onShowInVideo: (() -> Void)? = nil
+    /// T5: false = the button is shown but disabled (the rep's marker is outside the saved/trimmed video).
+    var isShowInVideoEnabled: Bool = true
+    /// T5 STUB.
+    var isShowInVideoButtonEnabled: Bool { true }
 
     /// Minimum height (pt) of the "Show in video" button's hit target (HIG: 44 pt), applied to the button's
     /// label with a rectangular content shape so the whole 44 pt area is tappable.

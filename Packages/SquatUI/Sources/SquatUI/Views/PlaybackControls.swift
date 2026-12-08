@@ -25,7 +25,7 @@ import SwiftUI
 ///   controls do not re-render every display frame.
 struct PlaybackControls: View {
     enum Control: Sendable, Hashable, CaseIterable {
-        case playPause, scrubber, previousFrame, nextFrame, overlayToggle
+        case playPause, scrubber, previousFrame, nextFrame, overlayToggle, scopeToggle
     }
 
     let isPlaying: Bool
@@ -40,6 +40,10 @@ struct PlaybackControls: View {
     let isOverlayEnabled: Bool
     /// P9: `PlaybackModel.canSeek`; false disables the scrubber (overlay rebuilding). Contract: PlaybackRebuildTests.
     var canSeek: Bool = true
+    /// T5: the current playback scope and whether the clip was trimmed (`PlaybackModel.scope` / `canShowFullVideo`).
+    var scope: PlaybackModel.Scope = .trimmed
+    var canShowFullVideo: Bool = false
+    var onToggleScope: () -> Void = {}
     var onPlayPause: () -> Void
     var onSeek: (TimeInterval) -> Void
     var onStep: (OverlayTimeline.Direction) -> Void
@@ -49,6 +53,7 @@ struct PlaybackControls: View {
     init(
         isPlaying: Bool, currentTime: TimeInterval, duration: TimeInterval, canStepFrames: Bool,
         isOverlayAvailable: Bool, isOverlayEnabled: Bool, canSeek: Bool = true,
+        scope: PlaybackModel.Scope = .trimmed, canShowFullVideo: Bool = false, onToggleScope: @escaping () -> Void = {},
         onPlayPause: @escaping () -> Void = {}, onSeek: @escaping (TimeInterval) -> Void = { _ in },
         onStep: @escaping (OverlayTimeline.Direction) -> Void = { _ in }, onToggleOverlay: @escaping () -> Void = {},
         onScrubbingChanged: @escaping (Bool) -> Void = { _ in }
@@ -60,6 +65,9 @@ struct PlaybackControls: View {
         self.isOverlayAvailable = isOverlayAvailable
         self.isOverlayEnabled = isOverlayEnabled
         self.canSeek = canSeek
+        self.scope = scope
+        self.canShowFullVideo = canShowFullVideo
+        self.onToggleScope = onToggleScope
         self.onPlayPause = onPlayPause
         self.onSeek = onSeek
         self.onStep = onStep
@@ -72,9 +80,21 @@ struct PlaybackControls: View {
     @State private var dragValue: TimeInterval?
 
     var visibleControls: Set<Control> {
-        canStepFrames ? Set(Control.allCases) : [.playPause, .scrubber, .overlayToggle]
+        canStepFrames ? [.playPause, .scrubber, .previousFrame, .nextFrame, .overlayToggle] : [.playPause, .scrubber, .overlayToggle]
     }
     var isOverlayToggleEnabled: Bool { isOverlayAvailable }
+
+    // T5 STUBS (contract: TrimmedPlaybackViewTests).
+    static let minimumTargetSize: CGFloat = 0
+    static func usesVerticalLayout(_ size: DynamicTypeSize) -> Bool { false }
+    static func scopeAnnouncement(switchingTo scope: PlaybackModel.Scope) -> String { "" }
+    var showsScopeButton: Bool { false }
+    var isScopeButtonEnabled: Bool { true }
+    var scopeButtonLabel: String { "" }
+    var scopeButtonHint: String { "" }
+    var scopeButtonValue: String { "" }
+    /// The controls of the playback row, in order (stub: empty).
+    var rowOrder: [Control] { [] }
     /// P9: `canSeek` and a usable duration. Contract: PlaybackRebuildTests.
     var isScrubberEnabled: Bool { canSeek && scrubberUpperBound > 0 }
     /// P9: play/pause is disabled while the overlay rebuilds (`!canSeek`). Contract: PlaybackRebuildTests.

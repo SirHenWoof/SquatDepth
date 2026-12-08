@@ -46,6 +46,10 @@ final class HistoryDetailModel {
     @ObservationIgnored private var isTornDown = false
 
     var remeasuredNote: String? { isRemeasured ? Copy.remeasuredNote : nil }
+    /// T5 STUB: true iff the loaded entry's video holds only the analysed part (`LoadedHistoryEntry.savedSegments != nil`).
+    var isVideoTrimmed: Bool { false }
+    /// T5 STUB: `Copy.historyVideoTrimmedNote` iff loaded and `isVideoTrimmed`.
+    var trimmedVideoNote: String? { nil }
     var videoNotKeptNote: String? { state == .loaded && !hasVideo ? Copy.videoNotKept : nil }
 
     /// Reads the entry (re-measured off main by the store) and shows it. Ignored while a load is in flight or

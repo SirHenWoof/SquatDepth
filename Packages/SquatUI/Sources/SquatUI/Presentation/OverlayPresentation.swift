@@ -14,6 +14,8 @@ struct OverlayPresentation: Sendable, Equatable {
     var legend: String?
     /// `Copy.noMeasurementChip`, shown on hole frames.
     var noMeasurementText: String
+    /// `Copy.notAnalysedChip`, shown on trimmed frames (outside every analysis window) in the full video.
+    var notAnalysedText: String
     /// `Copy.viewCaveat` when `timeline.viewCaveat` (front/rear view), else nil; independent of the offset.
     var viewCaveat: String?
 
@@ -44,7 +46,8 @@ struct OverlayPresentation: Sendable, Equatable {
     }
 
     init(markers: [Marker], kneeLineLabel: String?, hipLineLabel: String?, legend: String?, noMeasurementText: String,
-         viewCaveat: String? = nil) {
+         notAnalysedText: String = "", viewCaveat: String? = nil) {
+        self.notAnalysedText = notAnalysedText
         self.markers = markers
         self.kneeLineLabel = kneeLineLabel
         self.hipLineLabel = hipLineLabel

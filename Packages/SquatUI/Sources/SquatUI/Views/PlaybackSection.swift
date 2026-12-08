@@ -35,8 +35,11 @@ struct PlaybackSection: View {
     let topOfKneeOffset: Double
     /// Upright width / height of the analysed image (`session.candidates.imageAspectRatio`).
     let contentAspect: Double
+    /// T5: false (history detail) never offers the scope button.
+    let allowsScopeSwitch: Bool
 
-    init(playback: PlaybackModel, topOfKneeOffset: Double, contentAspect: Double) {
+    init(playback: PlaybackModel, topOfKneeOffset: Double, contentAspect: Double, allowsScopeSwitch: Bool = true) {
+        self.allowsScopeSwitch = allowsScopeSwitch
         self.playback = playback
         self.topOfKneeOffset = topOfKneeOffset
         self.contentAspect = contentAspect
@@ -61,6 +64,17 @@ struct PlaybackSection: View {
     var overlayPresentation: OverlayPresentation? {
         guard let timeline else { return nil }
         return OverlayFormatter.present(timeline, topOfKneeOffset: topOfKneeOffset)
+    }
+
+    /// T5 STUB: the strip's duration (display duration) = `playback.duration ?? 0`.
+    var stripDuration: TimeInterval { -1 }
+
+    /// T5 STUB: the controls for `playback` (the same view model `ControlsHost` renders).
+    static func controls(for playback: PlaybackModel, allowsScopeSwitch: Bool = true) -> PlaybackControls {
+        PlaybackControls(
+            isPlaying: playback.isPlaying, currentTime: playback.currentTime, duration: playback.duration ?? 0,
+            canStepFrames: playback.canJumpToReps, isOverlayAvailable: playback.canJumpToReps,
+            isOverlayEnabled: playback.isOverlayEnabled, canSeek: playback.canSeek)
     }
 
     var legend: String? {

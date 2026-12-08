@@ -24,6 +24,20 @@ struct ResultsView: View {
     var remeasuredNote: String?
     /// T3.5: "Video not kept" line shown with the (unavailable) player area; nil = none.
     var videoNotKeptNote: String?
+    /// T5: shown (history) when the saved video holds only the analysed part; nil = none.
+    var trimmedVideoNote: String?
+    var trimmedVideoNoteText: String? { trimmedVideoNote }
+    /// T5: false (history detail) never offers the scope button.
+    var allowsScopeSwitch: Bool = true
+    /// T5 STUB: allowsScopeSwitch && playback.canShowFullVideo.
+    var showsScopeButton: Bool { false }
+    enum ShowInVideoAvailability: Sendable, Equatable { case hidden, disabled, enabled }
+    /// T5 STUB: hidden when the player cannot jump to reps at all, disabled when it can but not to this rep
+    /// (`!playback.canJump(toRep:)`), else enabled.
+    func showInVideoAvailability(forRep repNumber: Int) -> ShowInVideoAvailability {
+        guard let playback, playback.canJumpToReps else { return .hidden }
+        return .enabled
+    }
 
     /// T4.2: "Share diagnostics" action (opens the confirmation sheet); nil = no button (history detail passes nil).
     var onShareDiagnostics: (() -> Void)?
@@ -53,8 +67,10 @@ struct ResultsView: View {
         contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void,
         onChangePerson: (() -> Void)? = nil, bottomActionTitle: String = Copy.chooseAnotherVideo,
         remeasuredNote: String? = nil, videoNotKeptNote: String? = nil,
-        onShareDiagnostics: (() -> Void)? = nil
+        onShareDiagnostics: (() -> Void)? = nil, trimmedVideoNote: String? = nil, allowsScopeSwitch: Bool = true
     ) {
+        self.trimmedVideoNote = trimmedVideoNote
+        self.allowsScopeSwitch = allowsScopeSwitch
         self.onShareDiagnostics = onShareDiagnostics
         self.bottomActionTitle = bottomActionTitle
         self.remeasuredNote = remeasuredNote

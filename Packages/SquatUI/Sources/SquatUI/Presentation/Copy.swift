@@ -137,6 +137,24 @@ public enum Copy {
     /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
     public static let showInVideo = "Show in video"
 
+    // Trimmed playback (T5). STUBS: empty until the engineer writes the real strings (see TrimmedPlaybackViewTests).
+    /// Scope button in the trimmed scope: "Show full video". Hint "Plays the whole recording".
+    public static let showFullVideo = ""
+    public static let showFullVideoHint = ""
+    /// Scope button in the full scope: "Show analysed part", with its own hint.
+    public static let showAnalysedPart = ""
+    public static let showAnalysedPartHint = ""
+    /// The scope button's accessibility value naming the current scope (trimmed / full).
+    public static let scopeValueTrimmed = ""
+    public static let scopeValueFull = ""
+    /// Announced after the scope changed to trimmed / full.
+    public static let scopeAnnouncementTrimmed = ""
+    public static let scopeAnnouncementFull = ""
+    /// Overlay chip on a frame outside every analysis window: "Not analysed".
+    public static let notAnalysedChip = ""
+    /// History detail note when `video.mov` holds only the analysed part: "Only the analysed part of this video was saved."
+    public static let historyVideoTrimmedNote = ""
+
     // History detail (M6, T3.5).
     /// Bottom action of a saved result: back to the history list.
     public static let historyDone = "Done"
