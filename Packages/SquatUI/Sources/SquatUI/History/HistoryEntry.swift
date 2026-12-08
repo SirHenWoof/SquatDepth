@@ -121,6 +121,22 @@ public struct HistoryRepSummary: Codable, Sendable, Equatable {
     }
 }
 
+/// The source-time segments (seconds, `[start, end)` pairs in source player time) the saved `video.mov` holds,
+/// in file order (T4a). Present only when the video was trimmed; absent keys decode to nil.
+public struct StoredTrimmedVideo: Codable, Sendable, Equatable {
+    /// `[start, end]` pairs.
+    public var segments: [[Double]]
+    public init(segments: [[Double]]) { self.segments = segments }
+    public init(ranges: [Range<TimeInterval>]) { self.segments = ranges.map { [$0.lowerBound, $0.upperBound] } }
+    /// The segments as ranges; malformed pairs (not exactly two finite values, start >= end) are dropped.
+    public var ranges: [Range<TimeInterval>] {
+        segments.compactMap { pair in
+            guard pair.count == 2, pair[0].isFinite, pair[1].isFinite, pair[0] < pair[1] else { return nil }
+            return pair[0]..<pair[1]
+        }
+    }
+}
+
 /// `entry.json`: everything `list()` needs. Never contains paths or the user's name.
 public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
     public static let currentFormatVersion = 1
@@ -135,12 +151,16 @@ public struct HistoryEntry: Codable, Sendable, Equatable, Identifiable {
     public var anchor: StoredAnchor?
     public var analyzerConfiguration: StoredAnalyzerConfiguration
     public var summary: HistoryRepSummary
+    /// Set when `video.mov` holds only the analysed part of the clip (T4a); nil for a full clone or no video.
+    public var trimmedVideo: StoredTrimmedVideo? = nil
 
     public init(
         formatVersion: Int = HistoryEntry.currentFormatVersion, id: UUID, createdAt: Date, updatedAt: Date,
         pipelineVersion: Int, hasVideo: Bool, choice: StoredChoice, anchor: StoredAnchor?,
-        analyzerConfiguration: StoredAnalyzerConfiguration, summary: HistoryRepSummary
+        analyzerConfiguration: StoredAnalyzerConfiguration, summary: HistoryRepSummary,
+        trimmedVideo: StoredTrimmedVideo? = nil
     ) {
+        self.trimmedVideo = trimmedVideo
         self.formatVersion = formatVersion; self.id = id; self.createdAt = createdAt; self.updatedAt = updatedAt
         self.pipelineVersion = pipelineVersion; self.hasVideo = hasVideo; self.choice = choice
         self.anchor = anchor; self.analyzerConfiguration = analyzerConfiguration; self.summary = summary
@@ -176,6 +196,8 @@ public struct LoadedHistoryEntry: Sendable, Equatable {
     public var videoURL: URL?
     /// True when `entry.pipelineVersion` differed from the store's current version.
     public var remeasured: Bool
+    /// Source-time segments `video.mov` holds (`entry.trimmedVideo`), nil when the video is a full clone or absent.
+    public var savedSegments: [Range<TimeInterval>]? { entry.trimmedVideo?.ranges }
 }
 
 public enum HistoryStoreError: Error, Equatable, Sendable {

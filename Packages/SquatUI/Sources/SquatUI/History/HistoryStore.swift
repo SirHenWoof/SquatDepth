@@ -2,6 +2,20 @@ import Foundation
 import SquatCore
 import SquatPipeline
 
+/// Where a saved video comes from (T4a).
+public enum HistoryVideoSource: Sendable, Equatable {
+    /// Clone the file as is.
+    case full(URL)
+    /// Export only `segments` (source player time) of the file; an export failure saves the entry without a video.
+    case trimmed(URL, segments: [Range<TimeInterval>])
+
+    public var url: URL {
+        switch self {
+        case let .full(url), let .trimmed(url, _): url
+        }
+    }
+}
+
 /// Saved analyses on disk (plain files, D2).
 ///
 /// Layout: `<root>/<uuid>/{entry.json, candidates.sqdc, thumb.jpg, video.mov?}`. A save is written into
@@ -12,6 +26,7 @@ public actor HistoryStore {
     public nonisolated let root: URL
     private let pipelineVersion: Int
     private let now: @Sendable () -> Date
+    private let exporter: any TrimmedVideoExporting
 
     static let entryFileName = "entry.json"
     static let candidatesFileName = "candidates.sqdc"
@@ -25,9 +40,18 @@ public actor HistoryStore {
     public init(
         root: URL, pipelineVersion: Int = PipelineVersion.current, now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.init(root: root, pipelineVersion: pipelineVersion, now: now, exporter: LiveTrimmedVideoExporter())
+    }
+
+    /// Test seam: the exporter used for `.trimmed` sources.
+    init(
+        root: URL, pipelineVersion: Int = PipelineVersion.current, now: @escaping @Sendable () -> Date = { Date() },
+        exporter: any TrimmedVideoExporting
+    ) {
         self.root = root
         self.pipelineVersion = pipelineVersion
         self.now = now
+        self.exporter = exporter
     }
 
     /// Application Support/History.
@@ -57,6 +81,13 @@ public actor HistoryStore {
     /// `video.mov`; `thumbnail` is JPEG data. Atomic: either the whole entry appears or nothing does.
     @discardableResult
     public func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?, id: UUID = UUID()) throws -> HistoryEntry {
+        try save(session, thumbnail: thumbnail, video: videoSource.map(HistoryVideoSource.full), id: id)
+    }
+
+    /// STUB (T4a): `.trimmed` is cloned like `.full`; the engineer implements the export.
+    @discardableResult
+    public func save(_ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?, id: UUID = UUID()) throws -> HistoryEntry {
+        let videoSource = video?.url
         let date = now()
         let entry = HistoryEntry(
             id: id, createdAt: date, updatedAt: date, pipelineVersion: pipelineVersion, hasVideo: videoSource != nil,
@@ -144,6 +175,12 @@ public actor HistoryStore {
     /// Stores `session.choice` (+ anchor, summary, updatedAt) for an existing entry after a re-pick.
     @discardableResult
     public func updateChoice(id: UUID, session: AnalysisSession) throws -> HistoryEntry {
+        try updateChoice(id: id, session: session, video: nil)
+    }
+
+    /// STUB (T4a): `video` is ignored; the engineer implements the re-export.
+    @discardableResult
+    public func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) throws -> HistoryEntry {
         var entry = try existingEntry(id)
         entry.choice = StoredChoice(session.choice)
         entry.anchor = Self.anchor(for: session)
