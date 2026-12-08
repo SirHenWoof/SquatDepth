@@ -350,7 +350,8 @@ public final class AnalysisViewModel {
     /// Saves `session` as a new entry, or updates the clip's entry after a re-pick. Off the main actor; errors ignored.
     private func recordInHistory(_ session: AnalysisSession) {
         guard let history else { return }
-        let videoSource = historySettings.keepVideos ? session.videoURL : nil
+        // The export (if any) runs inside the entry task, so `discardWorkingCopy` waits for it.
+        let videoSource: HistoryVideoSource? = historySettings.keepVideos ? Self.historyVideoSource(for: session) : nil
         let thumbnails = thumbnails
         let entry: Task<UUID?, Never>
         if let previous = historyEntry {
@@ -358,7 +359,7 @@ public final class AnalysisViewModel {
                 guard let id = await previous.value else {
                     return await Self.save(session, to: history, thumbnails: thumbnails, videoSource: videoSource)
                 }
-                try? await history.updateChoice(id: id, session: session)
+                try? await history.updateChoice(id: id, session: session, video: videoSource)
                 return id
             }
         } else {
@@ -380,13 +381,23 @@ public final class AnalysisViewModel {
         }
     }
 
+    /// The saved video for `session`: only the analysed segments (source player time, the same map the trimmed
+    /// playback uses) when there are windows, else the whole working copy.
+    nonisolated static func historyVideoSource(for session: AnalysisSession) -> HistoryVideoSource {
+        let segments = PlaybackTimeMap.make(
+            windows: session.report.diagnostics.analysisWindows, times: session.candidates.times,
+            timeOffset: session.candidates.originalStartTime
+        ).segments.map(\.sourceRange)
+        return segments.isEmpty ? .full(session.videoURL) : .trimmed(session.videoURL, segments: segments)
+    }
+
     /// Grabs the thumbnail (empty on failure, the result is still saved), then saves. Nil if the save throws.
     private nonisolated static func save(
         _ session: AnalysisSession, to history: any HistoryRecording, thumbnails: any FrameImageProviding,
-        videoSource: URL?
+        videoSource: HistoryVideoSource?
     ) async -> UUID? {
         let thumbnail = (try? await HistoryThumbnail.jpegData(for: session, frames: thumbnails)) ?? Data()
-        return try? await history.save(session, thumbnail: thumbnail, videoSource: videoSource)
+        return try? await history.save(session, thumbnail: thumbnail, video: videoSource)
     }
 
     // MARK: Run
