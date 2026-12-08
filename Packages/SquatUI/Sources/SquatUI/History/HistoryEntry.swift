@@ -48,6 +48,9 @@ public struct StoredAnalyzerConfiguration: Codable, Sendable, Equatable {
         case phaseFraction, minRepSeparation, minRepConfidence, minValidFraction, minSideCoverage, frontViewRatio
         case frontViewFrameFraction, bottomWindow, minFrames, minOverallConfidence, maxRepKneeAngleDegrees
         case minDepthHoldFrames, minDepthHoldSeconds
+        // Pipeline 2. Entries saved before it lack these keys and decode to the defaults; they were measured
+        // under pipeline 1, so the version mismatch re-measures them anyway.
+        case trimToSquats, trimPadding
     }
 
     public init(from decoder: any Decoder) throws {
@@ -75,6 +78,8 @@ public struct StoredAnalyzerConfiguration: Codable, Sendable, Equatable {
         try read(.maxRepKneeAngleDegrees, &v.maxRepKneeAngleDegrees)
         try read(.minDepthHoldFrames, &v.minDepthHoldFrames)
         try read(.minDepthHoldSeconds, &v.minDepthHoldSeconds)
+        try read(.trimToSquats, &v.trimToSquats)
+        try read(.trimPadding, &v.trimPadding)
         configuration = v
     }
 
@@ -100,6 +105,8 @@ public struct StoredAnalyzerConfiguration: Codable, Sendable, Equatable {
         try c.encode(v.maxRepKneeAngleDegrees, forKey: .maxRepKneeAngleDegrees)
         try c.encode(v.minDepthHoldFrames, forKey: .minDepthHoldFrames)
         try c.encode(v.minDepthHoldSeconds, forKey: .minDepthHoldSeconds)
+        try c.encode(v.trimToSquats, forKey: .trimToSquats)
+        try c.encode(v.trimPadding, forKey: .trimPadding)
     }
 }
 

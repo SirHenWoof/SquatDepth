@@ -356,6 +356,26 @@ struct HistoryStoreTests {
         #expect(try JSONDecoder().decode(StoredAnalyzerConfiguration.self, from: data).configuration == c)
     }
 
+    @Test func configurationWrapperRoundTripsTheTrimFields() throws {
+        var c = SquatAnalyzer.Configuration()
+        c.trimToSquats = false
+        c.trimPadding = 2.5
+        let data = try JSONEncoder().encode(StoredAnalyzerConfiguration(c))
+        let back = try JSONDecoder().decode(StoredAnalyzerConfiguration.self, from: data).configuration
+        #expect(back == c)
+        #expect(back.trimToSquats == false && back.trimPadding == 2.5)
+    }
+
+    /// An entry saved before pipeline 2 has no trim keys: they decode to the defaults, the rest as stored.
+    @Test func configurationWithoutTheTrimKeysDecodesToTheDefaults() throws {
+        let old = Data(#"{"depthBand": 0.04, "minFrames": 6}"#.utf8)
+        let c = try JSONDecoder().decode(StoredAnalyzerConfiguration.self, from: old).configuration
+        let d = SquatAnalyzer.Configuration()
+        #expect(c.trimToSquats == d.trimToSquats && c.trimPadding == d.trimPadding)
+        #expect(c.trimToSquats == true && c.trimPadding == 5)
+        #expect(c.depthBand == 0.04 && c.minFrames == 6)
+    }
+
     @Test func entryJsonCarriesNoPathsOrVideoName() async throws {
         let (store, root) = try await ready()
         let session = oneLifter()

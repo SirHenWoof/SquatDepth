@@ -117,9 +117,10 @@ struct ReportFromSelectionTests {
             }
             if sawReps { scenesWithReps += 1 }
         }
-        // The overshadowed lifter (one 14-frame rep) and the arrives-after-leaves pair (each track covers too
-        // little of the clip) legitimately report no reps (insufficientData); the other four scenes have reps.
-        #expect(scenesWithReps == 4, "precondition: the comparison covers real reps")
+        // With present-frame coverage (pipeline 2) a track is measured over the frames where it is detected, so
+        // every scene now reports reps, including the overshadowed lifter (one 14-frame rep) and the
+        // arrives-after-leaves pair (each track present for only part of the clip).
+        #expect(scenesWithReps == 6, "precondition: the comparison covers real reps")
     }
 
     @Test func trackOverrideMatchesTheGroundTruthPerson() throws {
