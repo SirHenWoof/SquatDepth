@@ -9,9 +9,9 @@ import Testing
 /// track table, DebugPalette is a constant).
 ///
 /// CONTRACT
-///  frames.csv   header = the 18 existing columns, then `chosen_track` (19 columns, last). Each row: the
+///  frames.csv   header = the 18 existing columns, then `trimmed` (T4) and `chosen_track` (20 columns, last). Each row: the
 ///               chosen track's id in the last field when `selection.autoChoice` has a detection on that
-///               frame, otherwise an EMPTY last field (still 19 fields).
+///               frame, otherwise an EMPTY last field (still 20 fields).
 ///  summary.txt  status line  `selection: chosen (track N of M tracks)` | `selection: ambiguous ...` |
 ///               `selection: none ...`
 ///               then `tracks: none` when there are no tracks, else a line `tracks:` followed by a header row
@@ -152,13 +152,13 @@ struct DebugSelectionOutputTests {
         defer { try? FileManager.default.removeItem(at: without.dir) }
         let rows = try csvRows(with.out.csv)
         try #require(rows.count == n + 1)
-        #expect(rows[0].count == 19)
+        #expect(rows[0].count == 20)  // T4 inserts `trimmed` before chosen_track
         #expect(Array(rows[0].prefix(18)) == oldHeader, "existing column order is unchanged")
         #expect(rows[0].last == "chosen_track")
         for (i, row) in rows.dropFirst().enumerated() {
-            #expect(row.count == 19, "row \(i)")
+            #expect(row.count == 20, "row \(i)")
             let expected = (40..<45).contains(i) ? "" : "1"
-            let got = row.count > 18 ? row[18] : "<missing>"
+            let got = row.count > 19 ? row[19] : "<missing>"
             #expect(got == expected, "frame \(i) chosen_track")
         }
         // Same analysis input except the chosen frames: columns 0..<18 byte-identical to a no-selection run
@@ -166,7 +166,7 @@ struct DebugSelectionOutputTests {
         let base = try csvRows(without.out.csv)
         #expect(base.count == rows.count)
         for (a, b) in zip(rows, base) { #expect(Array(a.prefix(18)) == Array(b.prefix(18))) }
-        #expect(base.dropFirst().allSatisfy { $0.count == 19 && $0[18].isEmpty })
+        #expect(base.dropFirst().allSatisfy { $0.count == 20 && $0[19].isEmpty })
     }
 
     @Test func csvChosenTrackIsEmptyEverywhereWhenNothingWasChosen() async throws {
@@ -174,8 +174,8 @@ struct DebugSelectionOutputTests {
         defer { try? FileManager.default.removeItem(at: b.dir) }
         let rows = try csvRows(b.out.csv)
         try #require(rows.count == n + 1)
-        #expect(rows[0].last == "chosen_track" && rows[0].count == 19)
-        #expect(rows.dropFirst().allSatisfy { $0.count == 19 && $0[18].isEmpty })
+        #expect(rows[0].last == "chosen_track" && rows[0].count == 20)
+        #expect(rows.dropFirst().allSatisfy { $0.count == 20 && $0[19].isEmpty })
     }
 
     @Test func csvWritesTheChosenTracksIdWhateverItIs() async throws {
@@ -240,7 +240,7 @@ struct DebugSelectionOutputTests {
         #expect(status.hasPrefix("selection: none"), "\(status)")
         #expect(lines.contains("tracks: none"))
         let rows = try csvRows(b.out.csv)
-        #expect(rows.count == n + 1 && rows.allSatisfy { $0.count == 19 })
+        #expect(rows.count == n + 1 && rows.allSatisfy { $0.count == 20 })
         #expect(FileManager.default.fileExists(atPath: b.out.index.path))
         #expect(b.out.samplePNGs.count == 3)
         for url in b.out.samplePNGs { _ = try Pixels(url) }
