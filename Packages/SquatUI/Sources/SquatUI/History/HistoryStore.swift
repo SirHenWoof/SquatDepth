@@ -77,20 +77,27 @@ public actor HistoryStore {
         try fileManager.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
     }
 
-    /// Saves a finished session as a new entry (`id` new unless given). `videoSource` (if any) is copied to
+    /// Saves a finished session as a new entry (`id` new unless given). `videoSource` (if any) is cloned to
     /// `video.mov`; `thumbnail` is JPEG data. Atomic: either the whole entry appears or nothing does.
     @discardableResult
-    public func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?, id: UUID = UUID()) throws -> HistoryEntry {
-        try save(session, thumbnail: thumbnail, video: videoSource.map(HistoryVideoSource.full), id: id)
+    public func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?, id: UUID = UUID()) async throws -> HistoryEntry {
+        try await save(session, thumbnail: thumbnail, video: videoSource.map(HistoryVideoSource.full), id: id)
     }
 
-    /// STUB (T4a): `.trimmed` is cloned like `.full`; the engineer implements the export.
+    /// Saves a finished session as a new entry (`id` new unless given). Atomic: either the whole entry appears or
+    /// nothing does.
+    ///
+    /// - `.full`, or `.trimmed` with no segments: the file is cloned to `video.mov` (`trimmedVideo == nil`).
+    /// - `.trimmed` with segments: the exporter writes `video.mov` inside the staged directory, before it is moved
+    ///   into place. Any export error (cancellation included) removes what it wrote and saves the entry without a
+    ///   video (`hasVideo == false`, `trimmedVideo == nil`); it is never rethrown.
     @discardableResult
-    public func save(_ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?, id: UUID = UUID()) throws -> HistoryEntry {
-        let videoSource = video?.url
+    public func save(
+        _ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?, id: UUID = UUID()
+    ) async throws -> HistoryEntry {
         let date = now()
-        let entry = HistoryEntry(
-            id: id, createdAt: date, updatedAt: date, pipelineVersion: pipelineVersion, hasVideo: videoSource != nil,
+        var entry = HistoryEntry(
+            id: id, createdAt: date, updatedAt: date, pipelineVersion: pipelineVersion, hasVideo: false,
             choice: StoredChoice(session.choice), anchor: Self.anchor(for: session),
             analyzerConfiguration: StoredAnalyzerConfiguration(session.analyzerConfiguration),
             summary: Self.summary(of: session))
@@ -103,9 +110,15 @@ public actor HistoryStore {
             try CandidateSetCodec.encode(session.candidates)
                 .write(to: staged.appendingPathComponent(Self.candidatesFileName))
             try thumbnail.write(to: staged.appendingPathComponent(Self.thumbnailFileName))
-            if let videoSource {
-                // copyItem clones on APFS, so keeping the video costs no extra space until either copy changes.
-                try fileManager.copyItem(at: videoSource, to: staged.appendingPathComponent(Self.videoFileName))
+            if let video {
+                let destination = staged.appendingPathComponent(Self.videoFileName)
+                switch try await stageVideo(video, at: destination) {
+                case let .kept(trimmed):
+                    entry.hasVideo = true
+                    entry.trimmedVideo = trimmed
+                case .notKept:
+                    break
+                }
             }
             try Self.encode(entry).write(to: staged.appendingPathComponent(Self.entryFileName))
             try fileManager.moveItem(at: staged, to: directory(for: id))
@@ -114,6 +127,27 @@ public actor HistoryStore {
             throw error
         }
         return entry
+    }
+
+    private enum StagedVideo { case kept(StoredTrimmedVideo?), notKept }
+
+    /// Writes `video` to `destination` (which must not exist). A clone error is thrown (the caller decides);
+    /// an export error removes any partial file and returns `.notKept`.
+    private func stageVideo(_ video: HistoryVideoSource, at destination: URL) async throws -> StagedVideo {
+        switch video {
+        case let .trimmed(source, segments) where !segments.isEmpty:
+            do {
+                try await exporter.export(source: source, segments: segments, to: destination)
+                return .kept(StoredTrimmedVideo(ranges: segments))
+            } catch {
+                try? fileManager.removeItem(at: destination)
+                return .notKept
+            }
+        case let .full(source), let .trimmed(source, _):
+            // copyItem clones on APFS, so keeping the video costs no extra space until either copy changes.
+            try fileManager.copyItem(at: source, to: destination)
+            return .kept(nil)
+        }
     }
 
     /// Reads `entry.json` files only. Newest `createdAt` first, then unreadable ones (by directory name).
@@ -174,13 +208,19 @@ public actor HistoryStore {
 
     /// Stores `session.choice` (+ anchor, summary, updatedAt) for an existing entry after a re-pick.
     @discardableResult
-    public func updateChoice(id: UUID, session: AnalysisSession) throws -> HistoryEntry {
-        try updateChoice(id: id, session: session, video: nil)
+    public func updateChoice(id: UUID, session: AnalysisSession) async throws -> HistoryEntry {
+        try await updateChoice(id: id, session: session, video: nil)
     }
 
-    /// STUB (T4a): `video` is ignored; the engineer implements the re-export.
+    /// Stores `session.choice` (+ anchor, summary, updatedAt) for an existing entry after a re-pick, and, when
+    /// `video` is given, replaces the saved video for the new person (`.trimmed` re-exports, `.full` clones).
+    ///
+    /// The new `video.mov` and `entry.json` are built in a staged copy of the entry directory and swapped in with
+    /// one atomic directory exchange, so the file and `trimmedVideo` always change together. If staging the video
+    /// fails (export error, clone error) or the swap fails, the old video and old segments are kept and only the
+    /// choice is recorded; staging is left clean. `video: nil` leaves the video alone.
     @discardableResult
-    public func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) throws -> HistoryEntry {
+    public func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) async throws -> HistoryEntry {
         var entry = try existingEntry(id)
         entry.choice = StoredChoice(session.choice)
         entry.anchor = Self.anchor(for: session)
@@ -189,8 +229,54 @@ public actor HistoryStore {
         // The re-pick was measured (and its track ids assigned) by the current pipeline.
         entry.pipelineVersion = pipelineVersion
         entry.updatedAt = now()
+        if let video, let swapped = await replaceVideo(of: entry, with: video) {
+            return swapped
+        }
+        // While the export was running the entry may have been deleted; never resurrect it.
+        _ = try existingEntry(id)
         try Self.encode(entry).write(to: directory(for: id).appendingPathComponent(Self.entryFileName), options: .atomic)
         return entry
+    }
+
+    /// Stages a copy of the entry directory with the new video and `entry` (its video fields updated), then
+    /// exchanges it with the live directory. Returns the written entry, or nil (nothing changed, staging clean)
+    /// on any failure.
+    private func replaceVideo(of entry: HistoryEntry, with video: HistoryVideoSource) async -> HistoryEntry? {
+        let staged = stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fileManager.removeItem(at: staged) }
+        do {
+            try fileManager.createDirectory(at: staged, withIntermediateDirectories: true)
+            guard case let .kept(trimmed) = try await stageVideo(
+                video, at: staged.appendingPathComponent(Self.videoFileName))
+            else { return nil }
+            let live = directory(for: entry.id)
+            // The entry may have been deleted while the export ran.
+            guard fileManager.fileExists(atPath: live.appendingPathComponent(Self.entryFileName).path) else { return nil }
+            for name in try fileManager.contentsOfDirectory(atPath: live.path)
+            where name != Self.videoFileName && name != Self.entryFileName {
+                try fileManager.copyItem(at: live.appendingPathComponent(name), to: staged.appendingPathComponent(name))
+            }
+            var updated = entry
+            updated.hasVideo = true
+            updated.trimmedVideo = trimmed
+            try Self.encode(updated).write(to: staged.appendingPathComponent(Self.entryFileName))
+            try Self.exchange(staged, live)
+            // `staged` now holds the old directory; the deferred removal deletes it.
+            return updated
+        } catch {
+            return nil
+        }
+    }
+
+    /// Atomically swaps two directories on the same volume (`renamex_np` with `RENAME_SWAP`).
+    private static func exchange(_ a: URL, _ b: URL) throws {
+        let result = a.withUnsafeFileSystemRepresentation { pa in
+            b.withUnsafeFileSystemRepresentation { pb -> Int32 in
+                guard let pa, let pb else { return -1 }
+                return renamex_np(pa, pb, UInt32(RENAME_SWAP))
+            }
+        }
+        guard result == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 
     public func delete(_ id: UUID) throws {

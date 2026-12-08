@@ -350,8 +350,8 @@ public final class AnalysisViewModel {
     /// Saves `session` as a new entry, or updates the clip's entry after a re-pick. Off the main actor; errors ignored.
     private func recordInHistory(_ session: AnalysisSession) {
         guard let history else { return }
-        // STUB (T4a): always `.full`; the engineer builds `.trimmed` from the diagnostics windows.
-        let videoSource: HistoryVideoSource? = historySettings.keepVideos ? .full(session.videoURL) : nil
+        // The export (if any) runs inside the entry task, so `discardWorkingCopy` waits for it.
+        let videoSource: HistoryVideoSource? = historySettings.keepVideos ? Self.historyVideoSource(for: session) : nil
         let thumbnails = thumbnails
         let entry: Task<UUID?, Never>
         if let previous = historyEntry {
@@ -379,6 +379,16 @@ public final class AnalysisViewModel {
             await work()
             historyTasks[key] = nil
         }
+    }
+
+    /// The saved video for `session`: only the analysed segments (source player time, the same map the trimmed
+    /// playback uses) when there are windows, else the whole working copy.
+    nonisolated static func historyVideoSource(for session: AnalysisSession) -> HistoryVideoSource {
+        let segments = PlaybackTimeMap.make(
+            windows: session.report.diagnostics.analysisWindows, times: session.candidates.times,
+            timeOffset: session.candidates.originalStartTime
+        ).segments.map(\.sourceRange)
+        return segments.isEmpty ? .full(session.videoURL) : .trimmed(session.videoURL, segments: segments)
     }
 
     /// Grabs the thumbnail (empty on failure, the result is still saved), then saves. Nil if the save throws.
