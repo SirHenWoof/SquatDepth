@@ -258,11 +258,11 @@ struct TrimmedVideoExporterTests {
 
     static let spikeURL: URL? = {
         let env = ProcessInfo.processInfo.environment["SQUAT_IMG7327"]
-        // This checkout's Fixtures/videos (from #filePath), the main checkout's (worktrees have none), Downloads.
+        // $SQUAT_IMG7327 (use this from a git worktree, which has no videos), this checkout's Fixtures/videos
+        // (from #filePath), then ~/Downloads.
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dirs = [repo.appendingPathComponent("Fixtures/videos").path,
-                    "Fixtures/videos",
                     NSString(string: "~/Downloads").expandingTildeInPath]
         let files = dirs.flatMap { ["\($0)/IMG_7327.MOV", "\($0)/IMG_7327.mov"] }
         let candidates = [env].compactMap { $0 } + files
