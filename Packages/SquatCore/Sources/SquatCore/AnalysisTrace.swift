@@ -9,14 +9,17 @@ public struct AnalysisTrace: Sendable, Equatable {
     public var baselineY: Double
     /// Minimum rep excursion in y units.
     public var minExcursion: Double
-    /// One entry per time-sorted, de-duplicated input frame.
+    /// One entry per time-sorted, de-duplicated input frame (trimmed frames included).
     public var frames: [FrameTrace]
     /// Fraction of front-view-measurable frames whose shoulder/hip separation exceeded
     /// `frontViewRatio` (the warning fires above `frontViewFrameFraction`); nil if none measurable.
     public var frontViewOverFraction: Double? = nil
     /// Median per-frame separation in thigh lengths (compare with `frontViewRatio`); nil if none measurable.
     public var frontViewMedianRatio: Double? = nil
-    /// STUB (trim-to-squats): the analysed windows, one per set; empty means the whole clip (nothing trimmed).
+    /// The analysed windows (first...last analysed frame time), one per set, in time order; empty means the
+    /// whole clip was analysed (nothing trimmed). With several sets, `thighLength`, `baselineY`,
+    /// `minExcursion` and the front-view fields are those of the set that supplied `sideUsed`, and each
+    /// analysed frame's `hip`/`knee`/`ankle` are from its own set's side.
     public var analysisWindows: [ClosedRange<TimeInterval>] = []
 
     public init(sideUsed: Side?, thighLength: Double, baselineY: Double, minExcursion: Double, frames: [FrameTrace]) {
@@ -28,7 +31,9 @@ public struct AnalysisTrace: Sendable, Equatable {
     }
 
     /// Important frames only, in time order, one `KeyFrame` per frame index:
-    /// - `.standing`: the last non-hole frame before the first rep (omitted if the first rep starts at frame 0).
+    /// - `.standing`: the last non-hole frame before the first rep, if that frame is not trimmed (omitted if
+    ///   the first rep starts at frame 0 or at the first frame of its analysis window). Trimmed frames are
+    ///   never key frames.
     /// - per rep: `.descentStart` (first rep frame), `.bottom` (lowest smoothed hip among non-hole bottom-phase
     ///   frames, earliest on ties; absent if the whole bottom phase is a hole), `.ascentEnd` (last rep frame).
     /// - `.hole`: at most one per rep, the FIRST frame of the hole run nearest that rep's bottom. A hole
@@ -59,7 +64,8 @@ public struct AnalysisTrace: Sendable, Equatable {
         if let f0 = first[reps[0]] {
             var i = f0 - 1
             while i >= 0, frames[i].isHole { i -= 1 }
-            if i >= 0 { add(i, .standing) }
+            // A trimmed frame was never analysed, so it cannot stand for the standing position.
+            if i >= 0, !frames[i].isTrimmed { add(i, .standing) }
         }
         var bottomIndex: [Int: Int] = [:]
         for r in reps {
@@ -193,7 +199,8 @@ public struct FrameTrace: Sendable, Equatable {
     public var isHole: Bool
     public var phase: Phase
     public var repIndex: Int?
-    /// STUB (trim-to-squats): the frame lies outside every analysis window and was not analysed.
+    /// The frame lies outside every analysis window and was not analysed: phase `.standing`, no rep, no
+    /// smoothed values or depth, not a hole; `hip`/`knee`/`ankle` still echo the raw keypoints of `sideUsed`.
     public var isTrimmed: Bool
 
     public init(

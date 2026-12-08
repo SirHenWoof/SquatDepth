@@ -4,5 +4,7 @@ import Foundation
 /// a report computed from the same `CandidateSet`; history entries saved under another value are re-measured.
 public enum PipelineVersion {
     /// 1 = the milestone 6 baseline (first version stored with history entries).
-    public static let current: Int = 1
+    /// 2 = trim to squats: coverage and mean confidence over present frames, and each set analysed on its own
+    ///     window (`trimToSquats`, `trimPadding`), so side, thigh, baseline and warnings can change.
+    public static let current: Int = 2
 }

@@ -6,8 +6,12 @@ struct RepSegment {
     var endTime: TimeInterval
     /// Index into the compacted series of the smoothed hip minimum (earliest on a plateau).
     var bottom: Int
+    /// The series began while the hip was still below the phase boundary (no descent crossing seen).
+    var truncatedAtStart: Bool
+    /// The series ended while the hip was still below the phase boundary (no ascent crossing seen).
+    var truncatedAtEnd: Bool
     /// The series began or ended while the hip was still below the phase boundary.
-    var truncated: Bool
+    var truncated: Bool { truncatedAtStart || truncatedAtEnd }
 }
 
 enum Segmentation {
@@ -80,7 +84,7 @@ enum Segmentation {
             let right = ri == merged.count - 1 ? n - 1 : peak(between: r, and: merged[ri + 1])
 
             var start = times[left]
-            var truncated = false
+            var truncatedAtStart = false, truncatedAtEnd = false
             var found = false
             var i = bottom - 1
             while i >= left {
@@ -91,7 +95,7 @@ enum Segmentation {
                 }
                 i -= 1
             }
-            if !found, left == 0 { truncated = true }
+            if !found, left == 0 { truncatedAtStart = true }
 
             var end = times[right]
             found = false
@@ -104,9 +108,10 @@ enum Segmentation {
                 }
                 i += 1
             }
-            if !found, right == n - 1 { truncated = true }
+            if !found, right == n - 1 { truncatedAtEnd = true }
 
-            out.append(RepSegment(startTime: start, endTime: end, bottom: bottom, truncated: truncated))
+            out.append(RepSegment(startTime: start, endTime: end, bottom: bottom,
+                                  truncatedAtStart: truncatedAtStart, truncatedAtEnd: truncatedAtEnd))
         }
         return out
     }

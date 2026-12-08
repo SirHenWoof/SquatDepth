@@ -253,7 +253,11 @@ public enum DiagnosticsFileCodec {
     /// Every `SquatAnalyzer.Configuration` field by name. `Configuration` is not Codable (SquatCore stays free of
     /// persistence concerns), so the fields are listed here (computed: key-path arrays are not Sendable statics); `DiagnosticsFileCoverageTests` fails when a field
     /// is added to `Configuration` but not to these tables. A key missing from a file decodes as the default
-    /// (an older exporter did not have that knob, so it ran with the behaviour the default preserves).
+    /// (an older exporter did not have that knob, so it ran with the behaviour the default preserves). Exception:
+    /// `trimToSquats` and `trimPadding` (pipeline 2) default to trimming, which pipeline-1 exports did not do;
+    /// a replay re-measures with today's pipeline, and the CLI already warns when the pipeline version differs.
+    /// The one Bool field, `trimToSquats`, rides in the `ints` table as 0/1 (any non-zero decodes as true), so
+    /// the two tables still name every field.
     struct ConfigurationDTO: Codable {
         typealias C = SquatAnalyzer.Configuration
         static var doubles: [(String, WritableKeyPath<C, Double>)] { [
@@ -264,10 +268,11 @@ public enum DiagnosticsFileCodec {
             ("minSideCoverage", \.minSideCoverage), ("frontViewRatio", \.frontViewRatio),
             ("frontViewFrameFraction", \.frontViewFrameFraction), ("bottomWindow", \.bottomWindow),
             ("minOverallConfidence", \.minOverallConfidence), ("maxRepKneeAngleDegrees", \.maxRepKneeAngleDegrees),
-            ("minDepthHoldSeconds", \.minDepthHoldSeconds),
+            ("minDepthHoldSeconds", \.minDepthHoldSeconds), ("trimPadding", \.trimPadding),
         ] }
         static var ints: [(String, WritableKeyPath<C, Int>)] { [
             ("minFrames", \.minFrames), ("minDepthHoldFrames", \.minDepthHoldFrames),
+            ("trimToSquats", \.trimToSquatsAsInt),
         ] }
 
         var value: C
@@ -294,6 +299,14 @@ public enum DiagnosticsFileCodec {
             for (name, kp) in Self.doubles { try c.encode(value[keyPath: kp], forKey: Key(name)) }
             for (name, kp) in Self.ints { try c.encode(value[keyPath: kp], forKey: Key(name)) }
         }
+    }
+}
+
+private extension SquatAnalyzer.Configuration {
+    /// `trimToSquats` as 0/1 for the `ints` table of `ConfigurationDTO`.
+    var trimToSquatsAsInt: Int {
+        get { trimToSquats ? 1 : 0 }
+        set { trimToSquats = newValue != 0 }
     }
 }
 

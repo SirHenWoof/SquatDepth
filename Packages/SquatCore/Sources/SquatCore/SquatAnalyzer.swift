@@ -5,9 +5,16 @@ import Foundation
 /// Keypoint coordinates are accepted unvalidated: values outside [0, 1] (e.g. slightly off-frame
 /// joints) are used as given; only non-finite values and low confidence mark a point missing.
 ///
-/// Limitation: the standing baseline is global (median of the highest 20% of smoothed hip heights
-/// over the whole set). A set that starts or ends crouched, or whose standing height drifts
-/// (camera moves, lifter walks toward the camera), skews the baseline and can mis-segment reps.
+/// Trim to squats (`trimToSquats`, default on): a first pass over the whole clip finds the reps; each
+/// set (reps whose `trimPadding`-padded spans overlap or touch) is then re-analysed on its own window,
+/// so walking about, racking and long idle stretches between sets no longer feed the side, thigh,
+/// baseline or warnings. A clip that is one set from start to end is analysed exactly as untrimmed.
+///
+/// Limitation: within a slice the standing baseline is global (median of the highest 20% of smoothed
+/// hip heights over the slice). A set that starts or ends crouched, or whose standing height drifts
+/// (camera moves, lifter walks toward the camera), skews the baseline and can mis-segment reps. The
+/// first pass uses the whole-clip baseline, so on a long drifting clip it can still find a spurious rep
+/// (adding a window) or miss one (dropping it); the per-set pass only repairs reps inside a window.
 ///
 /// Segmentation runs on the compacted series of frames whose hip is measurable after bounded
 /// interpolation; frames with no usable hip are skipped, not treated as standing.
@@ -39,7 +46,8 @@ public struct SquatAnalyzer: Sendable {
         public var minRepConfidence: Double = 0.5
         /// Minimum fraction of frames inside a rep with hip, knee and ankle all valid; below it the rep is `uncertain`. Default 0.7.
         public var minValidFraction: Double = 0.7
-        /// Minimum fraction of frames a side needs to be selected. Default 0.6.
+        /// Minimum fraction of PRESENT frames (non-empty keypoints) in which a side's hip, knee and ankle
+        /// are all valid for that side to be selected. Default 0.6.
         public var minSideCoverage: Double = 0.6
         /// Shoulder-width to thigh-length ratio above which a frame looks front-on. Default 0.5.
         public var frontViewRatio: Double = 0.5
@@ -48,9 +56,10 @@ public struct SquatAnalyzer: Sendable {
 
         /// Half-width in seconds of the window around the bottom used for confidence. Default 0.15.
         public var bottomWindow: TimeInterval = 0.15
-        /// Minimum number of usable frames to analyze at all. Default 5.
+        /// Minimum number of frames, of present frames and of usable-hip frames to analyze at all. Default 5.
         public var minFrames: Int = 5
-        /// Mean joint confidence (missing counts as 0) below which `lowOverallConfidence` is raised. Default 0.5.
+        /// Mean joint confidence over present frames (a missing joint on a present frame counts as 0) below
+        /// which `lowOverallConfidence` is raised. Default 0.5.
         public var minOverallConfidence: Double = 0.5
 
         /// A rep whose measured minimum hip-knee-ankle angle (the reported `minHipKneeAnkleAngleDegrees`,
@@ -63,7 +72,10 @@ public struct SquatAnalyzer: Sendable {
         /// Depth-ever-below rule ("if the hip ever drops below the knee joint, that is depth"), sustained to
         /// reject single-frame noise: a rep passes only if some run of CONSECUTIVE qualifying frames (in the
         /// rep, not a hole, raw hip and knee valid) all with depth d >= `depthBand` has at least this many
-        /// frames. A frame-count floor guards high-noise low-rate clips where one frame spans 0.1 s. Default 3.
+        /// frames. A frame-count floor guards high-noise low-rate clips where one frame spans 0.1 s. The rule is
+        /// applied within the rep's own set window when trimming; a rep counts as cut off (`truncated`) only
+        /// at a real data edge (clip start/end, or the person's first/last usable frame), never at a trim
+        /// edge. Default 3.
         public var minDepthHoldFrames: Int = 3
         /// Sustained-dip rule: that run must also last at least this long, measured as
         /// (last frame time - first frame time) + the median analysed frame interval of the clip
@@ -71,9 +83,12 @@ public struct SquatAnalyzer: Sendable {
         /// frame-rate independent (60 fps needs 6 frames). Default 0.1.
         public var minDepthHoldSeconds: TimeInterval = 0.1
 
-        /// STUB (trim-to-squats): analyse only a window around each set of reps. Default true.
+        /// Analyse only a window around each set of reps (see `analyzeCore`): frames outside every
+        /// window are trimmed and each set gets its own side, thigh, baseline and gates. Off analyses
+        /// the whole clip as one slice (kept for A/B checks and tests). Default true.
         public var trimToSquats: Bool = true
-        /// STUB (trim-to-squats): seconds of standing kept before and after each set's reps. Default 5.
+        /// Seconds kept before the first and after the last rep of each set; padded reps that overlap
+        /// or touch form one set. A negative or non-finite value disables trimming. Default 5.
         public var trimPadding: TimeInterval = 5
 
         public init() {}
@@ -93,31 +108,251 @@ public struct SquatAnalyzer: Sendable {
     /// - Parameters:
     ///   - frames: Pose frames (any order; may be variable-rate).
     ///   - imageAspectRatio: Image width / height; x is scaled by this in all angle/length math.
-    /// - Returns: Reps, warnings and side used. Missing data, holes near the bottom or a low valid fraction always yield `uncertain`; low rep confidence or truncation does so only when the rep has no sustained pass. Never a guess.
+    /// - Returns: Reps, warnings and side used. Missing data, holes near the bottom or a low valid fraction always yield `uncertain`; low rep confidence or truncation (at a real data edge, never a trim edge) does so only when the rep has no sustained pass. Never a guess.
     public func analyze(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double) -> AnalysisResult {
         analyzeCore(frames: inputFrames, imageAspectRatio: aspect, recordTrace: false).result
     }
 
     /// Single implementation behind `analyze` and `analyzeWithTrace`, so the trace can never
     /// change a result. Trace work is skipped entirely unless `recordTrace` is set.
+    ///
+    /// Trim to squats (`trimToSquats`): pass 1 analyses the whole clip only to find the kept reps.
+    /// Their spans, each padded by `trimPadding`, are merged where they overlap or touch into one
+    /// cluster per set, clamped to the clip. Each cluster's frames (lower <= time <= upper) are then
+    /// analysed as their own slice (own side, thigh, baseline and gates), and the results combined:
+    /// reps in time order, `sideUsed` of the cluster with the most reps (ties to the earliest),
+    /// warnings a de-duplicated union in first-appearance order. One cluster that covers every frame
+    /// returns pass 1 unchanged. No kept reps, trimming off or a pass-1 bail-out return pass 1.
+    ///
+    /// A rep is truncated only by a real data edge, never by a trim edge: if a cluster's slice reports
+    /// a rep cut off at an edge that was trimmed, that edge is widened to the cluster's territory bound
+    /// (the previous cluster's final window, the next cluster's start, or the clip edge) and the
+    /// cluster is re-run ONCE; that result is accepted as is. If any cluster slice comes back
+    /// `insufficientData` (it should not: it holds a rep), the whole pass-1 answer is used instead.
+    ///
+    /// - Parameter slice: Test seam. When set, EVERY slice analysis (pass 1, each cluster, each
+    ///   widened re-run) goes through it instead of `analyzeSlice`.
     func analyzeCore(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double, recordTrace: Bool,
                      slice: SliceAnalysis? = nil)
         -> (result: AnalysisResult, trace: AnalysisTrace?) {
-        _ = slice  // STUB: the engineer routes every pass-1 and pass-2 slice analysis through this seam.
+        let analyse: SliceAnalysis = slice ?? { f, a, r in self.analyzeSlice(frames: f, aspect: a, recordTrace: r) }
+        let c = configuration
+        let frames = Self.sortedUnique(inputFrames)
+        // Pass 1 records the trace too when one is wanted: it is O(n), and it is the answer whenever
+        // nothing gets trimmed (or as the fallback), which avoids a third decode of the same frames.
+        let pass1 = analyse(frames, aspect, recordTrace)
+        let pad = c.trimPadding
+        guard c.trimToSquats, pad.isFinite, pad >= 0, !pass1.segments.isEmpty,
+              !pass1.result.warnings.contains(.insufficientData),
+              let clipStart = frames.first?.time, let clipEnd = frames.last?.time else {
+            return (pass1.result, pass1.trace)
+        }
+        let n = frames.count
+        let times = frames.map(\.time)
+
+        // Clusters: padded spans merged where they overlap or touch, clamped to the clip.
+        var spans: [(lo: TimeInterval, hi: TimeInterval)] = []
+        for seg in pass1.segments.sorted(by: { $0.startTime < $1.startTime }) {
+            let lo = max(clipStart, seg.startTime - pad), hi = min(clipEnd, seg.endTime + pad)
+            if let last = spans.last, lo <= last.hi { spans[spans.count - 1].hi = max(last.hi, hi) }
+            else { spans.append((lo, hi)) }
+        }
+        /// First index with times[idx] >= value (or > value when `strict`).
+        func bound(_ value: Double, strict: Bool = false) -> Int {
+            var lo = 0, hi = n
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if strict ? times[mid] <= value : times[mid] < value { lo = mid + 1 } else { hi = mid }
+            }
+            return lo
+        }
+        // Frame index ranges; a span holding no frame (cannot happen for a kept rep) is dropped.
+        let initial: [Range<Int>] = spans.map { bound($0.lo)..<bound($0.hi, strict: true) }.filter { !$0.isEmpty }
+        guard !initial.isEmpty else { return (pass1.result, pass1.trace) }
+        if initial.count == 1, initial[0] == 0..<n { return (pass1.result, pass1.trace) }
+
+        var finals: [(range: Range<Int>, outcome: SliceOutcome)] = []
+        for (k, r) in initial.enumerated() {
+            // Territory: up to the previous cluster's FINAL window, and up to the next cluster's start.
+            let floor = finals.last.map(\.range.upperBound) ?? 0
+            let ceiling = k + 1 < initial.count ? initial[k + 1].lowerBound : n
+            var range = r
+            var outcome = analyse(Array(frames[range]), aspect, recordTrace)
+            if outcome.result.warnings.contains(.insufficientData) { return (pass1.result, pass1.trace) }
+            let widenStart = range.lowerBound > floor && outcome.segments.contains(where: \.truncatedAtStart)
+            let widenEnd = range.upperBound < ceiling && outcome.segments.contains(where: \.truncatedAtEnd)
+            if widenStart || widenEnd {
+                range = (widenStart ? floor : range.lowerBound)..<(widenEnd ? ceiling : range.upperBound)
+                outcome = analyse(Array(frames[range]), aspect, recordTrace)
+                if outcome.result.warnings.contains(.insufficientData) { return (pass1.result, pass1.trace) }
+            }
+            finals.append((range, outcome))
+        }
+
+        // Combine. `max(by:)` keeps the LAST maximum, so scan for the first one explicitly.
+        var reps: [RepResult] = []
+        var warnings: [AnalysisWarning] = []
+        var lead = 0
+        for (k, f) in finals.enumerated() {
+            reps += f.outcome.result.reps
+            for w in f.outcome.result.warnings where !warnings.contains(w) { warnings.append(w) }
+            if f.outcome.result.reps.count > finals[lead].outcome.result.reps.count { lead = k }
+        }
+        let side = finals[lead].outcome.result.sideUsed
+        let result = AnalysisResult(reps: reps, warnings: warnings, sideUsed: side)
+        guard recordTrace else { return (result, nil) }
+
+        // Full-length trace: trimmed frames are neutral standing entries that echo the raw keypoints of
+        // the combined side; analysed frames come from their cluster's trace with `repIndex` shifted
+        // into the combined rep list. Header values (thigh, baseline, front view) are the lead cluster's.
+        let joints: (Joint, Joint, Joint)? = side.map {
+            $0 == .left ? (.leftHip, .leftKnee, .leftAnkle) : (.rightHip, .rightKnee, .rightAnkle)
+        }
+        var out = frames.map { f in
+            FrameTrace(time: f.time, hip: joints.flatMap { f.keypoints[$0.0] },
+                       knee: joints.flatMap { f.keypoints[$0.1] }, ankle: joints.flatMap { f.keypoints[$0.2] },
+                       isTrimmed: true)
+        }
+        var repOffset = 0
+        for f in finals {
+            if let t = f.outcome.trace {
+                for (j, ft) in t.frames.prefix(f.range.count).enumerated() {
+                    var e = ft
+                    e.repIndex = ft.repIndex.map { $0 + repOffset }
+                    e.isTrimmed = false
+                    out[f.range.lowerBound + j] = e
+                }
+            }
+            repOffset += f.outcome.result.reps.count
+        }
+        let header = finals[lead].outcome.trace
+        var trace = AnalysisTrace(sideUsed: side, thighLength: header?.thighLength ?? 0,
+                                  baselineY: header?.baselineY ?? 0, minExcursion: header?.minExcursion ?? 0,
+                                  frames: out)
+        trace.frontViewOverFraction = header?.frontViewOverFraction
+        trace.frontViewMedianRatio = header?.frontViewMedianRatio
+        let covered = finals.reduce(0) { $0 + $1.range.count }
+        trace.analysisWindows = covered == n ? [] : finals.map { times[$0.range.lowerBound]...times[$0.range.upperBound - 1] }
+        return (result, trace)
+    }
+
+    /// Depth verdict of one rep from its frames alone, before any uncertainty gate. Single linear pass.
+    ///
+    /// d > 0 means the hip is below the depth line (y up). `depthAt` returns d for a qualifying frame and
+    /// nil otherwise. A sustained run is a maximal stretch of consecutive frames that all qualify with
+    /// d >= `depthBand`; pass iff some run has >= `minDepthHoldFrames` frames and lasts
+    /// (last - first) + `medianInterval` >= `minDepthHoldSeconds`. Otherwise fail iff the largest
+    /// qualifying d is <= -`depthBand`, else uncertain (including when nothing qualifies).
+    /// - Returns: The verdict and the decisive time: the first frame of the earliest qualifying run on
+    ///   pass, else the deepest qualifying frame (earliest on ties); nil when no frame qualifies.
+    func depthBasis(_ span: Range<Int>, times: [Double], medianInterval: Double, depthAt: (Int) -> Double?)
+        -> (verdict: DepthVerdict, time: TimeInterval?) {
+        let c = configuration
+        var best: (d: Double, index: Int)?
+        var runStart: Int?
+        for i in span {
+            guard let d = depthAt(i) else { runStart = nil; continue }
+            if best.map({ d > $0.d }) ?? true { best = (d, i) }
+            guard d >= c.depthBand else { runStart = nil; continue }
+            let s = runStart ?? i
+            runStart = s
+            // Checked as the run grows, so the first frame to satisfy both thresholds ends the scan
+            // with the earliest run; a run's length and duration only grow, so this equals checking at its end.
+            if i - s + 1 >= c.minDepthHoldFrames, times[i] - times[s] + medianInterval >= c.minDepthHoldSeconds - 1e-9 {
+                return (.pass, times[s])
+            }
+        }
+        guard let best else { return (.uncertain, nil) }
+        return (best.d <= -c.depthBand ? .fail : .uncertain, times[best.index])
+    }
+
+    /// Sorts by time, drops non-finite times, and collapses duplicate timestamps (keeping the
+    /// frame with the most total confidence so the result does not depend on input order).
+    static func sortedUnique(_ frames: [PoseFrame]) -> [PoseFrame] {
+        // Fixed joint order: float addition is not associative, so Dictionary order would make ties nondeterministic.
+        func score(_ f: PoseFrame) -> Double { Joint.allCases.reduce(0) { $0 + (f.keypoints[$1]?.confidence ?? 0) } }
+        let sorted = frames.filter { $0.time.isFinite }.enumerated().sorted {
+            $0.element.time != $1.element.time ? $0.element.time < $1.element.time : $0.offset < $1.offset
+        }.map(\.element)
+        var out: [PoseFrame] = []
+        for f in sorted {
+            if let last = out.last, last.time == f.time {
+                if score(f) > score(last) { out[out.count - 1] = f }
+            } else { out.append(f) }
+        }
+        return out
+    }
+
+    /// Front-view statistics. Advisory: left/right shoulder (and hip) separation, aspect-corrected and in
+    /// thigh lengths, above `frontViewRatio` in more than `frontViewFrameFraction` of measurable frames.
+    /// `ratios` (per-frame separation, for the debug trace) is only collected on request.
+    func frontViewStats(frames: [PoseFrame], aspect: Double, thigh: Double, collectRatios: Bool)
+        -> (suspected: Bool, overFraction: Double?, medianRatio: Double?) {
+        let c = configuration
+        var measurable = 0, front = 0
+        var ratios: [Double] = []
+        for f in frames {
+            guard let ratio = FrontViewRule.separationRatio(
+                keypoints: f.keypoints, aspect: aspect, thigh: thigh, validConfidence: c.validConfidence) else { continue }
+            measurable += 1
+            if collectRatios { ratios.append(ratio) }
+            if FrontViewRule.isFrontOn(ratio: ratio, configuration: c) { front += 1 }
+        }
+        let suspected = measurable >= c.minFrames && Double(front) / Double(measurable) > c.frontViewFrameFraction
+        return (suspected, measurable > 0 ? Double(front) / Double(measurable) : nil, Geometry.median(ratios))
+    }
+}
+
+// MARK: - Slice analysis (one pass over one window)
+
+/// One kept rep of a slice analysis, with which side(s) of the slice it was cut off at.
+struct SliceSegment: Equatable {
+    var startTime: TimeInterval
+    var endTime: TimeInterval
+    var truncatedAtStart: Bool
+    var truncatedAtEnd: Bool
+}
+
+/// What analysing one slice (the whole clip in pass 1, a cluster window in pass 2) returns.
+struct SliceOutcome {
+    var result: AnalysisResult
+    var trace: AnalysisTrace?
+    var segments: [SliceSegment]
+}
+
+/// Test seam: when passed to `analyzeCore`, EVERY slice analysis (pass 1, each cluster, each widened re-run)
+/// goes through this closure instead of calling `analyzeSlice` directly.
+typealias SliceAnalysis = (_ frames: [PoseFrame], _ aspect: Double, _ recordTrace: Bool) -> SliceOutcome
+
+extension SquatAnalyzer {
+    /// Analyses one slice of frames as a whole: the entire clip in pass 1, one set's window in pass 2.
+    /// Every statistic (side, thigh, baseline, warnings, gates) comes from this slice alone. Input is
+    /// sorted and de-duplicated here (a no-op for the orchestrator's already sorted slices).
+    ///
+    /// Coverage and mean confidence are measured over PRESENT frames (non-empty keypoints), so a
+    /// person who is absent for most of a long clip is not penalised for the frames they are not in;
+    /// a present but weakly detected frame still counts against both. Fewer than `minFrames` present
+    /// frames is `insufficientData`, so a handful of detections cannot count as full coverage.
+    func analyzeSlice(frames inputFrames: [PoseFrame], aspect: Double, recordTrace: Bool) -> SliceOutcome {
         let c = configuration
         let insufficientResult = AnalysisResult(reps: [], warnings: [.insufficientData], sideUsed: nil)
         // Bail-out result; its trace still has one (standing, empty) entry per sorted frame.
-        var insufficient: (result: AnalysisResult, trace: AnalysisTrace?) {
-            (insufficientResult, recordTrace ? AnalysisTrace.empty(frames: Self.sortedUnique(inputFrames)) : nil)
+        var insufficient: SliceOutcome {
+            SliceOutcome(result: insufficientResult,
+                         trace: recordTrace ? AnalysisTrace.empty(frames: Self.sortedUnique(inputFrames)) : nil,
+                         segments: [])
         }
         guard aspect.isFinite, aspect > 0 else { return insufficient }
         let frames = Self.sortedUnique(inputFrames)
         guard frames.count >= c.minFrames else { return insufficient }
         let n = frames.count
+        let present = frames.reduce(0) { $0 + ($1.keypoints.isEmpty ? 0 : 1) }
+        guard present >= c.minFrames else { return insufficient }
         let times = frames.map(\.time)
 
-        // Side selection. Mean confidence counts missing joints as 0, so a side that is
-        // occluded part of the time loses to a fully tracked one even if the rest is high.
+        // Side selection. Mean confidence counts missing joints on present frames as 0, so a side that
+        // is occluded part of the time loses to a fully tracked one even if the rest is high. Absent
+        // frames (no keypoints at all) are in neither numerator nor denominator.
         func tracks(_ side: Side) -> (hip: JointTrack, knee: JointTrack, ankle: JointTrack) {
             let j: (Joint, Joint, Joint) = side == .left ? (.leftHip, .leftKnee, .leftAnkle) : (.rightHip, .rightKnee, .rightAnkle)
             return (JointTrack(frames: frames, joint: j.0, validConfidence: c.validConfidence, aspect: aspect),
@@ -125,10 +360,10 @@ public struct SquatAnalyzer: Sendable {
                     JointTrack(frames: frames, joint: j.2, validConfidence: c.validConfidence, aspect: aspect))
         }
         func coverage(_ t: (hip: JointTrack, knee: JointTrack, ankle: JointTrack)) -> Double {
-            Double((0..<n).filter { t.hip.valid[$0] && t.knee.valid[$0] && t.ankle.valid[$0] }.count) / Double(n)
+            Double((0..<n).filter { t.hip.valid[$0] && t.knee.valid[$0] && t.ankle.valid[$0] }.count) / Double(present)
         }
         func meanConfidence(_ t: (hip: JointTrack, knee: JointTrack, ankle: JointTrack)) -> Double {
-            (t.hip.confidence.reduce(0, +) + t.knee.confidence.reduce(0, +) + t.ankle.confidence.reduce(0, +)) / Double(3 * n)
+            (t.hip.confidence.reduce(0, +) + t.knee.confidence.reduce(0, +) + t.ankle.confidence.reduce(0, +)) / Double(3 * present)
         }
         let left = tracks(.left), right = tracks(.right)
         let leftOK = coverage(left) >= c.minSideCoverage
@@ -267,106 +502,15 @@ public struct SquatAnalyzer: Sendable {
                 duration: max(0, seg.endTime - seg.startTime), confidence: confidence, depthTime: depth.time))
         }
         let result = AnalysisResult(reps: reps, warnings: warnings, sideUsed: side)
-        guard recordTrace else { return (result, nil) }
+        let sliceSegments = keptSegments.map {
+            SliceSegment(startTime: $0.startTime, endTime: $0.endTime,
+                         truncatedAtStart: $0.truncatedAtStart, truncatedAtEnd: $0.truncatedAtEnd)
+        }
+        guard recordTrace else { return SliceOutcome(result: result, trace: nil, segments: sliceSegments) }
         let trace = AnalysisTrace.build(
             frames: frames, side: side, configuration: c, thigh: thigh, baseline: baseline,
             hipY: hipY, kneeY: kneeY, ankleY: ankleY, hipX: hipX, kneeX: kneeX, ankleX: ankleX,
             usable: usable, segments: keptSegments, front: front)
-        return (result, trace)
-    }
-
-    /// Depth verdict of one rep from its frames alone, before any uncertainty gate. Single linear pass.
-    ///
-    /// d > 0 means the hip is below the depth line (y up). `depthAt` returns d for a qualifying frame and
-    /// nil otherwise. A sustained run is a maximal stretch of consecutive frames that all qualify with
-    /// d >= `depthBand`; pass iff some run has >= `minDepthHoldFrames` frames and lasts
-    /// (last - first) + `medianInterval` >= `minDepthHoldSeconds`. Otherwise fail iff the largest
-    /// qualifying d is <= -`depthBand`, else uncertain (including when nothing qualifies).
-    /// - Returns: The verdict and the decisive time: the first frame of the earliest qualifying run on
-    ///   pass, else the deepest qualifying frame (earliest on ties); nil when no frame qualifies.
-    func depthBasis(_ span: Range<Int>, times: [Double], medianInterval: Double, depthAt: (Int) -> Double?)
-        -> (verdict: DepthVerdict, time: TimeInterval?) {
-        let c = configuration
-        var best: (d: Double, index: Int)?
-        var runStart: Int?
-        for i in span {
-            guard let d = depthAt(i) else { runStart = nil; continue }
-            if best.map({ d > $0.d }) ?? true { best = (d, i) }
-            guard d >= c.depthBand else { runStart = nil; continue }
-            let s = runStart ?? i
-            runStart = s
-            // Checked as the run grows, so the first frame to satisfy both thresholds ends the scan
-            // with the earliest run; a run's length and duration only grow, so this equals checking at its end.
-            if i - s + 1 >= c.minDepthHoldFrames, times[i] - times[s] + medianInterval >= c.minDepthHoldSeconds - 1e-9 {
-                return (.pass, times[s])
-            }
-        }
-        guard let best else { return (.uncertain, nil) }
-        return (best.d <= -c.depthBand ? .fail : .uncertain, times[best.index])
-    }
-
-    /// Sorts by time, drops non-finite times, and collapses duplicate timestamps (keeping the
-    /// frame with the most total confidence so the result does not depend on input order).
-    static func sortedUnique(_ frames: [PoseFrame]) -> [PoseFrame] {
-        // Fixed joint order: float addition is not associative, so Dictionary order would make ties nondeterministic.
-        func score(_ f: PoseFrame) -> Double { Joint.allCases.reduce(0) { $0 + (f.keypoints[$1]?.confidence ?? 0) } }
-        let sorted = frames.filter { $0.time.isFinite }.enumerated().sorted {
-            $0.element.time != $1.element.time ? $0.element.time < $1.element.time : $0.offset < $1.offset
-        }.map(\.element)
-        var out: [PoseFrame] = []
-        for f in sorted {
-            if let last = out.last, last.time == f.time {
-                if score(f) > score(last) { out[out.count - 1] = f }
-            } else { out.append(f) }
-        }
-        return out
-    }
-
-    /// Front-view statistics. Advisory: left/right shoulder (and hip) separation, aspect-corrected and in
-    /// thigh lengths, above `frontViewRatio` in more than `frontViewFrameFraction` of measurable frames.
-    /// `ratios` (per-frame separation, for the debug trace) is only collected on request.
-    func frontViewStats(frames: [PoseFrame], aspect: Double, thigh: Double, collectRatios: Bool)
-        -> (suspected: Bool, overFraction: Double?, medianRatio: Double?) {
-        let c = configuration
-        var measurable = 0, front = 0
-        var ratios: [Double] = []
-        for f in frames {
-            guard let ratio = FrontViewRule.separationRatio(
-                keypoints: f.keypoints, aspect: aspect, thigh: thigh, validConfidence: c.validConfidence) else { continue }
-            measurable += 1
-            if collectRatios { ratios.append(ratio) }
-            if FrontViewRule.isFrontOn(ratio: ratio, configuration: c) { front += 1 }
-        }
-        let suspected = measurable >= c.minFrames && Double(front) / Double(measurable) > c.frontViewFrameFraction
-        return (suspected, measurable > 0 ? Double(front) / Double(measurable) : nil, Geometry.median(ratios))
-    }
-}
-
-// MARK: - STUB seam for the trim-to-squats tests (replace with the real implementation)
-
-/// One kept rep of a slice analysis, with which side(s) of the slice it was cut off at.
-struct SliceSegment: Equatable {
-    var startTime: TimeInterval
-    var endTime: TimeInterval
-    var truncatedAtStart: Bool
-    var truncatedAtEnd: Bool
-}
-
-/// What analysing one slice (the whole clip in pass 1, a cluster window in pass 2) returns.
-struct SliceOutcome {
-    var result: AnalysisResult
-    var trace: AnalysisTrace?
-    var segments: [SliceSegment]
-}
-
-/// Test seam: when passed to `analyzeCore`, EVERY slice analysis (pass 1, each cluster, each widened re-run)
-/// goes through this closure instead of calling `analyzeSlice` directly.
-typealias SliceAnalysis = (_ frames: [PoseFrame], _ aspect: Double, _ recordTrace: Bool) -> SliceOutcome
-
-extension SquatAnalyzer {
-    /// STUB: runs today's whole-slice analysis. Real version must report the kept segments.
-    func analyzeSlice(frames: [PoseFrame], aspect: Double, recordTrace: Bool) -> SliceOutcome {
-        let r = analyzeCore(frames: frames, imageAspectRatio: aspect, recordTrace: recordTrace)
-        return SliceOutcome(result: r.result, trace: r.trace, segments: [])
+        return SliceOutcome(result: result, trace: trace, segments: sliceSegments)
     }
 }
