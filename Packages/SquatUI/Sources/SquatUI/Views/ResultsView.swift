@@ -4,7 +4,9 @@ import SwiftUI
 /// (milestone 5, only when offered), inline player (`PlaybackSection`, only
 /// with a `playback` model), rep rows, footnotes. The summary and the honesty banners come first so they are
 /// on screen without scrolling even when a portrait clip makes the player tall. Each row offers "Show in
-/// video" while `playback.canJumpToReps`; it scrolls so the player's top is visible. Without a `playback`
+/// video" while `playback.canJumpToReps` (T5: disabled for a rep outside the saved video,
+/// `showInVideoAvailability(forRep:)`); it scrolls so the player's top is visible. History passes
+/// `allowsScopeSwitch: false` (no "Show full video") and `trimmedVideoNote` (under the player). Without a `playback`
 /// model (previews, older call sites) the player is simply absent. "Share diagnostics" (T4.2) closes the footer,
 /// after the footnotes, only when given an action.
 struct ResultsView: View {
@@ -24,6 +26,31 @@ struct ResultsView: View {
     var remeasuredNote: String?
     /// T3.5: "Video not kept" line shown with the (unavailable) player area; nil = none.
     var videoNotKeptNote: String?
+    /// T5: shown (history) under the player when the saved video holds only the analysed part; nil = none.
+    var trimmedVideoNote: String?
+    var trimmedVideoNoteText: String? { trimmedVideoNote }
+    /// T5: false (history detail) never offers the scope button (passed to `PlaybackSection`).
+    var allowsScopeSwitch: Bool = true
+    /// T5: the player shows "Show full video" / "Show analysed part" (`allowsScopeSwitch && canShowFullVideo`).
+    var showsScopeButton: Bool { allowsScopeSwitch && (playback?.canShowFullVideo ?? false) }
+    enum ShowInVideoAvailability: Sendable, Equatable { case hidden, disabled, enabled }
+    /// T5: hidden when the player cannot jump to reps at all (`!canJumpToReps`, as before), disabled when it can
+    /// but not to this rep (its marker is outside the saved video: `!playback.canJump(toRep:)`), else enabled.
+    func showInVideoAvailability(forRep repNumber: Int) -> ShowInVideoAvailability {
+        showInVideoAvailability(forRep: repNumber, jumpableReps: jumpableReps)
+    }
+
+    /// The reps `jump(toRep:)` can reach (`playback.displayMarkers`), computed once per list body; nil = no
+    /// jumpable player.
+    private var jumpableReps: Set<Int>? {
+        guard let playback, playback.canJumpToReps else { return nil }
+        return Set(playback.displayMarkers.map(\.repNumber))
+    }
+
+    private func showInVideoAvailability(forRep repNumber: Int, jumpableReps: Set<Int>?) -> ShowInVideoAvailability {
+        guard let jumpableReps else { return .hidden }
+        return jumpableReps.contains(repNumber) ? .enabled : .disabled
+    }
 
     /// T4.2: "Share diagnostics" action (opens the confirmation sheet); nil = no button (history detail passes nil).
     var onShareDiagnostics: (() -> Void)?
@@ -53,8 +80,10 @@ struct ResultsView: View {
         contentAspect: Double = 16.0 / 9.0, onChooseAnother: @escaping () -> Void,
         onChangePerson: (() -> Void)? = nil, bottomActionTitle: String = Copy.chooseAnotherVideo,
         remeasuredNote: String? = nil, videoNotKeptNote: String? = nil,
-        onShareDiagnostics: (() -> Void)? = nil
+        onShareDiagnostics: (() -> Void)? = nil, trimmedVideoNote: String? = nil, allowsScopeSwitch: Bool = true
     ) {
+        self.trimmedVideoNote = trimmedVideoNote
+        self.allowsScopeSwitch = allowsScopeSwitch
         self.onShareDiagnostics = onShareDiagnostics
         self.bottomActionTitle = bottomActionTitle
         self.remeasuredNote = remeasuredNote
@@ -101,8 +130,10 @@ struct ResultsView: View {
                         videoNotKeptBox(note)
                     } else if let playback {
                         PlaybackSection(
-                            playback: playback, topOfKneeOffset: topOfKneeOffset, contentAspect: contentAspect)
+                            playback: playback, topOfKneeOffset: topOfKneeOffset, contentAspect: contentAspect,
+                            allowsScopeSwitch: allowsScopeSwitch)
                             .id(ScrollTarget.player)
+                        if let note = trimmedVideoNoteText { trimmedVideoNoteLabel(note) }
                     }
                     list(scroll: scroll)
                 }
@@ -174,6 +205,16 @@ struct ResultsView: View {
             .accessibilityLabel(note)
     }
 
+    /// History entry whose video holds only the analysed part (T5, D2): a note under the player, one element.
+    private func trimmedVideoNoteLabel(_ note: String) -> some View {
+        Label(note, systemImage: "scissors")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(note)
+    }
+
     /// "You chose who to analyze." and the "Change person" button (milestone 5).
     private var personChoice: some View {
         ViewThatFits(in: .horizontal) {
@@ -210,10 +251,13 @@ struct ResultsView: View {
 
     /// Rows and footnotes, below the player (lazy: there can be many rows).
     private func list(scroll: ScrollViewProxy) -> some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        let jumpable = jumpableReps
+        return LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(presentation.rows) { row in
                 Divider()
-                RepRowView(row: row, onShowInVideo: showInVideo(row.repNumber, scroll: scroll))
+                RepRowView(
+                    row: row, onShowInVideo: showInVideo(row.repNumber, scroll: scroll),
+                    isShowInVideoEnabled: showInVideoAvailability(forRep: row.repNumber, jumpableReps: jumpable) != .disabled)
             }
 
             Divider()

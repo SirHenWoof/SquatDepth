@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Saved result: `ResultsView` with a "Done" bottom action, the re-measured note, "Video not kept", no Change person
+/// Saved result: `ResultsView` with a "Done" bottom action, the re-measured note, "Video not kept", the trimmed-video
+/// note ("Only the analysed part of this video was saved."), never "Show full video", no Change person
 /// (D13). A toolbar "Delete result" (with confirmation) deletes the entry; on success `onDeleted` returns to the list.
 /// The player is released when the view goes away.
 struct HistoryDetailView: View {
@@ -71,7 +72,8 @@ struct HistoryDetailView: View {
                     topOfKneeOffset: session.analyzerConfiguration.topOfKneeOffset,
                     contentAspect: session.candidates.imageAspectRatio, onChooseAnother: onDone,
                     onChangePerson: nil, bottomActionTitle: Copy.historyDone,
-                    remeasuredNote: model.remeasuredNote, videoNotKeptNote: model.videoNotKeptNote)
+                    remeasuredNote: model.remeasuredNote, videoNotKeptNote: model.videoNotKeptNote,
+                    trimmedVideoNote: model.trimmedVideoNote, allowsScopeSwitch: false)
             }
         }
     }

@@ -77,3 +77,54 @@ blocked on the user's 2/3.5/5-minute clips (T0.2) and is not covered here. Recor
   `minDisplay` 1.5 s and `thighWindow` 3 s unchanged. Judge on a live preview: warnings should feel prompt without
   flicker; "Ready" should not appear while still moving into place; a brief problem should not flash a warning
   after it ended. No end-to-end lag is pinned by tests, so there is no expected number: note what you see.
+
+## Trimmed playback and history video
+Clips where trim to squats cut something (two sets with a long gap, or a long lead-in/out). Compare with the Mac
+(`squat-cli --debug` lists the analysis windows).
+- Passthrough export on real iPhone clips: HEVC, HDR (HLG) and Dolby Vision, portrait and landscape, 4K30 and
+  4K60. The saved `video.mov` keeps HDR / Dolby Vision (check in the history player and by AirDropping the file
+  out of the app container), the rotation (`preferredTransform`), and frame accuracy: the first and last frame of
+  each segment match the source (step frame by frame across each join in history and in the live view).
+- Edit-list pre-roll: segment starts that are not sync samples. No grey/garbled or repeated frame at the start of
+  each segment, in the live composition and in the exported file; the exported duration equals the sum of the
+  segments.
+- Audio at joins: no click, pop or gap where segments meet; A/V stays in sync after each join (clips with audio:
+  imports; recordings have none).
+- Export time and disk: a 143 s 4K clip with two or three windows. Note the time from result to entry saved and
+  the size of `video.mov` against the old full clone; peak free-space use during the export.
+- Backgrounding mid-export (lock / home right after results appear, with Keep videos on): the export runs with
+  NO background task, so the expected result is that the entry is saved without a video ("Video not kept"), or
+  not saved at all if iOS kills the app; a trimmed video only if the export finished first. Never a broken
+  video; nothing left in `History/.staging` after relaunch, also after a force-quit during the export.
+- Re-pick (Change person) with Keep videos on: the entry's video is replaced by the new person's segments
+  (`RENAME_SWAP` directory exchange on the device file system); a failure keeps the old video and its segments
+  together. "Delete all" during an export or re-pick: the entry does not reappear.
+- Composition build time when the results appear (2-5 minute clip, several windows): no long "Loading video";
+  the same after Change person with new windows.
+- Smooth playback across a join: no stall, black frame or audio gap; the periodic time observer keeps the
+  readout moving through the join.
+- Overlay sync across a join (ProMotion 60/120 Hz display, 4K60 source; also a 60 Hz phone): the skeleton lines up on the last frame before and the first frame after each join,
+  while playing and when paused at a window boundary.
+- Zero-tolerance seeks at joins: scrubbing onto a join, rep strip taps, "Show in video" and frame steps land on
+  the right frame (the step from the last frame of one window goes to the first frame of the next).
+- Scope switch ("Show full video" / "Show analyzed part") while playing, paused, mid-scrub and during
+  `.rebuilding` (button disabled): the moment is kept (a gap snaps forward), playing resumes, no flicker to
+  "Loading video". In the full video, frames outside the windows show only "Not analyzed".
+- Change person mid-session on a trimmed clip: the player item is rebuilt with the new person's windows, the
+  scope (trimmed or full) is kept, the playhead keeps its moment, and there is no flicker or stale overlay from
+  the previous person; the scope button is visible but disabled while rebuilding (`.rebuilding`).
+- Slow-motion clips (edit ramps; 120/240 fps from the Camera app): segment edges land on the right frames, the
+  exported history video has the expected length, and the overlay stays in sync in the composition, the full
+  video and the history video.
+- First video track only: Cinematic and spatial clips play in the composition and the full video, and the
+  history video matches the overlay.
+- History: an entry with a trimmed video opens quickly, plays in sync, shows "Only the analyzed part of this video
+  was saved." and no "Show full video". An entry saved before this change still plays the whole clip.
+- Photos `.current` picks with non-standard timescales or a non-zero first PTS: the composition and the export
+  line up with the overlay.
+- Narrow phones (iPhone SE, 375 pt and 393 pt widths): the scope button has its own full-width line below the
+  transport row and is fully visible; long labels wrap rather than truncate.
+- Accessibility: VoiceOver reads the scope button (label, hint, value) and announces the change; the rep strip
+  reads display times; a "Show in video" for a rep outside the saved video (an entry re-measured with different
+  windows) is shown disabled and reads as dimmed. Largest Dynamic Type stacks the controls
+  vertically with the scope button visible; Reduce Motion.

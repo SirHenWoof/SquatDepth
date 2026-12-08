@@ -120,8 +120,8 @@ public enum Copy {
     public static let play = "Play"
     public static let pause = "Pause"
     /// Frame steps move between the frames the analysis used, not every video frame.
-    public static let previousFrame = "Previous analysed frame"
-    public static let nextFrame = "Next analysed frame"
+    public static let previousFrame = "Previous analyzed frame"
+    public static let nextFrame = "Next analyzed frame"
     /// The scrubber (an adjustable slider); its value is `playbackPosition(current:duration:)`.
     public static let scrubber = "Playback position"
     /// One fixed label; the toggle's on/off value is read out separately.
@@ -131,11 +131,29 @@ public enum Copy {
     /// While the player and the overlay are being prepared.
     public static let loadingVideo = "Loading video..."
     /// Accessibility label of the video area.
-    public static let videoAreaLabel = "Analysed video"
+    public static let videoAreaLabel = "Analyzed video"
     /// Accessibility label of the rep marker strip under the player.
     public static let repMarkersLabel = "Rep markers"
     /// Rep row button and VoiceOver action: jump the player to this rep's bottom.
     public static let showInVideo = "Show in video"
+
+    // Trimmed playback (T5). Playback shows only the analyzed part (the analysis windows) by default.
+    /// Scope button in the trimmed scope (where the tap goes).
+    public static let showFullVideo = "Show full video"
+    public static let showFullVideoHint = "Plays the whole recording"
+    /// Scope button in the full scope.
+    public static let showAnalysedPart = "Show analyzed part"
+    public static let showAnalysedPartHint = "Plays only the part that was analyzed"
+    /// The scope button's accessibility value naming the current scope.
+    public static let scopeValueTrimmed = "Analyzed part"
+    public static let scopeValueFull = "Whole recording"
+    /// Announced after the scope changed.
+    public static let scopeAnnouncementTrimmed = "Showing the analyzed part"
+    public static let scopeAnnouncementFull = "Showing the whole recording"
+    /// Overlay chip on a frame outside every analysis window (full video only).
+    public static let notAnalysedChip = "Not analyzed"
+    /// History detail note when the saved video holds only the analyzed part.
+    public static let historyVideoTrimmedNote = "Only the analyzed part of this video was saved."
 
     // History detail (M6, T3.5).
     /// Bottom action of a saved result: back to the history list.

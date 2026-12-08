@@ -57,6 +57,11 @@ enum PlaybackScenarios {
         OverlayFrame(time: time, isHole: true, hasDetection: true, phase: .descent, repIndex: 0)
     }
 
+    /// A frame outside every analysis window, as the builder makes it (empty, `isTrimmed`; raw detection echoed).
+    static func trimmedFrame(time: TimeInterval = 1.0) -> OverlayFrame {
+        OverlayFrame(time: time, hasDetection: true, isTrimmed: true)
+    }
+
     static func noDetectionFrame(time: TimeInterval = 0) -> OverlayFrame {
         OverlayFrame(time: time, hasDetection: false)
     }
@@ -99,6 +104,8 @@ enum PlaybackScenarios {
             ("hole frame", holeFrame(), presentation()),
             ("hole frame carrying a skeleton", holeFrameCarryingSkeleton(), presentation()),
             ("no detection", noDetectionFrame(), presentation()),
+            ("trimmed frame", trimmedFrame(), presentation()),
+            ("trimmed frame carrying a skeleton", { var f = normalFrame(); f.isTrimmed = true; return f }(), presentation()),
             ("ambiguous (empty frame)", OverlayFrame(time: 0), presentation(markerCount: 0)),
             ("unavailable (no frame)", nil, presentation(markerCount: 0)),
             ("30 markers", normalFrame(), presentation(markerCount: 30)),

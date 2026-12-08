@@ -21,11 +21,18 @@ import SwiftUI
 ///   readout shows the same times. With no usable duration (0, negative, NaN) the scrubber is disabled.
 /// - P9: `isScrubberEnabled == canSeek && usable duration`; while `!canSeek` (the overlay is rebuilding after a
 ///   person change) the scrubber and play/pause stay visible but disabled (the model ignores them meanwhile).
+/// - T5 scope button (TrimmedPlaybackViewTests): `.scopeToggle` is in `visibleControls` iff `showsScopeButton`
+///   (== `canShowFullVideo`, false in history), after the overlay toggle (`rowOrder`; also in the accessibility
+///   VStack). At the compact sizes it has its own full-width line below the transport row
+///   (`compactButtonLines`); untrimmed clips keep today's single row. Enabled iff `canSeek`. Label "Show full video" (trimmed) / "Show analysed part" (full), a hint per
+///   scope, a value naming the current scope; a tap calls `onToggleScope` and posts
+///   `scopeAnnouncement(switchingTo:)`. Hit target `minimumTargetSize` (44 pt); vertical layout iff
+///   `usesVerticalLayout(dynamicTypeSize)` (accessibility sizes). Times are DISPLAY times (the trimmed timeline).
 /// - `currentTime` comes from `PlaybackModel.currentTime` (~10 Hz while playing, immediate on seeks), so these
 ///   controls do not re-render every display frame.
 struct PlaybackControls: View {
     enum Control: Sendable, Hashable, CaseIterable {
-        case playPause, scrubber, previousFrame, nextFrame, overlayToggle
+        case playPause, scrubber, previousFrame, nextFrame, overlayToggle, scopeToggle
     }
 
     let isPlaying: Bool
@@ -40,6 +47,10 @@ struct PlaybackControls: View {
     let isOverlayEnabled: Bool
     /// P9: `PlaybackModel.canSeek`; false disables the scrubber (overlay rebuilding). Contract: PlaybackRebuildTests.
     var canSeek: Bool = true
+    /// T5: the current playback scope and whether the clip was trimmed (`PlaybackModel.scope` / `canShowFullVideo`).
+    var scope: PlaybackModel.Scope = .trimmed
+    var canShowFullVideo: Bool = false
+    var onToggleScope: () -> Void = {}
     var onPlayPause: () -> Void
     var onSeek: (TimeInterval) -> Void
     var onStep: (OverlayTimeline.Direction) -> Void
@@ -49,6 +60,7 @@ struct PlaybackControls: View {
     init(
         isPlaying: Bool, currentTime: TimeInterval, duration: TimeInterval, canStepFrames: Bool,
         isOverlayAvailable: Bool, isOverlayEnabled: Bool, canSeek: Bool = true,
+        scope: PlaybackModel.Scope = .trimmed, canShowFullVideo: Bool = false, onToggleScope: @escaping () -> Void = {},
         onPlayPause: @escaping () -> Void = {}, onSeek: @escaping (TimeInterval) -> Void = { _ in },
         onStep: @escaping (OverlayTimeline.Direction) -> Void = { _ in }, onToggleOverlay: @escaping () -> Void = {},
         onScrubbingChanged: @escaping (Bool) -> Void = { _ in }
@@ -60,6 +72,9 @@ struct PlaybackControls: View {
         self.isOverlayAvailable = isOverlayAvailable
         self.isOverlayEnabled = isOverlayEnabled
         self.canSeek = canSeek
+        self.scope = scope
+        self.canShowFullVideo = canShowFullVideo
+        self.onToggleScope = onToggleScope
         self.onPlayPause = onPlayPause
         self.onSeek = onSeek
         self.onStep = onStep
@@ -71,10 +86,70 @@ struct PlaybackControls: View {
     /// The thumb position while the user drags the scrubber; nil otherwise.
     @State private var dragValue: TimeInterval?
 
+    /// Listed explicitly (not `Control.allCases`): `.scopeToggle` only when `showsScopeButton`.
     var visibleControls: Set<Control> {
-        canStepFrames ? Set(Control.allCases) : [.playPause, .scrubber, .overlayToggle]
+        var controls: Set<Control> = [.playPause, .scrubber, .overlayToggle]
+        if canStepFrames { controls.formUnion([.previousFrame, .nextFrame]) }
+        if showsScopeButton { controls.insert(.scopeToggle) }
+        return controls
     }
     var isOverlayToggleEnabled: Bool { isOverlayAvailable }
+
+    // MARK: Scope button (T5; contract: TrimmedPlaybackViewTests)
+
+    /// Minimum hit target (HIG: 44 pt) of the buttons in the row, the scope button included.
+    static let minimumTargetSize: CGFloat = 44
+    /// One control per line at the accessibility text sizes (what `body` does).
+    static func usesVerticalLayout(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+    /// Announced (VoiceOver) after the scope button switched to `scope`.
+    static func scopeAnnouncement(switchingTo scope: PlaybackModel.Scope) -> String {
+        switch scope {
+        case .trimmed: Copy.scopeAnnouncementTrimmed
+        case .full: Copy.scopeAnnouncementFull
+        }
+    }
+    /// Shown only for a trimmed clip (the caller passes false in history).
+    var showsScopeButton: Bool { canShowFullVideo }
+    /// Visible but disabled while the player is not ready (loading, `.rebuilding`).
+    var isScopeButtonEnabled: Bool { canSeek }
+    /// Names where the tap goes: "Show full video" in the trimmed scope, "Show analysed part" in the full one.
+    var scopeButtonLabel: String {
+        switch scope {
+        case .trimmed: Copy.showFullVideo
+        case .full: Copy.showAnalysedPart
+        }
+    }
+    var scopeButtonHint: String {
+        switch scope {
+        case .trimmed: Copy.showFullVideoHint
+        case .full: Copy.showAnalysedPartHint
+        }
+    }
+    /// The current scope (the state, not the action).
+    var scopeButtonValue: String {
+        switch scope {
+        case .trimmed: Copy.scopeValueTrimmed
+        case .full: Copy.scopeValueFull
+        }
+    }
+    private var otherScope: PlaybackModel.Scope { scope == .trimmed ? .full : .trimmed }
+    /// The buttons of the controls area in reading order; the scope button after the overlay toggle.
+    var rowOrder: [Control] {
+        var row: [Control] = []
+        if visibleControls.contains(.previousFrame) { row.append(.previousFrame) }
+        row.append(.playPause)
+        if visibleControls.contains(.nextFrame) { row.append(.nextFrame) }
+        row.append(.overlayToggle)
+        if visibleControls.contains(.scopeToggle) { row.append(.scopeToggle) }
+        return row
+    }
+    /// The button lines below the scrubber at the compact (non-accessibility) sizes. The transport row
+    /// (prev / play / next, spacer, overlay toggle) is today's single row; the scope button, when shown, gets
+    /// its own full-width line below it, because the row plus the button does not fit a 288-361 pt wide phone.
+    var compactButtonLines: [[Control]] {
+        let transport = rowOrder.filter { $0 != .scopeToggle }
+        return showsScopeButton ? [transport, [.scopeToggle]] : [transport]
+    }
     /// P9: `canSeek` and a usable duration. Contract: PlaybackRebuildTests.
     var isScrubberEnabled: Bool { canSeek && scrubberUpperBound > 0 }
     /// P9: play/pause is disabled while the overlay rebuilds (`!canSeek`). Contract: PlaybackRebuildTests.
@@ -99,7 +174,7 @@ struct PlaybackControls: View {
     private var durationText: String { ResultsFormatter.formatTime(scrubberUpperBound) }
 
     var body: some View {
-        if dynamicTypeSize.isAccessibilitySize {
+        if Self.usesVerticalLayout(dynamicTypeSize) {
             // Largest text sizes: one control per line so nothing truncates.
             VStack(alignment: .leading, spacing: 12) {
                 scrubber
@@ -108,6 +183,7 @@ struct PlaybackControls: View {
                 if visibleControls.contains(.previousFrame) { previousFrameButton }
                 if visibleControls.contains(.nextFrame) { nextFrameButton }
                 overlayToggle
+                if visibleControls.contains(.scopeToggle) { scopeButton }
             }
             .labelStyle(.titleAndIcon)
         } else {
@@ -124,8 +200,33 @@ struct PlaybackControls: View {
                     overlayToggle.fixedSize()
                 }
                 .labelStyle(.iconOnly)
+                // Own full-width line (`compactButtonLines`): never pushed off a narrow screen.
+                if compactButtonLines.contains([.scopeToggle]) {
+                    scopeButton.frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
+    }
+
+    /// A visible text button (not icon-only: the label says what the tap does), after the overlay toggle.
+    private var scopeButton: some View {
+        let announcement = Self.scopeAnnouncement(switchingTo: otherScope)
+        return Button {
+            onToggleScope()
+            AccessibilityNotification.Announcement(announcement).post()
+        } label: {
+            Text(scopeButtonLabel)
+                .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: Self.minimumTargetSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!isScopeButtonEnabled)
+        .accessibilityLabel(scopeButtonLabel)
+        .accessibilityHint(scopeButtonHint)
+        .accessibilityValue(scopeButtonValue)
     }
 
     private var scrubber: some View {
@@ -186,7 +287,7 @@ struct PlaybackControls: View {
     private func controlButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: Self.minimumTargetSize, minHeight: Self.minimumTargetSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)

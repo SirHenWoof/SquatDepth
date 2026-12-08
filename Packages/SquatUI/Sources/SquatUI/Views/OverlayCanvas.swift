@@ -8,6 +8,9 @@ import SwiftUI
 ///   `OverlayGeometry.viewPoint(normalized:in:)`, line heights with `OverlayGeometry.viewY(normalizedY:in:)`.
 ///   NOTHING is drawn outside `videoRect` (clip to it): the letterbox/pillarbox bars stay fully transparent.
 /// - `frame == nil` (no analysed frame within the tolerance): nothing at all is drawn.
+/// - Trimmed frame (`isTrimmed`, outside every analysis window; only reachable in the full video): ONLY the chip
+///   with `presentation.notAnalysedText` ("Not analysed"), whatever the frame carries. Checked FIRST, so a
+///   trimmed frame never shows "No measurement".
 /// - Hole frame (`isHole`) or no detection (`!hasDetection`): ONLY the "No measurement" chip
 ///   (`presentation.noMeasurementText`), whatever segments/joints/lines the frame carries.
 /// - Otherwise, in this order (later on top):
@@ -26,7 +29,7 @@ import SwiftUI
 ///      edge of `videoRect` (x >= minX + 8), ABOVE their line with the text's bottom at least 3 pt above the
 ///      line's top edge, inside `videoRect`.
 /// - The chip: an opaque rounded rect filled with `Palette.chipBackground` (at least 60 x 20 pt) containing
-///   `noMeasurementText` in `Palette.chipText`, at the top-leading corner of `videoRect` inset by 8 pt.
+///   `noMeasurementText` (or `notAnalysedText`) in `Palette.chipText`, at the top-leading corner of `videoRect` inset by 8 pt.
 /// - The chip text colour never equals `Palette.jointDot` or `Palette.segment`, so "no skeleton pixels" is
 ///   checkable by colour.
 struct OverlayCanvas: View {
@@ -61,8 +64,14 @@ struct OverlayCanvas: View {
         guard let (frame, rect) = drawable else { return }
         context.clip(to: Path(rect))
 
+        // T5: a trimmed frame (outside every analysis window, full video) was never measured: only the
+        // "Not analysed" chip, checked before the hole / no-detection rule so it never says "No measurement".
+        if frame.isTrimmed {
+            drawChip(presentation.notAnalysedText, in: &context, rect: rect)
+            return
+        }
         if frame.isHole || !frame.hasDetection {
-            drawChip(in: &context, rect: rect)
+            drawChip(presentation.noMeasurementText, in: &context, rect: rect)
             return
         }
 
@@ -121,10 +130,10 @@ struct OverlayCanvas: View {
         }
     }
 
-    /// "No measurement": opaque chip at the top-leading corner of the video, inset by `inset`.
-    private func drawChip(in context: inout GraphicsContext, rect: CGRect) {
+    /// "No measurement" / "Not analysed": opaque chip at the top-leading corner of the video, inset by `inset`.
+    private func drawChip(_ message: String, in context: inout GraphicsContext, rect: CGRect) {
         let text = context.resolve(
-            Text(presentation.noMeasurementText).font(Self.labelFont).foregroundStyle(Palette.chipText.color))
+            Text(message).font(Self.labelFont).foregroundStyle(Palette.chipText.color))
         let maxWidth = max(rect.width - Self.inset * 2 - Self.chipPadding.width * 2, 0)
         let size = text.measure(in: CGSize(width: maxWidth, height: rect.height))
         let chipSize = CGSize(

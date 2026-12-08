@@ -16,6 +16,11 @@ struct RepRowView: View {
     /// apart. `ResultsView` passes it only when `playback.canJumpToReps` (wired to
     /// `playback.jump(toRep: row.repNumber)`). Defaults to nil, so `RepRowView(row:)` keeps compiling.
     var onShowInVideo: (() -> Void)? = nil
+    /// T5: false = the button is shown but disabled (the rep's marker is outside the saved video, so the player
+    /// has nowhere to go: `!PlaybackModel.canJump(toRep:)`). `ResultsView.showInVideoAvailability(forRep:)`.
+    var isShowInVideoEnabled: Bool = true
+    /// The button exists and may be tapped.
+    var isShowInVideoButtonEnabled: Bool { showsShowInVideoButton && isShowInVideoEnabled }
 
     /// Minimum height (pt) of the "Show in video" button's hit target (HIG: 44 pt), applied to the button's
     /// label with a rectangular content shape so the whole 44 pt area is tappable.
@@ -98,6 +103,7 @@ struct RepRowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.bordered)
+                .disabled(!isShowInVideoButtonEnabled)
                 .accessibilityLabel(showInVideoLabel)
                 .accessibilityValue(Copy.repLabel(row.repNumber))
                 .accessibilityInputLabels([showInVideoLabel])
