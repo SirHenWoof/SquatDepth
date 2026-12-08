@@ -20,7 +20,10 @@ enum CLI {
           --fixtures   run every labelled clip in Fixtures/ and print a table
           --strict     (with --fixtures) treat 'uncertain' vs definite labels as failures
                        (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
-          --debug      write frames.csv (last column chosen_track), summary.txt (selection + track table), annotated key-frame PNGs (every track drawn in its own colour, chosen = thick white) and index.html for ONE clip
+          --debug      write frames.csv (columns ..., trimmed, chosen_track: trimmed = outside every analysis
+                       window), summary.txt (an 'analysis windows' line: one window per set, or whole clip;
+                       selection + track table), annotated key-frame PNGs (every track drawn in its own colour,
+                       chosen = thick white) and index.html for ONE clip
                        (default folder: <repo>/Fixtures/debug/<clip>/, gitignored: contains images of people)
           --sample <N> (with --debug) also write N evenly spaced skeleton-annotated frames (1...60) as
                        sample_NNN_fNNNN.png, even when no reps are detected

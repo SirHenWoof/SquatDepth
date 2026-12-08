@@ -108,13 +108,13 @@ public enum DebugWriter {
         func f(_ v: Double?, _ digits: Int = 5) -> String { v.map { String(format: "%.\(digits)f", $0) } ?? "" }
         func k(_ p: Keypoint?) -> String { "\(f(p?.x)),\(f(p?.y)),\(f(p?.confidence, 3))" }
         var s = "index,time,hip_x,hip_y,hip_conf,knee_x,knee_y,knee_conf,ankle_x,ankle_y,ankle_conf,"
-            + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex,chosen_track\n"
+            + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex,trimmed,chosen_track\n"
         // The highlighted track follows the run's choice (`--track N`), not the automatic one.
         let chosen = highlightedTrack(debug).flatMap { id in debug.selection.tracks.first { $0.id == id } }
         for (i, fr) in debug.trace.frames.enumerated() {
             s += "\(i),\(f(fr.time, 4)),\(k(fr.hip)),\(k(fr.knee)),\(k(fr.ankle)),"
             s += "\(f(fr.smoothedHipY)),\(f(fr.smoothedKneeY)),\(f(fr.smoothedAnkleY)),\(f(fr.depthD)),"
-            s += "\(fr.isHole),\(phaseName(fr.phase)),\(fr.repIndex.map(String.init) ?? ""),"
+            s += "\(fr.isHole),\(phaseName(fr.phase)),\(fr.repIndex.map(String.init) ?? ""),\(fr.isTrimmed),"
             s += (chosen.flatMap { $0.detections[i] != nil ? String($0.id) : nil } ?? "") + "\n"
         }
         return s
@@ -127,6 +127,7 @@ public enum DebugWriter {
         var s = "clip: \(clipName)\n"
         if case let .track(id) = debug.choice { s += ManualTrackOutput.choiceLine(track: id) + "\n" }
         s += "frames: \(t.frames.count) (\(d.framesWithLegDetected) with whole leg, detection rate \(String(format: "%.0f%%", d.detectionRate * 100)))\n"
+        s += analysisWindowsLine(t) + "\n"
         s += "aspect ratio (w/h): \(String(format: "%.4f", debug.imageAspectRatio))\n"
         s += "side: \(a.sideUsed.map { $0 == .left ? "left" : "right" } ?? "none")\n"
         // Under a manual choice the `*` column still marks autoChoice, so it is headed `auto` (the manual track
@@ -163,6 +164,17 @@ public enum DebugWriter {
             }
         }
         return s
+    }
+
+    /// `analysis windows: A-Bs, C-Ds (trimmed, whole clip X-Ys)` (one entry per set, in trace order), or
+    /// `analysis windows: whole clip` when nothing was trimmed. The whole-clip span is the first to the last
+    /// trace frame time.
+    static func analysisWindowsLine(_ t: AnalysisTrace) -> String {
+        guard !t.analysisWindows.isEmpty else { return "analysis windows: whole clip" }
+        let list = t.analysisWindows.map { String(format: "%.2f-%.2fs", $0.lowerBound, $0.upperBound) }
+            .joined(separator: ", ")
+        let clip = String(format: "%.2f-%.2fs", t.frames.first?.time ?? 0, t.frames.last?.time ?? 0)
+        return "analysis windows: \(list) (trimmed, whole clip \(clip))"
     }
 
     static func selectionSummary(_ sel: SubjectSelection, markColumn: String = "chosen") -> String {
