@@ -14,11 +14,17 @@ public struct PipelineDiagnostics: Sendable, Equatable {
     public var originalStartTime: TimeInterval
     /// Wall-clock seconds spent decoding, running Vision and analyzing.
     public var processingTime: TimeInterval
+    /// Time ranges (normalized clip time) the analysis was restricted to; `[]` = the whole clip.
+    /// Equals `AnalysisTrace.analysisWindows` of the analysed subject on every report path. Not part of
+    /// squat-cli `--json` output.
+    public var analysisWindows: [ClosedRange<TimeInterval>]
 
     public init(
         frameCount: Int, framesWithLegDetected: Int, detectionRate: Double,
-        originalStartTime: TimeInterval, processingTime: TimeInterval
+        originalStartTime: TimeInterval, processingTime: TimeInterval,
+        analysisWindows: [ClosedRange<TimeInterval>] = []
     ) {
+        self.analysisWindows = analysisWindows
         self.frameCount = frameCount
         self.framesWithLegDetected = framesWithLegDetected
         self.detectionRate = detectionRate
@@ -207,7 +213,9 @@ public enum PosePipeline {
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
         let (selection, frames) = resolve(set, choice: .automatic)
         let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
-        let diag = diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started)
+        let diag = diagnostics(
+            frames: frames, originalStartTime: set.originalStartTime, analysisWindows: trace.analysisWindows,
+            analyzer: analyzer, started: started)
         return DebugReport(
             report: PipelineReport(analysis: analysis, diagnostics: diag),
             trace: trace, poseFrames: frames, imageAspectRatio: set.imageAspectRatio,
@@ -360,7 +368,9 @@ public enum PosePipeline {
         let started = ContinuousClock.now
         let frames = selection.poseFrames(for: choice, in: set)
         let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
-        let diag = diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started)
+        let diag = diagnostics(
+            frames: frames, originalStartTime: set.originalStartTime, analysisWindows: trace.analysisWindows,
+            analyzer: analyzer, started: started)
         return DebugReport(
             report: PipelineReport(analysis: analysis, diagnostics: diag),
             trace: trace, poseFrames: frames, imageAspectRatio: set.imageAspectRatio,
@@ -385,10 +395,15 @@ public enum PosePipeline {
     private static func makeReport(
         _ frames: [PoseFrame], set: CandidateSet, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
     ) -> PipelineReport {
-        let analysis = analyzer.analyze(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        // `analyzeWithTrace` rather than `analyze`: the windows are only computed alongside the trace.
+        // Same single `analyzeCore` implementation, so the analysis is identical; the extra cost is the
+        // O(n) per-frame trace (the overlay builder already pays it once more for the same frames).
+        let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
         return PipelineReport(
             analysis: analysis,
-            diagnostics: diagnostics(frames: frames, originalStartTime: set.originalStartTime, analyzer: analyzer, started: started))
+            diagnostics: diagnostics(
+                frames: frames, originalStartTime: set.originalStartTime, analysisWindows: trace.analysisWindows,
+                analyzer: analyzer, started: started))
     }
 
     /// Lock-protected per-frame store for the pass-1 handler (frames may be handled concurrently).
@@ -400,7 +415,8 @@ public enum PosePipeline {
     }
 
     private static func diagnostics(
-        frames: [PoseFrame], originalStartTime: TimeInterval, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
+        frames: [PoseFrame], originalStartTime: TimeInterval, analysisWindows: [ClosedRange<TimeInterval>],
+        analyzer: SquatAnalyzer, started: ContinuousClock.Instant
     ) -> PipelineDiagnostics {
         let floor = analyzer.configuration.validConfidence
         let detected = frames.filter { hasWholeLeg($0, minConfidence: floor) }.count
@@ -412,7 +428,8 @@ public enum PosePipeline {
             framesWithLegDetected: detected,
             detectionRate: total > 0 ? Double(detected) / Double(total) : 0,
             originalStartTime: originalStartTime,
-            processingTime: seconds)
+            processingTime: seconds,
+            analysisWindows: analysisWindows)
     }
 
     /// True when one side has hip, knee and ankle all at or above `minConfidence`.
