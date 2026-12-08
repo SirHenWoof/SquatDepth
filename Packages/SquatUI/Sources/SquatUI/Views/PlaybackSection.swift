@@ -200,8 +200,9 @@ private struct OverlayLayer: View {
         let isPlaying = playback.isPlaying
         // Read in the body (observed), not only inside the TimelineView closure: a seek or frame step while
         // paused must redraw at once even though the timeline is paused. Not read while playing, so the
-        // ~10 Hz readout updates do not re-render this view.
-        let pausedTime: TimeInterval? = isPlaying ? nil : playback.currentTime
+        // ~10 Hz readout updates do not re-render this view. `overlayTime()` reads `currentTime` while paused (so
+        // this stays observed) and maps the display playhead to the source time of a trimmed timeline (T3).
+        let pausedTime: TimeInterval? = isPlaying ? nil : playback.overlayTime()
         // Capped at 60 Hz: the analysed frames are at most 60 fps, so a 120 Hz display gains nothing.
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { _ in
             OverlayCanvas(

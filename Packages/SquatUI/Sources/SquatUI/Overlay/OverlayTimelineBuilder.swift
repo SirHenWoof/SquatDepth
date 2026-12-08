@@ -34,6 +34,9 @@ enum OverlayTimelineBuilder {
     ///      (`trace.frames[i].hip/knee`) are both present with confidence >= validConfidence:
     ///      `kneeLineY = trace.depthLineY(at: i, configuration:)`, `hipLineY = trace.frames[i].smoothedHipY`;
     ///    - `phase` and `repIndex` copied from the trace.
+    ///    - trimmed frames (`trace.frames[i].isTrimmed`, outside every analysis window; T3): `isTrimmed = true`,
+    ///      no joints, no segments, no lines and `isHole = false` (never analysed, so the full-video view shows
+    ///      "Not analysed", not "No measurement"); `hasDetection`, `phase` and `repIndex` as above.
     /// 4. `timeOffset = session.candidates.originalStartTime`; `viewCaveat` = frontViewSuspected;
     ///    `markers = OverlayMarkerPolicy.markers(for: analysis, spans: trace.repSpans(), timeOffset:)`.
     /// Ambiguous / no subject (`poseFrames` all empty): `.ready` with every frame empty and no markers.
@@ -91,8 +94,10 @@ enum OverlayTimelineBuilder {
         configuration: SquatAnalyzer.Configuration, validConfidence: Double
     ) -> OverlayFrame {
         var out = OverlayFrame(
-            time: f.time, isHole: f.isHole, hasDetection: !raw.isEmpty, phase: f.phase, repIndex: f.repIndex)
-        guard !f.isHole else { return out }
+            time: f.time, isHole: f.isHole && !f.isTrimmed, hasDetection: !raw.isEmpty, isTrimmed: f.isTrimmed,
+            phase: f.phase, repIndex: f.repIndex)
+        // Trimmed: never analysed, so nothing is drawn (raw hip/knee are echoed in the trace but not measured).
+        guard !f.isHole, !f.isTrimmed else { return out }
 
         func passes(_ k: Keypoint?) -> Bool { (k?.confidence ?? -1) >= validConfidence }
 

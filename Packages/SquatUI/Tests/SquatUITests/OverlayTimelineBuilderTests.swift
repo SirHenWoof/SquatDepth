@@ -439,6 +439,81 @@ struct OverlayBuilderMarkerTests {
     }
 }
 
+// MARK: - Trimmed frames (T3)
+
+/// Two sets with a long rest, so the analyser trims the lead-in, the rest and the tail (`FrameTrace.isTrimmed`).
+private func trimmedScene() throws -> (session: AnalysisSession, timeline: OverlayTimeline, ref: (frames: [PoseFrame], analysis: AnalysisResult, trace: AnalysisTrace)) {
+    let r = try build([lifter { $0.depths = [0.4, 0.4]; $0.rest = 10; $0.holdBefore = 5; $0.holdAfter = 5 }], originalStart: 0.5)
+    try #require(r.ref.trace.frames.contains { $0.isTrimmed }, "setup: the trace has trimmed frames")
+    try #require(r.ref.trace.frames.contains { !$0.isTrimmed })
+    return (r.session, r.timeline, r.ref)
+}
+
+@Suite("Overlay builder: trimmed frames (T3)")
+struct OverlayBuilderTrimmedTests {
+    @Test func trimmedFramesAreFlaggedAndEmptyWhileTheRawKeypointsStillCountAsDetection() throws {
+        let (_, t, ref) = try trimmedScene()
+        try #require(t.frames.count == ref.trace.frames.count)
+        var checked = 0
+        for (i, f) in ref.trace.frames.enumerated() where f.isTrimmed {
+            let o = t.frames[i]
+            #expect(o.isTrimmed, "frame \(i)")
+            #expect(o.segments.isEmpty, "frame \(i): no skeleton on a trimmed frame")
+            #expect(o.joints.isEmpty, "frame \(i)")
+            #expect(o.kneeLineY == nil && o.hipLineY == nil, "frame \(i): no lines, even though raw hip and knee pass validConfidence")
+            #expect(!o.isHole, "frame \(i): trimmed is not a hole (the 'No measurement' chip stays for holes)")
+            #expect(o.hasDetection, "frame \(i): hasDetection still reflects the raw keypoints")
+            #expect(o.time == f.time)
+            checked += 1
+        }
+        #expect(checked > 10)
+    }
+
+    @Test func untrimmedFramesAreUnchanged() throws {
+        let (_, t, ref) = try trimmedScene()
+        var drew = 0
+        for (i, f) in ref.trace.frames.enumerated() where !f.isTrimmed {
+            let o = t.frames[i]
+            #expect(!o.isTrimmed, "frame \(i)")
+            let kps = ref.frames[i].keypoints
+            #expect(Set(o.segments.map(key)) == expectedSegmentKeys(kps), "frame \(i)")
+            #expect(Set(o.joints.map(\.joint)) == expectedJoints(kps), "frame \(i)")
+            #expect(o.phase == f.phase)
+            #expect(o.repIndex == f.repIndex)
+            if !o.segments.isEmpty { drew += 1 }
+        }
+        #expect(drew > 100, "the analysed frames still draw the skeleton")
+        #expect(t.frames.contains { $0.kneeLineY != nil && $0.hipLineY != nil }, "and the lines")
+    }
+
+    @Test func trimmingDoesNotChangeMarkersOrTimes() throws {
+        let (session, t, ref) = try trimmedScene()
+        #expect(t.frames.map(\.time) == session.candidates.times)
+        #expect(t.markers.count == 2)
+        #expect(t.timeOffset == 0.5)
+        _ = ref
+    }
+
+    @Test func aClipWithoutTrimmedFramesHasNoTrimmedOverlayFrames() throws {
+        let (_, t, ref) = try build([lifter { $0.stationary = true; $0.holdBefore = 1 }])
+        try #require(!ref.trace.frames.contains { $0.isTrimmed }, "setup: nothing trimmed")
+        #expect(!t.frames.contains { $0.isTrimmed })
+    }
+
+    @Test func ambiguousSubjectFramesAreNotTrimmed() throws {
+        let set = SyntheticScene.candidates([lifter { $0.cx = 0.3 }, lifter { $0.cx = 0.7 }])
+        let session = SyntheticScene.session(set)
+        try #require(session.selection.status == .ambiguous)
+        let t = try ready(OverlayTimelineBuilder.build(session: session))
+        #expect(!t.frames.contains { $0.isTrimmed })
+    }
+
+    @Test func theOverlayFrameDefaultsToNotTrimmed() {
+        #expect(!OverlayFrame(time: 0).isTrimmed)
+        #expect(OverlayFrame(time: 0, isTrimmed: true).isTrimmed)
+    }
+}
+
 // MARK: - Mismatch
 
 @Suite("Overlay builder: mismatch")

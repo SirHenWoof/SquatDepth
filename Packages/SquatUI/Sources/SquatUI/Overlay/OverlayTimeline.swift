@@ -35,6 +35,9 @@ struct OverlayFrame: Sendable, Equatable {
     var isHole: Bool
     /// The chosen subject has a detection (non-empty raw keypoints) on this frame.
     var hasDetection: Bool
+    /// T3: the frame lies outside every analysis window (`FrameTrace.isTrimmed`): never analysed, so the
+    /// builder leaves it empty (no segments, joints or lines) and the full-video view shows "Not analysed".
+    var isTrimmed: Bool
     var phase: FrameTrace.Phase
     /// 0-based rep index (== index into `AnalysisResult.reps`), nil outside reps.
     var repIndex: Int?
@@ -42,7 +45,7 @@ struct OverlayFrame: Sendable, Equatable {
     init(
         time: TimeInterval, segments: [OverlaySegment] = [], joints: [OverlayJoint] = [],
         kneeLineY: Double? = nil, hipLineY: Double? = nil, isHole: Bool = false, hasDetection: Bool = false,
-        phase: FrameTrace.Phase = .standing, repIndex: Int? = nil
+        isTrimmed: Bool = false, phase: FrameTrace.Phase = .standing, repIndex: Int? = nil
     ) {
         self.time = time
         self.segments = segments
@@ -51,6 +54,7 @@ struct OverlayFrame: Sendable, Equatable {
         self.hipLineY = hipLineY
         self.isHole = isHole
         self.hasDetection = hasDetection
+        self.isTrimmed = isTrimmed
         self.phase = phase
         self.repIndex = repIndex
     }
