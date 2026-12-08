@@ -8,8 +8,8 @@ import Foundation
 /// - **Identity.** No segments means no trimming: `isIdentity`, `displayDuration == 0` (the caller passes the
 ///   asset duration through), and every finite input maps to itself. Non-finite inputs return nil
 ///   (`nearestDisplayTime`, which is non-optional, returns 0 for them).
-/// - **Segments** are half-open `[sourceStart, sourceEnd)` in source player time, sorted, never overlapping or
-///   touching, each holding at least one analysed frame (`firstFrame`/`lastFrame`, inclusive). Display starts are
+/// - **Segments** are half-open `[sourceStart, sourceEnd)` in source player time, sorted and never overlapping
+///   (`make` never produces touching segments; `init(segments:frameTimes:)` keeps touching stored ranges), each holding at least one analysed frame (`firstFrame`/`lastFrame`, inclusive). Display starts are
 ///   contiguous from 0: `segments[k].displayStart == segments[k-1].displayEnd`; `displayDuration` is the last
 ///   segment's `displayEnd`.
 /// - **Edges (`make`).** A window keeps the analysed frames it contains (closed range, analysed time). Runs of kept
@@ -105,7 +105,10 @@ public struct PlaybackTimeMap: Equatable, Sendable {
     }
 
     /// Rebuilds a map from stored source ranges (history). `frameTimes` are analysed frames in source player time.
-    /// Ranges that are empty, non-finite or contain no frame are dropped; display starts are recomputed.
+    /// Ranges that are empty, non-finite or contain no frame are dropped. After sorting by start, a range that
+    /// overlaps the previous kept segment has its start clipped up to that segment's end (a touching range is kept
+    /// as is; half-open, the shared point belongs to the later one) and is dropped if nothing, or no frame, is left.
+    /// Display starts are recomputed, so segments never overlap and display starts are contiguous.
     public init(segments ranges: [Range<TimeInterval>], frameTimes: [TimeInterval]) {
         let frames = frameTimes.filter(\.isFinite).sorted()
         let sorted = ranges
@@ -114,10 +117,13 @@ public struct PlaybackTimeMap: Equatable, Sendable {
         var built: [Segment] = []
         var display: TimeInterval = 0
         for range in sorted {
-            let lo = Self.lowerBound(frames, range.lowerBound)
+            // Stored data may overlap: clip the start up to the previous kept segment's end; drop it if nothing is left.
+            let start = max(range.lowerBound, built.last?.sourceEnd ?? -.infinity)
+            guard start < range.upperBound else { continue }
+            let lo = Self.lowerBound(frames, start)
             let hi = Self.lowerBound(frames, range.upperBound)  // first frame >= end: exclusive
             guard lo < hi else { continue }
-            let segment = Segment(sourceStart: range.lowerBound, sourceEnd: range.upperBound, displayStart: display,
+            let segment = Segment(sourceStart: start, sourceEnd: range.upperBound, displayStart: display,
                                   firstFrame: frames[lo], lastFrame: frames[hi - 1])
             built.append(segment)
             display = segment.displayEnd

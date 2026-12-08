@@ -313,4 +313,95 @@ struct PlaybackTimeMapTests {
         #expect(a != b)
         #expect(a == PlaybackTimeMap.make(windows: [t[60]...t[120]], times: t, timeOffset: 0))
     }
+
+    // MARK: follow-ups: hardened init, single-frame fallback, nextDown guard
+
+    static let frames10: [TimeInterval] = (0..<10).map { Double($0) / 10 }  // 0.0, 0.1, ... 0.9
+
+    @Test func overlappingStoredRangesAreClippedToThePreviousEnd() throws {
+        // Unsorted, the second overlaps the first: its start is clipped up to 0.35.
+        let map = PlaybackTimeMap(segments: [0.25..<0.55, 0.05..<0.35], frameTimes: Self.frames10)
+        let (s1, s2) = try Self.two(map)
+        #expect(s1.sourceStart == 0.05 && s1.sourceEnd == 0.35)
+        #expect(s2.sourceStart == 0.35 && s2.sourceEnd == 0.55)
+        #expect(s1.firstFrame == 0.1 && s1.lastFrame == 0.3)
+        #expect(s2.firstFrame == 0.4 && s2.lastFrame == 0.5)  // 0.3 now belongs to segment 1 only
+        #expect(abs(s2.displayStart - s1.duration) < Self.tol)
+        #expect(abs(map.displayDuration - 0.5) < Self.tol)
+    }
+
+    @Test func storedRangeInsideThePreviousOneIsDropped() throws {
+        let map = PlaybackTimeMap(segments: [0.05..<0.55, 0.15..<0.45], frameTimes: Self.frames10)
+        #expect(map.segments.count == 1)
+        let seg = try #require(map.segments.first)
+        #expect(seg.sourceStart == 0.05 && seg.sourceEnd == 0.55)
+    }
+
+    @Test func overlapThatLeavesNoFrameIsDropped() throws {
+        // Clipped to [0.55, 0.58): no frame left.
+        let map = PlaybackTimeMap(segments: [0.05..<0.55, 0.45..<0.58, 0.65..<0.85], frameTimes: Self.frames10)
+        let (s1, s2) = try Self.two(map)
+        #expect(s1.sourceEnd == 0.55)
+        #expect(s2.sourceStart == 0.65 && s2.firstFrame == 0.7 && s2.lastFrame == 0.8)
+        #expect(abs(s2.displayStart - s1.duration) < Self.tol)
+    }
+
+    @Test func touchingStoredRangesStayHalfOpen() throws {
+        let map = PlaybackTimeMap(segments: [0.05..<0.35, 0.35..<0.55], frameTimes: Self.frames10)
+        let (s1, s2) = try Self.two(map)
+        #expect(s1.sourceEnd == s2.sourceStart)
+        #expect(s1.lastFrame == 0.3 && s2.firstFrame == 0.4)
+        // The shared point belongs to the later segment.
+        let atJoin = try #require(map.displayTime(forSource: 0.35))
+        #expect(abs(atJoin - s2.displayStart) < Self.tol)
+        #expect(abs(s2.displayStart - s1.duration) < Self.tol)
+    }
+
+    @Test func storedRangeWithNoFrameIsDropped() throws {
+        let map = PlaybackTimeMap(segments: [0.05..<0.25, 0.31..<0.39, 0.45..<0.65], frameTimes: Self.frames10)
+        let (s1, s2) = try Self.two(map)
+        #expect(s1.sourceStart == 0.05 && s2.sourceStart == 0.45)
+        #expect(abs(s2.displayStart - s1.duration) < Self.tol)
+        #expect(map.displayTime(forSource: 0.35) == nil)
+    }
+
+    @Test func oneFrameClipUsesTheSingleFrameHalfInterval() throws {
+        let map = PlaybackTimeMap.make(windows: [0.0...0.0], times: [0.0], timeOffset: Self.offset)
+        let seg = try #require(map.segments.first)
+        #expect(map.segments.count == 1)
+        #expect(seg.sourceStart == Self.offset)
+        #expect(abs(seg.sourceEnd - (Self.offset + PlaybackTimeMap.singleFrameHalfInterval)) < Self.tol)
+        #expect(abs(PlaybackTimeMap.singleFrameHalfInterval - 1.0 / 60) < Self.tol)
+        #expect(seg.firstFrame == Self.offset && seg.lastFrame == Self.offset)
+        #expect(try #require(map.displayTime(forSource: Self.offset)) == 0)
+        #expect(map.nearestDisplayTime(forSource: 100) == 0)
+        #expect(try #require(map.overlaySourceTime(forDisplay: map.displayDuration)) == Self.offset)
+    }
+
+    @Test func nonZeroFirstAnalysedTimeKeptStartsAtThatFrame() throws {
+        // One frame at analysed 0.2 s: the segment starts at the frame (no mirror below it).
+        let single = PlaybackTimeMap.make(windows: [0.0...1.0], times: [0.2], timeOffset: Self.offset)
+        let seg = try #require(single.segments.first)
+        #expect(abs(seg.sourceStart - (0.2 + Self.offset)) < Self.tol)
+        #expect(abs(seg.sourceEnd - (0.2 + Self.offset + 1.0 / 60)) < Self.tol)
+        // Several frames from analysed 0.2 s, the first kept: start is that frame, not a mirrored half interval.
+        let times = (0..<30).map { 0.2 + Double($0) / 30 }
+        let multi = PlaybackTimeMap.make(windows: [times[0]...times[10]], times: times, timeOffset: Self.offset)
+        let m = try #require(multi.segments.first)
+        #expect(abs(m.sourceStart - (times[0] + Self.offset)) < Self.tol)
+        #expect(abs(m.sourceEnd - ((times[10] + times[11]) / 2 + Self.offset)) < Self.tol)
+    }
+
+    @Test(arguments: [0, 1])
+    func oneUlpBelowAJoinStaysInTheEarlierSegment(which: Int) throws {
+        let t = which == 0 ? Self.times30 : Self.timesVFR
+        let map = Self.twoWindowMap(t)
+        let (s1, s2) = try Self.two(map)
+        let d = s2.displayStart.nextDown
+        let source = try #require(map.sourceTime(forDisplay: d))
+        #expect(source < s1.sourceEnd)
+        #expect(map.displayTime(forSource: source) != nil)
+        let overlay = try #require(map.overlaySourceTime(forDisplay: d))
+        #expect(overlay == s1.lastFrame)
+    }
 }
