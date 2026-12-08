@@ -93,8 +93,9 @@ struct PlaybackTimeMapTests {
         // Source time of a frame maps to its offset from the segment start.
         let d = try #require(map.displayTime(forSource: t[90] + Self.offset))
         #expect(abs(d - (t[90] + Self.offset - seg.sourceStart)) < Self.tol)
-        // The same analysed time WITHOUT the offset is before the segment: not shown.
-        #expect(map.displayTime(forSource: t[90]) == nil)
+        // The window's first analysed time WITHOUT the offset is before the segment: not shown.
+        // (t[90] = 3.0 s would still be inside [2.483, 4.517), so it cannot pin this.)
+        #expect(map.displayTime(forSource: t[60]) == nil)
     }
 
     @Test func windowAtClipStartAndEndExtendsHalfAnIntervalAndClampsToTheClip() throws {
