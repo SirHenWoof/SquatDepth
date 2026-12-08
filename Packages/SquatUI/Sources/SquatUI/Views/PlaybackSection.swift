@@ -11,7 +11,11 @@ import SwiftUI
 ///   (plain video, toggle disabled); `.ready(t)` -> `.video(showsOverlay: playback.isOverlayEnabled)`;
 ///   `.rebuilding` (P9, a person change over a video already showing) -> `.video(showsOverlay: false)`: the video
 ///   stays visible, the controls stay, and seeking is off (`canSeek`) until the new overlay lands.
-/// - `overlayPresentation`: `OverlayFormatter.present(t, topOfKneeOffset:)` in `.ready(t)`, else nil.
+/// - `overlayPresentation`: `OverlayFormatter.present(t, topOfKneeOffset:)` in `.ready(t)` with `t.markers`
+///   replaced by `playback.displayMarkers` (T5: the strip and its VoiceOver labels use DISPLAY times), else nil.
+/// - `stripDuration == playback.duration ?? 0` (display duration). `controls(for:allowsScopeSwitch:)` is the
+///   `PlaybackControls` the section renders: scope, `canShowFullVideo` (false when `!allowsScopeSwitch`, i.e.
+///   history), `canSeek`; its scope button calls `playback.setScope` with the other scope.
 /// - `legend`: `overlayPresentation?.legend` only while the overlay is shown, else nil.
 /// - `viewCaveat`: `overlayPresentation?.viewCaveat` only while the overlay is shown, else nil (front/rear
 ///   view; independent of `topOfKneeOffset`). Shown under the legend as symbol + text, its own accessible
@@ -61,20 +65,33 @@ struct PlaybackSection: View {
     /// P9: `playback.canSeek` (the scrubber is disabled while the overlay rebuilds). Contract: PlaybackRebuildTests.
     var canSeek: Bool { playback.canSeek }
 
+    /// The timeline presented with its markers on the DISPLAY timeline (`playback.displayMarkers`: a trimmed
+    /// clip's markers move left by the cut gaps; a marker outside the saved video is dropped). The frames are
+    /// untouched (they stay in source time; the canvas looks them up through `playback.overlayTime()`).
     var overlayPresentation: OverlayPresentation? {
-        guard let timeline else { return nil }
+        guard var timeline else { return nil }
+        timeline.markers = playback.displayMarkers
         return OverlayFormatter.present(timeline, topOfKneeOffset: topOfKneeOffset)
     }
 
-    /// T5 STUB: the strip's duration (display duration) = `playback.duration ?? 0`.
-    var stripDuration: TimeInterval { -1 }
+    /// The strip's duration: the DISPLAY duration (the trimmed timeline's length in the trimmed scope).
+    var stripDuration: TimeInterval { playback.duration ?? 0 }
 
-    /// T5 STUB: the controls for `playback` (the same view model `ControlsHost` renders).
-    static func controls(for playback: PlaybackModel, allowsScopeSwitch: Bool = true) -> PlaybackControls {
+    /// The controls for `playback` (the same view model `ControlsHost` renders). `allowsScopeSwitch == false`
+    /// (history) never shows the scope button.
+    static func controls(
+        for playback: PlaybackModel, allowsScopeSwitch: Bool = true,
+        onPlayPause: @escaping () -> Void = {}, onSeek: @escaping (TimeInterval) -> Void = { _ in },
+        onStep: @escaping (OverlayTimeline.Direction) -> Void = { _ in }, onToggleOverlay: @escaping () -> Void = {},
+        onToggleScope: @escaping () -> Void = {}, onScrubbingChanged: @escaping (Bool) -> Void = { _ in }
+    ) -> PlaybackControls {
         PlaybackControls(
             isPlaying: playback.isPlaying, currentTime: playback.currentTime, duration: playback.duration ?? 0,
             canStepFrames: playback.canJumpToReps, isOverlayAvailable: playback.canJumpToReps,
-            isOverlayEnabled: playback.isOverlayEnabled, canSeek: playback.canSeek)
+            isOverlayEnabled: playback.isOverlayEnabled, canSeek: playback.canSeek,
+            scope: playback.scope, canShowFullVideo: allowsScopeSwitch && playback.canShowFullVideo,
+            onToggleScope: onToggleScope, onPlayPause: onPlayPause, onSeek: onSeek, onStep: onStep,
+            onToggleOverlay: onToggleOverlay, onScrubbingChanged: onScrubbingChanged)
     }
 
     var legend: String? {
@@ -123,11 +140,11 @@ struct PlaybackSection: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Copy.videoAreaLabel)
                 if let presentation, !presentation.markers.isEmpty {
-                    RepTimelineStrip(markers: presentation.markers, duration: playback.duration ?? 0) { rep in
+                    RepTimelineStrip(markers: presentation.markers, duration: stripDuration) { rep in
                         playback.jump(toRep: rep)
                     }
                 }
-                ControlsHost(playback: playback)
+                ControlsHost(playback: playback, allowsScopeSwitch: allowsScopeSwitch)
                 if let legend {
                     Text(legend)
                         .font(.footnote)
@@ -229,16 +246,16 @@ private struct OverlayLayer: View {
 /// The controls in their own view so the ~10 Hz `currentTime` updates re-render only them.
 private struct ControlsHost: View {
     let playback: PlaybackModel
+    let allowsScopeSwitch: Bool
 
     var body: some View {
-        PlaybackControls(
-            isPlaying: playback.isPlaying, currentTime: playback.currentTime, duration: playback.duration ?? 0,
-            canStepFrames: playback.canJumpToReps, isOverlayAvailable: playback.canJumpToReps,
-            isOverlayEnabled: playback.isOverlayEnabled, canSeek: playback.canSeek,
+        PlaybackSection.controls(
+            for: playback, allowsScopeSwitch: allowsScopeSwitch,
             onPlayPause: { playback.isPlaying ? playback.pause() : playback.play() },
             onSeek: { playback.seek(toPlayerTime: $0) },
             onStep: { playback.step($0) },
             onToggleOverlay: { playback.toggleOverlay() },
+            onToggleScope: { playback.setScope(playback.scope == .trimmed ? .full : .trimmed) },
             onScrubbingChanged: { $0 ? playback.beginScrubbing() : playback.endScrubbing() })
     }
 }
