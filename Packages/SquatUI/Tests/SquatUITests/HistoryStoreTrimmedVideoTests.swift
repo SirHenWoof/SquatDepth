@@ -270,4 +270,102 @@ struct HistoryStoreTrimmedVideoTests {
         #expect(!exists(video(root, entry.id)))
         #expect(stagingIsEmpty(root))
     }
+
+    // MARK: Delete all / delete while an export is suspended
+
+    private func visibleEntries(_ root: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0 != ".staging" }
+    }
+
+    @Test func aDeleteAllDuringTheFirstSaveExportLeavesNothing() async throws {
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.createParentDirectories()
+        exporter.hold()
+        let (store, root, _, source) = try await rig(exporter: exporter)
+        let s = session()
+        let segments = segments
+        let jpeg = jpeg
+        let saving = Task { try await store.save(s, thumbnail: jpeg, video: .trimmed(source, segments: segments)) }
+        await exporter.waitForCalls(1)
+        try await store.deleteAll()
+        exporter.release()
+        _ = await saving.result
+        #expect(try await store.list().isEmpty)
+        #expect(try visibleEntries(root).isEmpty)
+        #expect(stagingIsEmpty(root))
+        #expect(exporter.calls.count == 1)
+    }
+
+    @Test func aDeleteAllDuringARepickExportKeepsTheEntryGone() async throws {
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.createParentDirectories()
+        let (store, root, _, source) = try await rig(exporter: exporter)
+        let entry = try await store.save(session(), thumbnail: jpeg, video: .trimmed(source, segments: segments))
+        exporter.hold()
+        var repicked = session()
+        repicked.choice = .track(7)
+        let other = otherSegments
+        let updating = Task {
+            try await store.updateChoice(id: entry.id, session: repicked, video: .trimmed(source, segments: other))
+        }
+        await exporter.waitForCalls(2)
+        try await store.deleteAll()
+        exporter.release()
+        _ = await updating.result
+        #expect(try await store.list().isEmpty)
+        #expect(try visibleEntries(root).isEmpty)
+        #expect(stagingIsEmpty(root))
+    }
+
+    @Test func aDeleteDuringARepickExportKeepsTheEntryGone() async throws {
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.createParentDirectories()
+        let (store, root, _, source) = try await rig(exporter: exporter)
+        let entry = try await store.save(session(), thumbnail: jpeg, video: .trimmed(source, segments: segments))
+        exporter.hold()
+        var repicked = session()
+        repicked.choice = .track(7)
+        let other = otherSegments
+        let updating = Task {
+            try await store.updateChoice(id: entry.id, session: repicked, video: .trimmed(source, segments: other))
+        }
+        await exporter.waitForCalls(2)
+        try await store.delete(entry.id)
+        exporter.release()
+        let result = await updating.result
+        #expect((try? result.get()) == nil, "the update reports the entry as gone")
+        #expect(try await store.list().isEmpty)
+        #expect(!exists(dir(root, entry.id)))
+        #expect(stagingIsEmpty(root))
+    }
+
+    // MARK: Re-pick with unchanged segments
+
+    @Test func aRepickWithTheSameSegmentsDoesNotReExport() async throws {
+        let (store, root, exporter, source) = try await rig()
+        let entry = try await store.save(session(), thumbnail: jpeg, video: .trimmed(source, segments: segments))
+        exporter.setPayload(Data("second-export".utf8))
+        var repicked = session()
+        repicked.choice = .track(7)
+        let updated = try await store.updateChoice(id: entry.id, session: repicked, video: .trimmed(source, segments: segments))
+        #expect(exporter.calls.count == 1, "no second export for the same segments")
+        #expect(updated.choice == StoredChoice(.track(7)))
+        #expect(updated.hasVideo && updated.trimmedVideo == StoredTrimmedVideo(ranges: segments))
+        #expect(try Data(contentsOf: video(root, entry.id)) == Data("trimmed-video".utf8))
+        #expect(try readEntry(root, entry.id) == updated)
+        #expect(stagingIsEmpty(root))
+    }
+
+    @Test func aRepickWithTheSameSegmentsStillExportsWhenTheFirstExportFailed() async throws {
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.fail()
+        let (store, root, _, source) = try await rig(exporter: exporter)
+        let entry = try await store.save(session(), thumbnail: jpeg, video: .trimmed(source, segments: segments))
+        #expect(!entry.hasVideo)
+        exporter.succeed()
+        let updated = try await store.updateChoice(id: entry.id, session: session(), video: .trimmed(source, segments: segments))
+        #expect(exporter.calls.count == 2)
+        #expect(updated.hasVideo && updated.trimmedVideo == StoredTrimmedVideo(ranges: segments))
+        #expect(exists(video(root, entry.id)))
+    }
 }

@@ -20,6 +20,7 @@ final class FakeTrimmedVideoExporter: TrimmedVideoExporting, @unchecked Sendable
     private var _payload: Data
     private var _failure: (any Error)?
     private var _leavePartial = false
+    private var _createsParents = false
     private var held: OneShot?
     private var _sourceExistedAfterHold: [Bool] = []
     private var callWaiters: [(count: Int, shot: OneShot)] = []
@@ -37,6 +38,9 @@ final class FakeTrimmedVideoExporter: TrimmedVideoExporting, @unchecked Sendable
         lock.withLock { _failure = error; _leavePartial = leavePartialFile }
     }
     func succeed() { lock.withLock { _failure = nil } }
+    /// Later calls recreate the destination's parent directories before writing, like a writer that does not
+    /// care that its staging directory was removed meanwhile (so a store cannot rely on the write failing).
+    func createParentDirectories() { lock.withLock { _createsParents = true } }
     /// Later calls suspend until `release()`.
     func hold() { lock.withLock { held = OneShot() } }
     func release() { lock.withLock { held }?.fire(true) }
@@ -66,9 +70,13 @@ final class FakeTrimmedVideoExporter: TrimmedVideoExporting, @unchecked Sendable
             watchdog.cancel()
         }
         let stillThere = FileManager.default.fileExists(atPath: source.path)
-        let (failure, partial, payload) = lock.withLock { () -> ((any Error)?, Bool, Data) in
+        let (failure, partial, payload, parents) = lock.withLock { () -> ((any Error)?, Bool, Data, Bool) in
             _sourceExistedAfterHold.append(stillThere)
-            return (_failure, _leavePartial, _payload)
+            return (_failure, _leavePartial, _payload, _createsParents)
+        }
+        if parents {
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
         if let failure {
             if partial { try? Data("partial".utf8).write(to: destination) }

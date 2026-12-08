@@ -27,6 +27,12 @@ public actor HistoryStore {
     private let pipelineVersion: Int
     private let now: @Sendable () -> Date
     private let exporter: any TrimmedVideoExporting
+    /// Bumped by `deleteAll`. A save or re-pick that suspended (export) checks it before writing anything into
+    /// the root, so nothing reappears after "Delete all".
+    private var deleteAllGeneration = 0
+
+    /// Thrown internally when a `deleteAll` ran while a save was suspended; the staged directory is removed.
+    struct DeletedDuringSave: Error {}
 
     static let entryFileName = "entry.json"
     static let candidatesFileName = "candidates.sqdc"
@@ -95,6 +101,7 @@ public actor HistoryStore {
     public func save(
         _ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?, id: UUID = UUID()
     ) async throws -> HistoryEntry {
+        let generation = deleteAllGeneration
         let date = now()
         var entry = HistoryEntry(
             id: id, createdAt: date, updatedAt: date, pipelineVersion: pipelineVersion, hasVideo: false,
@@ -121,6 +128,7 @@ public actor HistoryStore {
                 }
             }
             try Self.encode(entry).write(to: staged.appendingPathComponent(Self.entryFileName))
+            guard generation == deleteAllGeneration else { throw DeletedDuringSave() }
             try fileManager.moveItem(at: staged, to: directory(for: id))
         } catch {
             try? fileManager.removeItem(at: staged)
@@ -221,7 +229,18 @@ public actor HistoryStore {
     /// choice is recorded; staging is left clean. `video: nil` leaves the video alone.
     @discardableResult
     public func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) async throws -> HistoryEntry {
+        let generation = deleteAllGeneration
         var entry = try existingEntry(id)
+        var video = video
+        // Same person windows as the saved file (or a full clone again): nothing to re-export.
+        if entry.hasVideo, let requested = video {
+            switch requested {
+            case let .trimmed(_, segments) where !segments.isEmpty:
+                if entry.trimmedVideo == StoredTrimmedVideo(ranges: segments) { video = nil }
+            case .full, .trimmed:
+                if entry.trimmedVideo == nil { video = nil }
+            }
+        }
         entry.choice = StoredChoice(session.choice)
         entry.anchor = Self.anchor(for: session)
         entry.summary = Self.summary(of: session)
@@ -229,10 +248,11 @@ public actor HistoryStore {
         // The re-pick was measured (and its track ids assigned) by the current pipeline.
         entry.pipelineVersion = pipelineVersion
         entry.updatedAt = now()
-        if let video, let swapped = await replaceVideo(of: entry, with: video) {
+        if let video, let swapped = await replaceVideo(of: entry, with: video, generation: generation) {
             return swapped
         }
         // While the export was running the entry may have been deleted; never resurrect it.
+        guard generation == deleteAllGeneration else { throw HistoryStoreError.notFound }
         _ = try existingEntry(id)
         try Self.encode(entry).write(to: directory(for: id).appendingPathComponent(Self.entryFileName), options: .atomic)
         return entry
@@ -241,7 +261,9 @@ public actor HistoryStore {
     /// Stages a copy of the entry directory with the new video and `entry` (its video fields updated), then
     /// exchanges it with the live directory. Returns the written entry, or nil (nothing changed, staging clean)
     /// on any failure.
-    private func replaceVideo(of entry: HistoryEntry, with video: HistoryVideoSource) async -> HistoryEntry? {
+    private func replaceVideo(
+        of entry: HistoryEntry, with video: HistoryVideoSource, generation: Int
+    ) async -> HistoryEntry? {
         let staged = stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? fileManager.removeItem(at: staged) }
         do {
@@ -249,6 +271,7 @@ public actor HistoryStore {
             guard case let .kept(trimmed) = try await stageVideo(
                 video, at: staged.appendingPathComponent(Self.videoFileName))
             else { return nil }
+            guard generation == deleteAllGeneration else { return nil }
             let live = directory(for: entry.id)
             // The entry may have been deleted while the export ran.
             guard fileManager.fileExists(atPath: live.appendingPathComponent(Self.entryFileName).path) else { return nil }
@@ -287,6 +310,7 @@ public actor HistoryStore {
 
     /// Removes every entry (readable or not) and any staging leftovers; the root itself stays.
     public func deleteAll() throws {
+        deleteAllGeneration += 1
         guard fileManager.fileExists(atPath: root.path) else { return }
         for name in try fileManager.contentsOfDirectory(atPath: root.path) {
             try fileManager.removeItem(at: root.appendingPathComponent(name))
