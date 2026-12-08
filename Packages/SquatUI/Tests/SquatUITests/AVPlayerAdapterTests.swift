@@ -388,6 +388,35 @@ struct AVPlayerAdapterTests {
         #expect(await adapter.itemDuration() == nil)
     }
 
+    /// (T2 engineer addition) Seek and play issued while the composition is still building apply to the new
+    /// item: it starts at the last seek's display time and plays; `currentTime()` reports that time meanwhile.
+    @Test func aSeekAndPlayDuringTheBuildAreHonouredByTheCompositionItem() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        let target = CMTime(seconds: 0.25, preferredTimescale: 600)
+        adapter.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        #expect(adapter.currentTime() == target, "the pending start time is reported while building")
+        adapter.play()
+        try #require(await waitForCompositionItem(adapter) != nil)
+        #expect(adapter.player.rate == 1, "a play during the build starts the composition item")
+        #expect(adapter.currentTime().seconds >= 0.25 - 0.02, "started at the pending seek, got \(adapter.currentTime().seconds)")
+        adapter.tearDown()
+    }
+
+    @Test func aPauseDuringTheBuildCancelsAnEarlierPlay() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        adapter.play()
+        adapter.pause()
+        try #require(await waitForCompositionItem(adapter) != nil)
+        #expect(adapter.player.rate == 0)
+        adapter.tearDown()
+    }
+
     // Existing behaviours on the composition item.
 
     @Test func thePeriodicHandlerFiresWhilePlayingAComposition() async throws {

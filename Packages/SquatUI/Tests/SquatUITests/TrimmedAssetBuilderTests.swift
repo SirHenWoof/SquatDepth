@@ -107,13 +107,20 @@ struct TrimmedAssetBuilderTests {
     @Test func aSourceWithANonZeroFirstTimestampKeepsFrameAccuracy() async throws {
         // Player time 0 is the first frame's PTS only when the writer starts at zero; here frames start at 0.5 s
         // in the file. Ranges are in the asset's own timeline (0-based), as AVAsset reports it.
+        // (T2 engineer fix: the writer's session starts at zero, so 0..0.5 s is an EMPTY EDIT with no frame at
+        // all; the original ranges [0.1, 0.3) sampled nothing in the source, the generator returned nil there
+        // and no composition could match. The ranges now lie inside the media: frames 1,2 then 5,6,7.)
         let url = try await ColorClipWriter.solid(colors: S.palette, fps: 10, startTime: 0.5)
         defer { try? FileManager.default.removeItem(at: url) }
         let asset = AVURLAsset(url: url)
-        let composition = try await TrimmedAssetBuilder.build(asset: asset, segments: [0.1..<0.3, 0.5..<0.8])
+        let segments: [Range<TimeInterval>] = [0.6..<0.8, 1.0..<1.3]
+        let composition = try await TrimmedAssetBuilder.build(asset: asset, segments: segments)
         #expect(abs(composition.duration.seconds - 0.5) <= 0.011, "got \(composition.duration.seconds)")
-        let first = await S.paletteFrame(of: composition, at: 0.05)
-        let sourceFirst = await S.paletteFrame(of: asset, at: 0.15)
-        #expect(first == sourceFirst, "composition frame \(String(describing: first)) vs source \(String(describing: sourceFirst))")
+        for (d, expected) in [(0.05, 1), (0.15, 2), (0.25, 5), (0.45, 7)] {
+            let first = await S.paletteFrame(of: composition, at: d)
+            let sourceFirst = await S.paletteFrame(of: asset, at: S.sourceTime(forDisplay: d, segments: segments))
+            #expect(sourceFirst == expected, "setup: source frame at display \(d)")
+            #expect(first == sourceFirst, "display \(d): composition frame \(String(describing: first)) vs source \(String(describing: sourceFirst))")
+        }
     }
 }

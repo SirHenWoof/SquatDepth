@@ -82,6 +82,8 @@ final class NoOpPlayer: PlayerControlling {
 /// `player` to an `AVPlayerLayer` (T12).
 ///
 /// - `load(url:)` replaces the item with `AVPlayerItem(url:)`, paused at time zero.
+/// - `load(url:segments:startingAt:)` (T2) plays a `TrimmedAssetBuilder` composition of the segments, built
+///   asynchronously; every behaviour below applies to the composition item as well (see that method).
 /// - No looping: the player pauses at the item's end and the end handler is called; a later `play()` starts
 ///   again from zero.
 /// - Audio follows the default audio session (no category change), so the silent switch is respected.
@@ -132,6 +134,15 @@ final class AVPlayerAdapter: PlayerControlling {
     private var itemGeneration = 0
     /// The current item failed: it can never play, so "playing" reports for it are suppressed.
     private var currentItemFailed = false
+    /// Bumped by every `load(url:)`, `load(url:segments:startingAt:)` and `tearDown()`: a trimmed composition
+    /// build that finishes under an older value is discarded (T2).
+    private var loadGeneration = 0
+    /// The in-flight trimmed composition build, if any (cancelled when superseded; the generation check is
+    /// what guarantees a stale result is dropped).
+    private var buildTask: Task<Void, Never>?
+    /// While a trimmed build is pending: the display time the new item starts at and whether it should play
+    /// (set by `seek` / `play` / `pause` during the build). nil when no build is pending.
+    private var pending: (time: CMTime, play: Bool)?
 
     init() {
         player = AVPlayer()
@@ -139,20 +150,85 @@ final class AVPlayerAdapter: PlayerControlling {
     }
 
     func load(url: URL) {
+        loadGeneration += 1
+        install(AVPlayerItem(url: url), startingAt: .zero)
+    }
+
+    /// Trimmed load (T2). Empty `segments`: `load(url:)` plus a zero-tolerance seek to `time`. Otherwise the
+    /// player is paused at once, the current item's end / failure observations are released (so nothing the
+    /// old item does is reported any more) and the composition is built asynchronously on the main actor.
+    /// When the build finishes and no later `load` / `tearDown` has happened (generation token), the
+    /// composition item replaces the current item exactly like `load(url:)` (end, status, periodic and
+    /// `timeControlStatus` observers) and is seeked to the DISPLAY time `time` with zero tolerance; it stays
+    /// paused. A stale build is discarded. A build that fails (unreadable source, no video track) releases the
+    /// item and is reported like an item failure: "not playing", then the item failure handler.
+    ///
+    /// While the build runs the previous item stays on screen (paused, no flash to black) but is no longer
+    /// controlled: `seek(to:)` replaces the pending start time (last wins; applied with zero tolerance, which
+    /// is all `PlaybackModel` uses), `play()` / `pause()` set whether the
+    /// new item starts playing, and `currentTime()` returns the pending start time (a DISPLAY time). So a
+    /// caller can load, seek and play at once and the composition item honours all three.
+    func load(url: URL, segments: [Range<TimeInterval>], startingAt time: CMTime) {
+        guard !segments.isEmpty else {
+            load(url: url)
+            seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+            return
+        }
+        loadGeneration += 1
+        let generation = loadGeneration
         player.pause()
         endObservation = nil
         reachedEnd = false
         releaseItemStatusObservation()
-        let item = AVPlayerItem(url: url)
+        buildTask?.cancel()
+        pending = (time.isNumeric ? time : .zero, false)
+        buildTask = Task { @MainActor [weak self] in
+            let composition: AVMutableComposition
+            do {
+                composition = try await TrimmedAssetBuilder.build(asset: AVURLAsset(url: url), segments: segments)
+            } catch {
+                guard let self, generation == self.loadGeneration, !Task.isCancelled else { return }
+                self.buildDidFail()
+                return
+            }
+            guard let self, generation == self.loadGeneration, !Task.isCancelled else { return }
+            let start = self.pending ?? (time, false)
+            self.install(AVPlayerItem(asset: composition), startingAt: start.time)
+            if start.play { self.player.play() }
+        }
+    }
+
+    /// Replaces the current item with `item`, paused at `time` (zero tolerance), and (re)installs every
+    /// observer for it. Shared by the plain and the trimmed load.
+    private func install(_ item: AVPlayerItem, startingAt time: CMTime) {
+        buildTask?.cancel()
+        buildTask = nil
+        pending = nil
+        player.pause()
+        endObservation = nil
+        reachedEnd = false
+        releaseItemStatusObservation()
         player.replaceCurrentItem(with: item)
         observeEnd(of: item)
         observeStatus(of: item)
-        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: time.isNumeric ? time : .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         if timeObserver == nil { installPeriodicObserver() }
         if statusObservation == nil { installStatusObservation() }
     }
 
+    /// The trimmed build failed for the current load: no item can play, so report it like an item failure.
+    private func buildDidFail() {
+        buildTask = nil
+        pending = nil
+        if player.currentItem != nil { player.replaceCurrentItem(with: nil) }
+        itemDidFail(generation: itemGeneration)
+    }
+
     func tearDown() {
+        loadGeneration += 1  // an unfinished trimmed build is dropped
+        buildTask?.cancel()
+        buildTask = nil
+        pending = nil
         player.pause()
         endObservation = nil
         reachedEnd = false
@@ -165,6 +241,7 @@ final class AVPlayerAdapter: PlayerControlling {
     }
 
     func play() {
+        if pending != nil { pending?.play = true; return }
         guard player.currentItem != nil else { return }
         if reachedEnd {
             reachedEnd = false
@@ -174,17 +251,23 @@ final class AVPlayerAdapter: PlayerControlling {
     }
 
     func pause() {
+        if pending != nil { pending?.play = false }
         player.pause()
     }
 
     func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
+        if pending != nil {
+            if time.isNumeric { pending?.time = time }
+            return
+        }
         guard player.currentItem != nil else { return }
         reachedEnd = false
         player.seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter)
     }
 
     func currentTime() -> CMTime {
-        player.currentTime()
+        if let pending { return pending.time }
+        return player.currentTime()
     }
 
     /// Test seam: true while a periodic time observer is installed on `player`.
