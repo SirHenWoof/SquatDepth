@@ -30,4 +30,8 @@ public struct AnalysisSession: Sendable, Equatable {
         self.report = report
         self.analyzerConfiguration = analyzerConfiguration
     }
+
+    /// T3 STUB: the display<->source map of the analysed part (`PlaybackTimeMap.make` over
+    /// `report.diagnostics.analysisWindows`, `candidates.times`, `candidates.originalStartTime`).
+    var playbackTimeMap: PlaybackTimeMap { .identity }
 }

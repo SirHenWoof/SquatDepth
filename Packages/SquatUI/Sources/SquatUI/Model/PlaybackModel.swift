@@ -199,6 +199,29 @@ final class PlaybackModel {
         if case .ready = state { true } else { false }
     }
 
+    // MARK: Trimmed playback (T3) - STUBS, the engineer implements (see Tests/SquatUITests/PlaybackTrim*Tests)
+
+    enum Scope: Sendable, Equatable { case trimmed, full }
+
+    /// Which video is showing: the analysed part only (default on every load) or the whole clip.
+    private(set) var scope: Scope = .trimmed
+
+    /// True when the clip was trimmed (the map is not the identity) and the scope can be switched: never for a
+    /// saved (history) video.
+    var canShowFullVideo: Bool { false }
+
+    /// Switches the scope, keeping the playhead moment and the play state (reloads the player item).
+    func setScope(_ scope: Scope) {}
+
+    /// The markers on the DISPLAY timeline; markers outside every segment are dropped.
+    var displayMarkers: [RepMarker] { timeline?.markers ?? [] }
+
+    /// Whether `jump(toRep:)` has anywhere to go: the rep's marker survives the map.
+    func canJump(toRep repNumber: Int) -> Bool { timeline?.markers.contains { $0.repNumber == repNumber } ?? false }
+
+    /// History: plays a saved (already trimmed) file; `savedSegments` are the source-time ranges it holds.
+    func load(session: AnalysisSession, savedSegments: [Range<TimeInterval>]?) { load(session: session) }
+
     // MARK: Loading
 
     func load(session: AnalysisSession) {
