@@ -417,6 +417,47 @@ struct AVPlayerAdapterTests {
         adapter.tearDown()
     }
 
+    /// (Review fix) `itemDuration()` called straight after a trimmed load, with no wait, waits for the build
+    /// and answers for the composition (not the previous item, not nil).
+    @Test func itemDurationStraightAfterATrimmedLoadIsTheCompositions() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url)  // a previous 1 s item, so a stale answer would be visible
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        let duration = try #require(await adapter.itemDuration())
+        #expect(abs(duration - 0.5) <= 0.001, "got \(duration), the composition is 0.5 s")
+        adapter.tearDown()
+    }
+
+    @Test func itemDurationOfASupersededTrimmedLoadIsNil() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        async let duration = adapter.itemDuration()
+        adapter.tearDown()
+        #expect(await duration == nil)
+    }
+
+    /// (Review fix) Every segment clamped away gives a zero-duration composition: reported like an item failure
+    /// ("not playing", then the failure handler) and no item is left.
+    @Test func aZeroDurationCompositionIsReportedAsAnItemFailure() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let log = StateLog()
+        adapter.setPlaybackStateHandler { log.states.append($0) }
+        let failed = OneShot()
+        adapter.setItemFailureHandler { failed.fire(true) }
+        adapter.load(url: url, segments: [5.0..<6.0, 9.0..<10.0], startingAt: .zero)
+        await awaitShot(failed, "the item failure handler for a zero-duration composition", timeout: .seconds(5))
+        #expect(log.states.last == false, "reports were \(log.states)")
+        #expect(adapter.player.currentItem == nil)
+        #expect(await adapter.itemDuration() == nil)
+        adapter.tearDown()
+    }
+
     // Existing behaviours on the composition item.
 
     @Test func thePeriodicHandlerFiresWhilePlayingAComposition() async throws {

@@ -109,6 +109,100 @@ struct TrimmedVideoExporterTests {
         #expect(!FileManager.default.fileExists(atPath: out.path))
     }
 
+    /// (Review fix) An existing destination throws `.exportFailed` and its bytes are left untouched.
+    @Test func anExistingDestinationThrowsAndIsLeftUntouched() async throws {
+        let source = try await S.paletteClip()
+        let dir = try Fixtures.tempDirectory()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("out.mov")
+        let original = Data("not a movie, keep me".utf8)
+        try original.write(to: out)
+        await #expect(throws: TrimmedVideoError.exportFailed) {
+            try await LiveTrimmedVideoExporter().export(source: source, segments: Self.segments, to: out)
+        }
+        #expect(try Data(contentsOf: out) == original)
+    }
+
+    /// (Review fix) Segments that all clamp to nothing throw `.noSegments` and nothing is written.
+    @Test func segmentsThatAllClampToNothingThrowNoSegments() async throws {
+        let source = try await S.paletteClip()  // 0.8 s
+        let dir = try Fixtures.tempDirectory()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("out.mov")
+        let validated = Flag()
+        let exporter = LiveTrimmedVideoExporter { _, _, _ in validated.set() }
+        await #expect(throws: TrimmedVideoError.noSegments) {
+            try await exporter.export(source: source, segments: [5.0..<6.0, 9.0..<10.0], to: out)
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        #expect(!validated.isSet, "no export ran")
+    }
+
+    /// (Review fix) A validation failure after a successful export removes the output; the validator's error
+    /// is rethrown.
+    @Test func aValidationFailureAfterExportRemovesTheOutput() async throws {
+        let source = try await S.paletteClip()
+        let dir = try Fixtures.tempDirectory()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("out.mov")
+        let sawFile = Flag()
+        let exporter = LiveTrimmedVideoExporter { output, _, _ in
+            if FileManager.default.fileExists(atPath: output.path) { sawFile.set() }
+            throw TrimmedVideoError.durationMismatch
+        }
+        await #expect(throws: TrimmedVideoError.durationMismatch) {
+            try await exporter.export(source: source, segments: Self.segments, to: out)
+        }
+        #expect(sawFile.isSet, "setup: the export wrote the file before validation")
+        #expect(!FileManager.default.fileExists(atPath: out.path), "a failed validation must remove the output")
+    }
+
+    /// (Review fix) Cancelling the exporting task throws `CancellationError` and leaves nothing at the
+    /// destination. The validator seam parks the export after the file is written, so the cancel always lands
+    /// mid-export (deterministic), at the point where a partial file exists.
+    @Test func cancellingTheExportThrowsCancellationAndLeavesNothing() async throws {
+        let source = try await S.paletteClip()
+        let dir = try Fixtures.tempDirectory()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("out.mov")
+        let parked = OneShot()
+        let exporter = LiveTrimmedVideoExporter { _, _, _ in
+            parked.fire(true)
+            try await Task.sleep(for: .seconds(60))  // throws CancellationError when the task is cancelled
+        }
+        let task = Task { try await exporter.export(source: source, segments: Self.segments, to: out) }
+        try #require(await awaitShot(parked, "the export reaching validation", timeout: .seconds(10)))
+        #expect(FileManager.default.fileExists(atPath: out.path), "setup: the file exists before the cancel")
+        task.cancel()
+        let result = await task.result
+        switch result {
+        case .success: Issue.record("a cancelled export must throw")
+        case .failure(let error): #expect(error is CancellationError, "got \(error)")
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+    }
+
+    /// (Review fix) A task cancelled before the export starts throws `CancellationError`, writes nothing.
+    @Test func anAlreadyCancelledExportThrowsCancellationAndWritesNothing() async throws {
+        let source = try await S.paletteClip()
+        let dir = try Fixtures.tempDirectory()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("out.mov")
+        let start = OneShot()
+        let task = Task {
+            _ = await start.wait()
+            try await LiveTrimmedVideoExporter().export(source: source, segments: Self.segments, to: out)
+        }
+        task.cancel()
+        start.fire(true)
+        let result = await task.result
+        switch result {
+        case .success: Issue.record("a cancelled export must throw")
+        case .failure(let error): #expect(error is CancellationError, "got \(error)")
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+    }
+
     // MARK: Validation
 
     @Test func aMatchingOutputValidates() async throws {
@@ -164,7 +258,14 @@ struct TrimmedVideoExporterTests {
 
     static let spikeURL: URL? = {
         let env = ProcessInfo.processInfo.environment["SQUAT_IMG7327"]
-        let candidates = [env, NSString(string: "~/Downloads/IMG_7327.MOV").expandingTildeInPath].compactMap { $0 }
+        // This checkout's Fixtures/videos (from #filePath), the main checkout's (worktrees have none), Downloads.
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let dirs = [repo.appendingPathComponent("Fixtures/videos").path,
+                    "Fixtures/videos",
+                    NSString(string: "~/Downloads").expandingTildeInPath]
+        let files = dirs.flatMap { ["\($0)/IMG_7327.MOV", "\($0)/IMG_7327.mov"] }
+        let candidates = [env].compactMap { $0 } + files
         return candidates.map { URL(fileURLWithPath: $0) }.first { FileManager.default.fileExists(atPath: $0.path) }
     }()
 
@@ -173,14 +274,21 @@ struct TrimmedVideoExporterTests {
     ///
     /// Threshold: a passthrough export copies the compressed samples, so a decoded output frame must equal the
     /// decoded source frame up to decoder determinism, i.e. a mean absolute difference near 0 on the 0-255
-    /// scale. The assertion is `< 2.0` (room for scaling / colour-conversion rounding, far below the
-    /// difference between adjacent frames of a moving person, which is several units), AND the matching
-    /// source frame must be at least as close as the frames either side of it (no one-frame offset).
+    /// scale (measured: exactly 0.0). The assertion is `< 0.5`, AND the matching source frame must be at least
+    /// as close as the frames either side of it (no one-frame offset), AND at least one neighbour must differ
+    /// from the matching source frame by more than 1.0, so that comparison cannot pass vacuously on a still
+    /// scene.
+    ///
+    /// Boundaries (review fix): the first draft's 20-25 s and 98.03 s edges are a near-still scene (adjacent
+    /// 320 px frames differ by 0.36-0.72), so they could not show an off-by-one. Chosen instead, scanned for
+    /// motion on this clip: [3.5, 9.0) (neighbours ~5 and ~3 apart; 3.5 s is not a sync sample, the previous
+    /// one is 2.805 s) and [79.69, 95.5) (the real squat window's start, 12 frames after the 79.49 s sync,
+    /// neighbours ~1.2-1.3 apart; end moved from 98.03 s to 95.5 s, neighbours ~1.9 apart).
     @Test(.enabled(if: spikeURL != nil, "IMG_7327 not found (set SQUAT_IMG7327 or put it in ~/Downloads)"),
           .timeLimit(.minutes(10)))
     func img7327SpikeIsFrameAccurateAtEverySegmentBoundary() async throws {
         let source = try #require(Self.spikeURL)
-        let segments: [Range<TimeInterval>] = [20.0..<25.0, 79.69..<98.03]
+        let segments: [Range<TimeInterval>] = [3.5..<9.0, 79.69..<95.5]
         let total = S.sum(segments)
         let dir = try Fixtures.tempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -214,7 +322,9 @@ struct TrimmedVideoExporterTests {
                 let before = try #require(await Self.pixels(of: sourceAsset, at: p.src - step))
                 let after = try #require(await Self.pixels(of: sourceAsset, at: p.src + step))
                 let d = Self.meanAbsoluteDifference(dst, match)
-                #expect(d < 2.0, "\(p.label) frame of \(segment): mean abs diff \(d)")
+                #expect(d < 0.5, "\(p.label) frame of \(segment): mean abs diff \(d)")
+                let motion = max(Self.meanAbsoluteDifference(match, before), Self.meanAbsoluteDifference(match, after))
+                #expect(motion > 1.0, "\(p.label) frame of \(segment): neighbours only \(motion) apart, the off-by-one check would be vacuous")
                 #expect(d <= Self.meanAbsoluteDifference(dst, before) && d <= Self.meanAbsoluteDifference(dst, after),
                         "\(p.label) frame of \(segment): a neighbouring source frame matches better (off by one frame)")
             }

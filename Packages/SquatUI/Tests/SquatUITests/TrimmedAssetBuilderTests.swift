@@ -123,4 +123,32 @@ struct TrimmedAssetBuilderTests {
             #expect(first == sourceFirst, "display \(d): composition frame \(String(describing: first)) vs source \(String(describing: sourceFirst))")
         }
     }
+
+    /// (Review fix) A range straddling the empty edit of a clip whose first frame is at 0.5 s: [0.3, 0.8) is
+    /// 0.2 s of empty edit, then source frames 0, 1, 2. The empty part stays empty (no media pulled in from
+    /// outside the range) and the media lands at its display offset. Frame 0 is RED here (palette shifted by
+    /// one) so it cannot be confused with the black of an empty composition.
+    @Test func aRangeStraddlingAnEmptyEditKeepsTheEmptyPartEmpty() async throws {
+        let colors = Array(S.palette.dropFirst()) + [S.palette[0]]  // frame i has palette index i + 1 (i < 7)
+        let url = try await ColorClipWriter.solid(colors: colors, fps: 10, startTime: 0.5)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        let composition = try await TrimmedAssetBuilder.build(asset: asset, segments: [0.3..<0.8])
+        #expect(abs(composition.duration.seconds - 0.5) <= 0.001, "got \(composition.duration.seconds)")
+
+        let track = try #require(try await composition.loadTracks(withMediaType: .video).first)
+        let edits = try await track.load(.segments)
+        let first = try #require(edits.first)
+        #expect(first.isEmpty, "display 0-0.2 must be an empty edit")
+        #expect(abs(first.timeMapping.target.duration.seconds - 0.2) <= 0.001)
+
+        for d in [0.05, 0.15] {
+            let got = await S.paletteFrame(of: composition, at: d)
+            #expect(got == nil || got == 0, "display \(d) is the empty edit: no frame or black, got \(String(describing: got))")
+        }
+        for (d, expected) in [(0.25, 1), (0.35, 2), (0.45, 3)] {  // source frames 0, 1, 2
+            let got = await S.paletteFrame(of: composition, at: d)
+            #expect(got == expected, "display \(d): expected palette \(expected), got \(String(describing: got))")
+        }
+    }
 }

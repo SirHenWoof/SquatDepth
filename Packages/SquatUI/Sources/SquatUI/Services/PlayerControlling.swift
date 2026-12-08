@@ -160,8 +160,9 @@ final class AVPlayerAdapter: PlayerControlling {
     /// When the build finishes and no later `load` / `tearDown` has happened (generation token), the
     /// composition item replaces the current item exactly like `load(url:)` (end, status, periodic and
     /// `timeControlStatus` observers) and is seeked to the DISPLAY time `time` with zero tolerance; it stays
-    /// paused. A stale build is discarded. A build that fails (unreadable source, no video track) releases the
-    /// item and is reported like an item failure: "not playing", then the item failure handler.
+    /// paused. A stale build is discarded. A build that fails (unreadable source, no video track) or yields a
+    /// zero-duration composition (every segment clamped away) releases the item and is reported like an item
+    /// failure: "not playing", then the item failure handler.
     ///
     /// While the build runs the previous item stays on screen (paused, no flash to black) but is no longer
     /// controlled: `seek(to:)` replaces the pending start time (last wins; applied with zero tolerance, which
@@ -192,6 +193,11 @@ final class AVPlayerAdapter: PlayerControlling {
                 return
             }
             guard let self, generation == self.loadGeneration, !Task.isCancelled else { return }
+            // Every segment clamped away (e.g. all past the end): nothing can play, same as a failed build.
+            guard composition.duration.isNumeric, composition.duration > .zero else {
+                self.buildDidFail()
+                return
+            }
             let start = self.pending ?? (time, false)
             self.install(AVPlayerItem(asset: composition), startingAt: start.time)
             if start.play { self.player.play() }
@@ -368,7 +374,14 @@ final class AVPlayerAdapter: PlayerControlling {
         itemFailureHandler?()
     }
 
+    /// While a trimmed build is pending this waits for it, then answers for the item it installed: nil when
+    /// the build failed, produced nothing, or a later `load` / `tearDown` superseded it.
     func itemDuration() async -> TimeInterval? {
+        if let buildTask {
+            let generation = loadGeneration
+            await buildTask.value
+            guard generation == loadGeneration else { return nil }
+        }
         guard let asset = player.currentItem?.asset,
               let duration = try? await asset.load(.duration), duration.isNumeric
         else { return nil }

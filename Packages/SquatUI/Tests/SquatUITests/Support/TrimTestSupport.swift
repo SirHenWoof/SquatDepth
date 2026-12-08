@@ -67,3 +67,11 @@ enum TrimTestSupport {
         try Fixtures.tempDirectory().appendingPathComponent("out-\(UUID().uuidString).mov")
     }
 }
+
+/// A thread-safe boolean set once from any isolation (exporter validator seams in the T2 tests).
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}

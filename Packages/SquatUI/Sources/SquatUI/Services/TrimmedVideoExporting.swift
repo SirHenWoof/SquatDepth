@@ -17,11 +17,20 @@ protocol TrimmedVideoExporting: Sendable {
 /// - An unreadable / non-movie source throws `.unreadableSource` (or `.noVideoTrack`).
 /// - An `AVAssetExportSession` failure (e.g. an unwritable destination) throws `.exportFailed`; task
 ///   cancellation rethrows `CancellationError`.
-/// - On every failure after the destination check, whatever the session wrote at `destination` is removed.
+/// - On every failure after the destination check (including cancellation and a failed validation), whatever
+///   the session wrote at `destination` is removed.
 /// - No re-encode: the compressed samples are copied. The output keeps the source codec (HEVC/H.264), colour
 ///   metadata and the video track's `preferredTransform`.
 struct LiveTrimmedVideoExporter: TrimmedVideoExporting {
-    init() {}
+    typealias Validate = @Sendable (_ output: URL, _ source: URL, _ segments: [Range<TimeInterval>]) async throws -> Void
+
+    /// Runs after the export; `TrimmedVideoValidator.validate` in the app. A test seam: its error is rethrown
+    /// as is (after the output is removed).
+    private let validate: Validate
+
+    init(validate: @escaping Validate = { try await TrimmedVideoValidator.validate(output: $0, source: $1, segments: $2) }) {
+        self.validate = validate
+    }
 
     func export(source: URL, segments: [Range<TimeInterval>], to destination: URL) async throws {
         guard !segments.isEmpty else { throw TrimmedVideoError.noSegments }
@@ -46,7 +55,9 @@ struct LiveTrimmedVideoExporter: TrimmedVideoExporting {
         }
         let clamped = TrimmedAssetBuilder.clampedRanges(segments, duration: duration)
         guard !clamped.isEmpty else { throw TrimmedVideoError.noSegments }
+        try Task.checkCancellation()
         let composition = try await TrimmedAssetBuilder.build(asset: asset, segments: segments)
+        try Task.checkCancellation()
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw TrimmedVideoError.exportFailed
         }
@@ -60,7 +71,7 @@ struct LiveTrimmedVideoExporter: TrimmedVideoExporting {
         }
         try Task.checkCancellation()
         let held = clamped.map { $0.start.seconds..<$0.end.seconds }
-        try await TrimmedVideoValidator.validate(output: destination, source: source, segments: held)
+        try await validate(destination, source, held)
     }
 }
 
