@@ -71,6 +71,11 @@ public struct SquatAnalyzer: Sendable {
         /// frame-rate independent (60 fps needs 6 frames). Default 0.1.
         public var minDepthHoldSeconds: TimeInterval = 0.1
 
+        /// STUB (trim-to-squats): analyse only a window around each set of reps. Default true.
+        public var trimToSquats: Bool = true
+        /// STUB (trim-to-squats): seconds of standing kept before and after each set's reps. Default 5.
+        public var trimPadding: TimeInterval = 5
+
         public init() {}
     }
 
@@ -95,8 +100,10 @@ public struct SquatAnalyzer: Sendable {
 
     /// Single implementation behind `analyze` and `analyzeWithTrace`, so the trace can never
     /// change a result. Trace work is skipped entirely unless `recordTrace` is set.
-    func analyzeCore(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double, recordTrace: Bool)
+    func analyzeCore(frames inputFrames: [PoseFrame], imageAspectRatio aspect: Double, recordTrace: Bool,
+                     slice: SliceAnalysis? = nil)
         -> (result: AnalysisResult, trace: AnalysisTrace?) {
+        _ = slice  // STUB: the engineer routes every pass-1 and pass-2 slice analysis through this seam.
         let c = configuration
         let insufficientResult = AnalysisResult(reps: [], warnings: [.insufficientData], sideUsed: nil)
         // Bail-out result; its trace still has one (standing, empty) entry per sorted frame.
@@ -332,5 +339,34 @@ public struct SquatAnalyzer: Sendable {
         }
         let suspected = measurable >= c.minFrames && Double(front) / Double(measurable) > c.frontViewFrameFraction
         return (suspected, measurable > 0 ? Double(front) / Double(measurable) : nil, Geometry.median(ratios))
+    }
+}
+
+// MARK: - STUB seam for the trim-to-squats tests (replace with the real implementation)
+
+/// One kept rep of a slice analysis, with which side(s) of the slice it was cut off at.
+struct SliceSegment: Equatable {
+    var startTime: TimeInterval
+    var endTime: TimeInterval
+    var truncatedAtStart: Bool
+    var truncatedAtEnd: Bool
+}
+
+/// What analysing one slice (the whole clip in pass 1, a cluster window in pass 2) returns.
+struct SliceOutcome {
+    var result: AnalysisResult
+    var trace: AnalysisTrace?
+    var segments: [SliceSegment]
+}
+
+/// Test seam: when passed to `analyzeCore`, EVERY slice analysis (pass 1, each cluster, each widened re-run)
+/// goes through this closure instead of calling `analyzeSlice` directly.
+typealias SliceAnalysis = (_ frames: [PoseFrame], _ aspect: Double, _ recordTrace: Bool) -> SliceOutcome
+
+extension SquatAnalyzer {
+    /// STUB: runs today's whole-slice analysis. Real version must report the kept segments.
+    func analyzeSlice(frames: [PoseFrame], aspect: Double, recordTrace: Bool) -> SliceOutcome {
+        let r = analyzeCore(frames: frames, imageAspectRatio: aspect, recordTrace: recordTrace)
+        return SliceOutcome(result: r.result, trace: r.trace, segments: [])
     }
 }

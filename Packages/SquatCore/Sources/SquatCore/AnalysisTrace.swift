@@ -16,6 +16,8 @@ public struct AnalysisTrace: Sendable, Equatable {
     public var frontViewOverFraction: Double? = nil
     /// Median per-frame separation in thigh lengths (compare with `frontViewRatio`); nil if none measurable.
     public var frontViewMedianRatio: Double? = nil
+    /// STUB (trim-to-squats): the analysed windows, one per set; empty means the whole clip (nothing trimmed).
+    public var analysisWindows: [ClosedRange<TimeInterval>] = []
 
     public init(sideUsed: Side?, thighLength: Double, baselineY: Double, minExcursion: Double, frames: [FrameTrace]) {
         self.sideUsed = sideUsed
@@ -191,11 +193,14 @@ public struct FrameTrace: Sendable, Equatable {
     public var isHole: Bool
     public var phase: Phase
     public var repIndex: Int?
+    /// STUB (trim-to-squats): the frame lies outside every analysis window and was not analysed.
+    public var isTrimmed: Bool
 
     public init(
         time: TimeInterval, hip: Keypoint? = nil, knee: Keypoint? = nil, ankle: Keypoint? = nil,
         smoothedHipY: Double? = nil, smoothedKneeY: Double? = nil, smoothedAnkleY: Double? = nil,
-        depthD: Double? = nil, isHole: Bool = false, phase: Phase = .standing, repIndex: Int? = nil
+        depthD: Double? = nil, isHole: Bool = false, phase: Phase = .standing, repIndex: Int? = nil,
+        isTrimmed: Bool = false
     ) {
         self.time = time
         self.hip = hip
@@ -208,6 +213,7 @@ public struct FrameTrace: Sendable, Equatable {
         self.isHole = isHole
         self.phase = phase
         self.repIndex = repIndex
+        self.isTrimmed = isTrimmed
     }
 }
 
