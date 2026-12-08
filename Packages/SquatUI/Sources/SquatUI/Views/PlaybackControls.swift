@@ -23,7 +23,8 @@ import SwiftUI
 ///   person change) the scrubber and play/pause stay visible but disabled (the model ignores them meanwhile).
 /// - T5 scope button (TrimmedPlaybackViewTests): `.scopeToggle` is in `visibleControls` iff `showsScopeButton`
 ///   (== `canShowFullVideo`, false in history), after the overlay toggle (`rowOrder`; also in the accessibility
-///   VStack). Enabled iff `canSeek`. Label "Show full video" (trimmed) / "Show analysed part" (full), a hint per
+///   VStack). At the compact sizes it has its own full-width line below the transport row
+///   (`compactButtonLines`); untrimmed clips keep today's single row. Enabled iff `canSeek`. Label "Show full video" (trimmed) / "Show analysed part" (full), a hint per
 ///   scope, a value naming the current scope; a tap calls `onToggleScope` and posts
 ///   `scopeAnnouncement(switchingTo:)`. Hit target `minimumTargetSize` (44 pt); vertical layout iff
 ///   `usesVerticalLayout(dynamicTypeSize)` (accessibility sizes). Times are DISPLAY times (the trimmed timeline).
@@ -132,7 +133,7 @@ struct PlaybackControls: View {
         }
     }
     private var otherScope: PlaybackModel.Scope { scope == .trimmed ? .full : .trimmed }
-    /// The controls of the (non-accessibility-size) playback row, in order; the scope button after the overlay toggle.
+    /// The buttons of the controls area in reading order; the scope button after the overlay toggle.
     var rowOrder: [Control] {
         var row: [Control] = []
         if visibleControls.contains(.previousFrame) { row.append(.previousFrame) }
@@ -141,6 +142,13 @@ struct PlaybackControls: View {
         row.append(.overlayToggle)
         if visibleControls.contains(.scopeToggle) { row.append(.scopeToggle) }
         return row
+    }
+    /// The button lines below the scrubber at the compact (non-accessibility) sizes. The transport row
+    /// (prev / play / next, spacer, overlay toggle) is today's single row; the scope button, when shown, gets
+    /// its own full-width line below it, because the row plus the button does not fit a 288-361 pt wide phone.
+    var compactButtonLines: [[Control]] {
+        let transport = rowOrder.filter { $0 != .scopeToggle }
+        return showsScopeButton ? [transport, [.scopeToggle]] : [transport]
     }
     /// P9: `canSeek` and a usable duration. Contract: PlaybackRebuildTests.
     var isScrubberEnabled: Bool { canSeek && scrubberUpperBound > 0 }
@@ -190,9 +198,12 @@ struct PlaybackControls: View {
                     if visibleControls.contains(.nextFrame) { nextFrameButton }
                     Spacer(minLength: 12)
                     overlayToggle.fixedSize()
-                    if visibleControls.contains(.scopeToggle) { scopeButton.fixedSize() }
                 }
                 .labelStyle(.iconOnly)
+                // Own full-width line (`compactButtonLines`): never pushed off a narrow screen.
+                if compactButtonLines.contains([.scopeToggle]) {
+                    scopeButton.frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }
@@ -206,6 +217,8 @@ struct PlaybackControls: View {
         } label: {
             Text(scopeButtonLabel)
                 .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: Self.minimumTargetSize)
                 .contentShape(Rectangle())
         }

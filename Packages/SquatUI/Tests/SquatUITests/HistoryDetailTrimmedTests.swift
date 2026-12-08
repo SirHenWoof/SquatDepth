@@ -236,7 +236,7 @@ struct HistoryDetailViewTrimmedTests {
             analysis: AnalysisResult(reps: [Fixtures.rep()], warnings: [], sideUsed: .left), selection: Fixtures.selection(.chosen))
         #expect(ResultsView(presentation: p, onChooseAnother: {}).trimmedVideoNoteText == nil)
         #expect(ResultsView(presentation: p, onChooseAnother: {}, trimmedVideoNote: Copy.historyVideoTrimmedNote).trimmedVideoNoteText
-                == "Only the analysed part of this video was saved.")
+                == "Only the analyzed part of this video was saved.")
         // "Video not kept" is a separate note and stays as it is.
         #expect(ResultsView(presentation: p, onChooseAnother: {}, videoNotKeptNote: Copy.videoNotKept).videoNotKeptText == "Video not kept")
     }

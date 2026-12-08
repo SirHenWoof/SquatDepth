@@ -9,10 +9,10 @@ import Testing
 //
 // CONTRACT (the engineer implements; update the header comments of the views)
 //  * Copy (all new, all in Copy.swift): `showFullVideo` "Show full video", `showFullVideoHint` "Plays the whole
-//    recording", `showAnalysedPart` "Show analysed part", `showAnalysedPartHint` (its own text),
+//    recording", `showAnalysedPart` "Show analyzed part", `showAnalysedPartHint` (its own text),
 //    `scopeValueTrimmed` / `scopeValueFull` (name the current scope), `scopeAnnouncementTrimmed` /
-//    `scopeAnnouncementFull` (posted after the change), `notAnalysedChip` "Not analysed",
-//    `historyVideoTrimmedNote` "Only the analysed part of this video was saved." All non-empty and distinct.
+//    `scopeAnnouncementFull` (posted after the change), `notAnalysedChip` "Not analyzed",
+//    `historyVideoTrimmedNote` "Only the analyzed part of this video was saved." All non-empty and distinct.
 //  * `OverlayPresentation.notAnalysedText` (set by `OverlayFormatter.present` to `Copy.notAnalysedChip`).
 //  * `PlaybackSection.overlayPresentation` is built from `playback.displayMarkers` (display time; a marker with
 //    nil start/end time is fine); `PlaybackSection.stripDuration == playback.duration ?? 0`.
@@ -184,6 +184,37 @@ struct ScopeButtonTests {
         #expect(controls(step: false).rowOrder == [.playPause, .overlayToggle, .scopeToggle])
     }
 
+    // MARK: Compact layout (review fix: the row plus the scope button overflowed a 288-361 pt wide phone)
+
+    @Test func theScopeButtonHasItsOwnLineBelowTheTransportRow() {
+        #expect(controls().compactButtonLines == [[.previousFrame, .playPause, .nextFrame, .overlayToggle], [.scopeToggle]])
+        #expect(controls(step: false).compactButtonLines == [[.playPause, .overlayToggle], [.scopeToggle]])
+        #expect(controls(scope: .full).compactButtonLines.last == [.scopeToggle], "the way back too")
+        #expect(controls(canSeek: false).compactButtonLines.last == [.scopeToggle], "disabled, still on its own line")
+    }
+
+    @Test func anUntrimmedClipKeepsTodaysSingleRow() {
+        #expect(controls(canShowFullVideo: false).compactButtonLines == [[.previousFrame, .playPause, .nextFrame, .overlayToggle]])
+        #expect(controls(canShowFullVideo: false, step: false).compactButtonLines == [[.playPause, .overlayToggle]])
+        let plain = PlaybackControls(isPlaying: false, currentTime: 0, duration: 10, canStepFrames: true, isOverlayAvailable: true, isOverlayEnabled: true)
+        #expect(plain.compactButtonLines.count == 1)
+    }
+
+    @Test func everyCompactLineHoldsOnlyVisibleControlsAndEachButtonOnce() {
+        for c in [controls(), controls(step: false), controls(canShowFullVideo: false), controls(scope: .full)] {
+            let all = c.compactButtonLines.flatMap { $0 }
+            #expect(all == c.rowOrder, "lines are the reading order split, nothing added or lost")
+            #expect(Set(all).isSubset(of: c.visibleControls))
+            #expect(c.compactButtonLines.filter { $0.contains(.scopeToggle) }.allSatisfy { $0 == [.scopeToggle] })
+        }
+    }
+
+    @Test func theBodyRendersTheScopeButtonOnItsOwnLine() throws {
+        let text = try String(contentsOf: CopyLintTests.sources.appendingPathComponent("Views/PlaybackControls.swift"), encoding: .utf8)
+        #expect(!text.contains("scopeButton.fixedSize()"), "the scope button is not squeezed into the transport row")
+        #expect(text.contains("compactButtonLines"), "body follows the pinned line model")
+    }
+
     // MARK: Enabled
 
     @Test func disabledUnlessThePlayerIsReady() {
@@ -196,7 +227,7 @@ struct ScopeButtonTests {
 
     @Test func theLabelNamesWhereTheTapGoes() {
         #expect(controls(scope: .trimmed).scopeButtonLabel == "Show full video")
-        #expect(controls(scope: .full).scopeButtonLabel == "Show analysed part")
+        #expect(controls(scope: .full).scopeButtonLabel == "Show analyzed part")
     }
 
     @Test func theHintDescribesTheTapAndDiffersPerScope() {
@@ -266,7 +297,7 @@ struct ScopeButtonTests {
         let full = PlaybackSection.controls(for: model)
         #expect(full.scope == .full)
         #expect(full.showsScopeButton, "the way back stays available")
-        #expect(full.scopeButtonLabel == "Show analysed part")
+        #expect(full.scopeButtonLabel == "Show analyzed part")
         #expect(full.scopeButtonValue != c.scopeButtonValue)
     }
 
@@ -314,9 +345,9 @@ struct TrimmedCopyTests {
     @Test func theSpecifiedStrings() {
         #expect(Copy.showFullVideo == "Show full video")
         #expect(Copy.showFullVideoHint == "Plays the whole recording")
-        #expect(Copy.showAnalysedPart == "Show analysed part")
-        #expect(Copy.notAnalysedChip == "Not analysed")
-        #expect(Copy.historyVideoTrimmedNote == "Only the analysed part of this video was saved.")
+        #expect(Copy.showAnalysedPart == "Show analyzed part")
+        #expect(Copy.notAnalysedChip == "Not analyzed")
+        #expect(Copy.historyVideoTrimmedNote == "Only the analyzed part of this video was saved.")
     }
 
     @Test func everyNewStringIsNonEmptyAndDistinct() {

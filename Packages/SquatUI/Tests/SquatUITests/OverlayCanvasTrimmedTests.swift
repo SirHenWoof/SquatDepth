@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 @testable import SquatUI
 
-// T5: a trimmed frame (outside every analysis window, shown in the full video) draws ONLY the "Not analysed"
+// T5: a trimmed frame (outside every analysis window, shown in the full video) draws ONLY the "Not analyzed"
 // chip: no skeleton, no lines. The isTrimmed check comes BEFORE the "No measurement" condition
 // (`frame.isHole || !frame.hasDetection`), so a trimmed frame never says "No measurement".
 
@@ -64,7 +64,7 @@ struct OverlayCanvasTrimmedTests {
     func theChipSaysNotAnalysedNeverNoMeasurement(layout: CanvasLayout) throws {
         var base = PlaybackScenarios.presentation()
         base.noMeasurementText = "No measurement"
-        base.notAnalysedText = "Not analysed"
+        base.notAnalysedText = "Not analyzed"
         var otherNoMeasurement = base
         otherNoMeasurement.noMeasurementText = "Wxyz wxyz wxyz wxyz"
         var otherNotAnalysed = base

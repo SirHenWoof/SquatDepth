@@ -37,8 +37,19 @@ struct ResultsView: View {
     /// T5: hidden when the player cannot jump to reps at all (`!canJumpToReps`, as before), disabled when it can
     /// but not to this rep (its marker is outside the saved video: `!playback.canJump(toRep:)`), else enabled.
     func showInVideoAvailability(forRep repNumber: Int) -> ShowInVideoAvailability {
-        guard let playback, playback.canJumpToReps else { return .hidden }
-        return playback.canJump(toRep: repNumber) ? .enabled : .disabled
+        showInVideoAvailability(forRep: repNumber, jumpableReps: jumpableReps)
+    }
+
+    /// The reps `jump(toRep:)` can reach (`playback.displayMarkers`), computed once per list body; nil = no
+    /// jumpable player.
+    private var jumpableReps: Set<Int>? {
+        guard let playback, playback.canJumpToReps else { return nil }
+        return Set(playback.displayMarkers.map(\.repNumber))
+    }
+
+    private func showInVideoAvailability(forRep repNumber: Int, jumpableReps: Set<Int>?) -> ShowInVideoAvailability {
+        guard let jumpableReps else { return .hidden }
+        return jumpableReps.contains(repNumber) ? .enabled : .disabled
     }
 
     /// T4.2: "Share diagnostics" action (opens the confirmation sheet); nil = no button (history detail passes nil).
@@ -240,12 +251,13 @@ struct ResultsView: View {
 
     /// Rows and footnotes, below the player (lazy: there can be many rows).
     private func list(scroll: ScrollViewProxy) -> some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        let jumpable = jumpableReps
+        return LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(presentation.rows) { row in
                 Divider()
                 RepRowView(
                     row: row, onShowInVideo: showInVideo(row.repNumber, scroll: scroll),
-                    isShowInVideoEnabled: showInVideoAvailability(forRep: row.repNumber) != .disabled)
+                    isShowInVideoEnabled: showInVideoAvailability(forRep: row.repNumber, jumpableReps: jumpable) != .disabled)
             }
 
             Divider()
