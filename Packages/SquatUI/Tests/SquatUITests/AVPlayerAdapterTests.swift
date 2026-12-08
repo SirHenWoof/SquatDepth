@@ -294,6 +294,230 @@ struct AVPlayerAdapterTests {
         adapter.tearDown()
     }
 
+    // MARK: Trimmed composition (T2: load(url:segments:startingAt:))
+
+    /// 1 s clip at 30 fps. Segments 0.1-0.3 and 0.5-0.8: a 0.5 s composition.
+    static let trimSegments: [Range<TimeInterval>] = [0.1..<0.3, 0.5..<0.8]
+
+    /// Polls (main actor) until the adapter's current item plays an `AVComposition`, or `timeout` passes.
+    private func waitForCompositionItem(_ adapter: AVPlayerAdapter, timeout: Duration = .seconds(5)) async -> AVPlayerItem? {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if let item = adapter.player.currentItem, item.asset is AVComposition { return item }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return nil
+    }
+
+    @Test func loadWithSegmentsReportsTheCompositionDuration() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        let item = await waitForCompositionItem(adapter)
+        try #require(item != nil, "load with segments must end up with a composition item")
+        let duration = try #require(await adapter.itemDuration())
+        #expect(abs(duration - 0.5) <= 0.001, "got \(duration), the sum of the segments is 0.5")
+        adapter.tearDown()
+    }
+
+    @Test func loadWithSegmentsStartsPausedAtTheRequestedDisplayTime() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: CMTime(seconds: 0.3, preferredTimescale: 600))
+        try #require(await waitForCompositionItem(adapter) != nil)
+        var t = adapter.currentTime().seconds
+        for _ in 0..<100 where abs(t - 0.3) > 0.04 {
+            try await Task.sleep(for: .milliseconds(20))
+            t = adapter.currentTime().seconds
+        }
+        #expect(abs(t - 0.3) <= 0.04, "playhead should be at display 0.3, got \(t)")
+        #expect(adapter.player.rate == 0, "loaded paused")
+        adapter.tearDown()
+    }
+
+    @Test func loadWithEmptySegmentsIsAPlainLoad() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: [], startingAt: .zero)
+        try await Task.sleep(for: .milliseconds(300))
+        let item = try #require(adapter.player.currentItem)
+        #expect((item.asset as? AVURLAsset)?.url == url, "no segments: the plain URL item, no composition")
+        let duration = try #require(await adapter.itemDuration())
+        #expect(abs(duration - 1.0) <= 1 / Self.fps + 1e-6)
+        adapter.tearDown()
+    }
+
+    /// A reload with other segments while the first composition is still loading drops the stale one.
+    @Test func aStaleCompositionLoadIsDropped() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: [0.0..<0.9], startingAt: .zero)  // 0.9 s: the stale one
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)  // 0.5 s: the current one
+        try #require(await waitForCompositionItem(adapter) != nil)
+        // Settle: a stale build finishing late must not replace the current item.
+        try await Task.sleep(for: .seconds(1))
+        let duration = try #require(await adapter.itemDuration())
+        #expect(abs(duration - 0.5) <= 0.001, "the stale 0.9 s composition replaced the current one: \(duration)")
+        adapter.tearDown()
+    }
+
+    @Test func aCompositionLoadSupersededByAPlainLoadIsDropped() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        adapter.load(url: url)
+        try await Task.sleep(for: .seconds(1))
+        let item = try #require(adapter.player.currentItem)
+        #expect(item.asset is AVURLAsset, "the late composition must not replace the plain item")
+        adapter.tearDown()
+    }
+
+    @Test func tearDownDuringACompositionBuildLeavesNoItem() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        adapter.tearDown()
+        try await Task.sleep(for: .seconds(1))
+        #expect(adapter.player.currentItem == nil, "a build that finishes after tearDown must be discarded")
+        #expect(await adapter.itemDuration() == nil)
+    }
+
+    /// (T2 engineer addition) Seek and play issued while the composition is still building apply to the new
+    /// item: it starts at the last seek's display time and plays; `currentTime()` reports that time meanwhile.
+    @Test func aSeekAndPlayDuringTheBuildAreHonouredByTheCompositionItem() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        let target = CMTime(seconds: 0.25, preferredTimescale: 600)
+        adapter.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        #expect(adapter.currentTime() == target, "the pending start time is reported while building")
+        adapter.play()
+        try #require(await waitForCompositionItem(adapter) != nil)
+        #expect(adapter.player.rate == 1, "a play during the build starts the composition item")
+        #expect(adapter.currentTime().seconds >= 0.25 - 0.02, "started at the pending seek, got \(adapter.currentTime().seconds)")
+        adapter.tearDown()
+    }
+
+    @Test func aPauseDuringTheBuildCancelsAnEarlierPlay() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        adapter.play()
+        adapter.pause()
+        try #require(await waitForCompositionItem(adapter) != nil)
+        #expect(adapter.player.rate == 0)
+        adapter.tearDown()
+    }
+
+    /// (Review fix) `itemDuration()` called straight after a trimmed load, with no wait, waits for the build
+    /// and answers for the composition (not the previous item, not nil).
+    @Test func itemDurationStraightAfterATrimmedLoadIsTheCompositions() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url)  // a previous 1 s item, so a stale answer would be visible
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        let duration = try #require(await adapter.itemDuration())
+        #expect(abs(duration - 0.5) <= 0.001, "got \(duration), the composition is 0.5 s")
+        adapter.tearDown()
+    }
+
+    @Test func itemDurationOfASupersededTrimmedLoadIsNil() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        async let duration = adapter.itemDuration()
+        adapter.tearDown()
+        #expect(await duration == nil)
+    }
+
+    /// (Review fix) Every segment clamped away gives a zero-duration composition: reported like an item failure
+    /// ("not playing", then the failure handler) and no item is left.
+    @Test func aZeroDurationCompositionIsReportedAsAnItemFailure() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let log = StateLog()
+        adapter.setPlaybackStateHandler { log.states.append($0) }
+        let failed = OneShot()
+        adapter.setItemFailureHandler { failed.fire(true) }
+        adapter.load(url: url, segments: [5.0..<6.0, 9.0..<10.0], startingAt: .zero)
+        await awaitShot(failed, "the item failure handler for a zero-duration composition", timeout: .seconds(5))
+        #expect(log.states.last == false, "reports were \(log.states)")
+        #expect(adapter.player.currentItem == nil)
+        #expect(await adapter.itemDuration() == nil)
+        adapter.tearDown()
+    }
+
+    // Existing behaviours on the composition item.
+
+    @Test func thePeriodicHandlerFiresWhilePlayingAComposition() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let box = ShotBox()
+        adapter.setPeriodicTimeHandler(interval: 0.05) { _ in box.shot?.fire(true) }
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        try #require(await waitForCompositionItem(adapter) != nil)
+        #expect(adapter.hasPeriodicObserver)
+        let shot = OneShot()
+        box.shot = shot
+        adapter.play()
+        await awaitShot(shot, "a periodic tick on the composition item", timeout: .seconds(5))
+        adapter.tearDown()
+    }
+
+    @Test func theStateHandlerReportsPlayingForAComposition() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let box = StateBox()
+        adapter.setPlaybackStateHandler { box.report($0) }
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        try #require(await waitForCompositionItem(adapter) != nil)
+        #expect(adapter.hasStatusObservation)
+        let playing = box.expect(true)
+        adapter.play()
+        await awaitShot(playing, "playing reported for the composition item", timeout: .seconds(3))
+        adapter.tearDown()
+    }
+
+    @Test func theEndHandlerFiresAtTheEndOfTheComposition() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        let ended = OneShot()
+        adapter.setPlaybackEndHandler { ended.fire(true) }
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        try #require(await waitForCompositionItem(adapter) != nil)
+        adapter.play()
+        await awaitShot(ended, "end of the 0.5 s composition", timeout: .seconds(5))
+        adapter.tearDown()
+    }
+
+    @Test func tearDownRemovesTheObserversOfACompositionItem() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.setPeriodicTimeHandler(interval: 0.1) { _ in }
+        adapter.setPlaybackStateHandler { _ in }
+        adapter.load(url: url, segments: Self.trimSegments, startingAt: .zero)
+        try #require(await waitForCompositionItem(adapter) != nil)
+        adapter.tearDown()
+        #expect(adapter.player.currentItem == nil)
+        #expect(!adapter.hasPeriodicObserver)
+        #expect(!adapter.hasStatusObservation)
+    }
+
     /// Waits (KVO, watchdog only on failure) until `item.status == .failed`. Not the code under test.
     private func waitForItemFailure(_ item: AVPlayerItem) async -> Bool {
         let shot = OneShot()
