@@ -14,11 +14,16 @@ public struct PipelineDiagnostics: Sendable, Equatable {
     public var originalStartTime: TimeInterval
     /// Wall-clock seconds spent decoding, running Vision and analyzing.
     public var processingTime: TimeInterval
+    /// Time ranges (normalized clip time) the analysis was restricted to; `[]` = the whole clip.
+    /// Equals `AnalysisTrace.analysisWindows`. T0 STUB: not filled yet (always `[]` from the pipeline).
+    public var analysisWindows: [ClosedRange<TimeInterval>]
 
     public init(
         frameCount: Int, framesWithLegDetected: Int, detectionRate: Double,
-        originalStartTime: TimeInterval, processingTime: TimeInterval
+        originalStartTime: TimeInterval, processingTime: TimeInterval,
+        analysisWindows: [ClosedRange<TimeInterval>] = []
     ) {
+        self.analysisWindows = analysisWindows
         self.frameCount = frameCount
         self.framesWithLegDetected = framesWithLegDetected
         self.detectionRate = detectionRate
