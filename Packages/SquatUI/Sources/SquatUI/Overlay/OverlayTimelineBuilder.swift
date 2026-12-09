@@ -51,8 +51,8 @@ enum OverlayTimelineBuilder {
         let poseFrames = session.selection.poseFrames(for: session.choice, in: session.candidates)
         guard !Task.isCancelled else { return .cancelled }
         // Not interruptible (SquatCore): runs to completion even if the task is cancelled meanwhile.
-        let (analysis, trace) = SquatAnalyzer(configuration: configuration)
-            .analyzeWithTrace(frames: poseFrames, imageAspectRatio: session.candidates.imageAspectRatio)
+        let (analysis, trace) = PosePipeline.analyze(
+            frames: poseFrames, set: session.candidates, analyzer: SquatAnalyzer(configuration: configuration))
         guard !Task.isCancelled else { return .cancelled }
         guard analysis == session.report.analysis else { return .mismatch }
         guard trace.frames.map(\.time) == session.candidates.times, trace.frames.count == poseFrames.count else {
