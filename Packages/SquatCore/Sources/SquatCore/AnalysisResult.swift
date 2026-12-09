@@ -10,6 +10,12 @@ public enum DepthVerdict: Sendable, Equatable {
     case uncertain
 }
 
+/// Why a rep is uncertain, when a specific reason is known beyond the generic gates.
+public enum RepUncertaintyReason: Sendable, Equatable {
+    /// A mirrored-pass fail that the plain pass did not confirm: the hip may have been hidden at the bottom.
+    case hipMayBeHidden
+}
+
 /// Measurements for a single detected rep.
 public struct RepResult: Sendable, Equatable {
     public var verdict: DepthVerdict
@@ -29,6 +35,8 @@ public struct RepResult: Sendable, Equatable {
     /// Still set when a gate (confidence or truncation on a non-pass basis, holes near the bottom, low valid fraction...) forces `uncertain`.
     /// May differ from `bottomTime` (the lowest-hip frame).
     public var depthTime: TimeInterval?
+    /// Specific reason for an uncertain verdict; nil for every rep the analyzer produces.
+    public var uncertaintyReason: RepUncertaintyReason?
 
     /// Creates a rep result.
     /// - Parameters:
@@ -44,7 +52,8 @@ public struct RepResult: Sendable, Equatable {
         bottomTime: TimeInterval,
         duration: TimeInterval,
         confidence: Double,
-        depthTime: TimeInterval? = nil
+        depthTime: TimeInterval? = nil,
+        uncertaintyReason: RepUncertaintyReason? = nil
     ) {
         self.verdict = verdict
         self.minHipKneeAnkleAngleDegrees = minHipKneeAnkleAngleDegrees
@@ -52,6 +61,7 @@ public struct RepResult: Sendable, Equatable {
         self.duration = duration
         self.confidence = confidence
         self.depthTime = depthTime
+        self.uncertaintyReason = uncertaintyReason
     }
 }
 
