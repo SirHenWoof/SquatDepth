@@ -4,11 +4,13 @@ import SquatCore
 /// One pass's standing in a `PassDecision` (what `squat-cli --debug` prints per pass).
 public struct PassScore: Sendable, Equatable {
     public var pass: DetectionPass
-    /// `PassChooser.passScore(of:)`: valid coverage of the lifter track, 0 without one.
+    /// `validCoverage` of this pass's track for the SAME person (see `PassChooser`): the base lifter on its own
+    /// side, its co-located counterpart on the other; 0 when this side has no such track.
     public var coverage: Double
     /// The automatic selection status of this pass on its own.
     public var status: SubjectSelection.Status
-    /// The track `coverage` was taken from (the auto choice, else the strongest squatter); nil = no lifter.
+    /// The track `coverage` was taken from: the base lifter (`PassChooser.lifter(of:)`) on the base side, the
+    /// counterpart on the other side; nil = none (no lifter in either pass, or no co-located frame).
     public var lifter: TrackID?
 
     public init(pass: DetectionPass, coverage: Double, status: SubjectSelection.Status, lifter: TrackID?) {
@@ -34,7 +36,7 @@ public struct PassDecision: Sendable, Equatable {
     public var mirrored: PassScore
     public var margin: Double
     public var reason: Reason
-    /// Frames on which the two sides' person anchors are co-located (0 = no counterpart found).
+    /// Frames on which the base lifter's and the counterpart's anchors are co-located (0 = no counterpart found).
     public var matchedFrames: Int
 
     public init(plain: PassScore, mirrored: PassScore, margin: Double, reason: Reason, matchedFrames: Int = 0) {
@@ -44,24 +46,36 @@ public struct PassDecision: Sendable, Equatable {
 
     /// The pass the clip is analyzed with.
     public var chosen: DetectionPass { reason == .mirroredLeads ? .mirrored : .plain }
-    /// `mirrored.coverage - plain.coverage` (positive = mirrored sees the lifter more).
+    /// `mirrored.coverage - plain.coverage` (positive = mirrored sees the same person more).
     public var lead: Double { mirrored.coverage - plain.coverage }
 }
 
 /// Picks, for a whole clip, between the plain and the (already unmirrored) mirrored candidate sets (mirror pass;
-/// docs/mirror-pass-plan.md, "Pass choice needs a margin and a status guard").
+/// docs/mirror-pass-plan.md, "Pass choice needs a margin and a status guard" and T6 "Same-person pass scoring").
 ///
-/// CONTRACT (Tests/SquatPipelineTests/PassChooserTests.swift):
-///  * `passScore(of:)` = `validCoverage` of the lifter track: the auto-chosen track, else the pickable track with
-///    the highest squatMotion when that is >= `minSquatMotion` (ties to the lower id), else 0.
-///  * Mirrored wins only when its passScore exceeds plain's by MORE than `margin`, AND the status guard allows it.
+/// CONTRACT (Tests/SquatPipelineTests/PassChooserTests.swift, PassDecisionTests.swift):
+///  * `lifter(of:)` = the auto-chosen track, else the track with the highest squatMotion when that is
+///    >= `minSquatMotion` (ties to the lower id), else nil. `passScore(of:)` = its `validCoverage`, else 0.
+///  * Both passes are scored on the SAME person (T6; the passes number people independently, and each pass's own
+///    strongest squatter can be a different person, as on IMG_7327). Base = plain's `lifter(of:)`; when plain has
+///    none, base = mirrored's lifter and the counterpart is searched in plain; when neither has one, both scores
+///    are 0 (plain). Counterpart = the track in the other pass with the most frames whose anchor
+///    (`SubjectTracking.anchor(of:)`, the linking rule; mirrored anchors are already unmirrored) lies within
+///    `Config.pointTolerance` (inclusive), aspect-corrected `hypot(dx * aspect, dy)` with plain's
+///    `imageAspectRatio` (non-positive/non-finite = 1), of the base's anchor on the SAME frame index; ties to the
+///    lower id; zero co-located frames = no counterpart (that side scores 0, lifter nil; the base keeps its own).
+///    Each side's `PassScore.coverage` is that side's person's `validCoverage`, `PassScore.lifter` its track id,
+///    and `PassDecision.matchedFrames` the co-located frame count.
+///  * Mirrored wins only when its score exceeds plain's by MORE than `margin`, AND the status guard allows it.
 ///    Everything else (ties, small leads, a lead of exactly the margin) goes to plain.
-///  * Status guard: mirrored must not turn a plain `.chosen` selection into `.ambiguous` or `.none` (a mirrored
-///    phantom person would break a single-person clip). Applied in the same conservative spirit, it also never
-///    turns plain `.ambiguous` into `.none` (the picker would vanish) and a mirrored `.none` never wins.
+///  * Status guard (each pass's own selection status): mirrored must not turn a plain `.chosen` selection into
+///    `.ambiguous` or `.none` (a mirrored phantom person would break a single-person clip). Applied in the same
+///    conservative spirit, it also never turns plain `.ambiguous` into `.none` (the picker would vanish) and a
+///    mirrored `.none` never wins.
 ///  * The result is `plain` untouched when plain wins (the mirrored set is dropped); when mirrored wins it is the
 ///    mirrored set with `pass == .mirrored` and `plainCandidates == plain.candidates` (sharing the mirrored times).
-/// Pure and deterministic. Links and scores each pass once (`SubjectSelection.select`).
+/// Pure and deterministic. Links and scores each pass once (`SubjectSelection.select`); matching is
+/// O(base track frames + other pass detections).
 public enum PassChooser {
     /// Coverage lead (fraction of clip frames) mirrored needs over plain. Tunable; validate on the fixture clips.
     public static let margin = 0.10
@@ -74,8 +88,9 @@ public enum PassChooser {
         return selection.scores[id]?.validCoverage ?? 0
     }
 
-    /// The lifter track `passScore` is taken from: the auto choice, else the track with the highest squatMotion
-    /// when that is >= `config.minSquatMotion` (such a track is pickable by definition), ties to the lower id.
+    /// A pass's own lifter (the same-person base, see the CONTRACT): the auto choice, else the track with the
+    /// highest squatMotion when that is >= `config.minSquatMotion` (such a track is pickable by definition), ties
+    /// to the lower id.
     public static func lifter(of selection: SubjectSelection, config: SubjectSelection.Config = .init()) -> TrackID? {
         if let id = selection.autoChoice { return id }
         var best: (id: TrackID, motion: Double)?
@@ -123,11 +138,11 @@ public enum PassChooser {
         plain: SubjectSelection, mirrored: SubjectSelection, margin: Double = PassChooser.margin,
         config: SubjectSelection.Config = .init()
     ) -> PassDecision {
-        func score(_ pass: DetectionPass, _ s: SubjectSelection) -> PassScore {
-            PassScore(pass: pass, coverage: passScore(of: s, config: config), status: s.status,
-                      lifter: lifter(of: s, config: config))
+        let match = samePerson(plain: plain, mirrored: mirrored, config: config)
+        func score(_ pass: DetectionPass, _ s: SubjectSelection, _ id: TrackID?) -> PassScore {
+            PassScore(pass: pass, coverage: id.flatMap { s.scores[$0]?.validCoverage } ?? 0, status: s.status, lifter: id)
         }
-        let p = score(.plain, plain), m = score(.mirrored, mirrored)
+        let p = score(.plain, plain, match.plain), m = score(.mirrored, mirrored, match.mirrored)
         let reason: PassDecision.Reason
         if !(m.coverage - p.coverage > margin + marginTolerance) {
             reason = .withinMargin  // also NaN
@@ -136,7 +151,49 @@ public enum PassChooser {
         } else {
             reason = .mirroredLeads
         }
-        return PassDecision(plain: p, mirrored: m, margin: margin, reason: reason)
+        return PassDecision(plain: p, mirrored: m, margin: margin, reason: reason, matchedFrames: match.frames)
+    }
+
+    /// The same person's track on each side (nil = none) and their co-located frame count (see the CONTRACT).
+    static func samePerson(
+        plain: SubjectSelection, mirrored: SubjectSelection, config: SubjectSelection.Config = .init()
+    ) -> (plain: TrackID?, mirrored: TrackID?, frames: Int) {
+        let a = plain.imageAspectRatio
+        let aspect = a > 0 && a.isFinite ? a : 1
+        if let base = lifter(of: plain, config: config) {
+            let c = counterpart(of: base, in: plain, among: mirrored, aspect: aspect, tolerance: config.pointTolerance)
+            return (base, c?.id, c?.frames ?? 0)
+        }
+        if let base = lifter(of: mirrored, config: config) {
+            let c = counterpart(of: base, in: mirrored, among: plain, aspect: aspect, tolerance: config.pointTolerance)
+            return (c?.id, base, c?.frames ?? 0)
+        }
+        return (nil, nil, 0)
+    }
+
+    /// The track of `other` with the most frames co-located with track `id` of `base` (>= 1), ties to the lower id.
+    private static func counterpart(
+        of id: TrackID, in base: SubjectSelection, among other: SubjectSelection, aspect: Double, tolerance: Double
+    ) -> (id: TrackID, frames: Int)? {
+        guard let track = base.tracks.first(where: { $0.id == id }) else { return nil }
+        var anchors: [Int: (x: Double, y: Double)] = [:]
+        anchors.reserveCapacity(track.detections.count)
+        for (frame, detection) in track.detections {
+            if let a = SubjectTracking.anchor(of: detection.joints) { anchors[frame] = (a.x, a.y) }
+        }
+        var best: (id: TrackID, frames: Int)?
+        for candidate in other.tracks {
+            var frames = 0
+            for (frame, detection) in candidate.detections {
+                guard let a = anchors[frame], let b = SubjectTracking.anchor(of: detection.joints) else { continue }
+                // NaN fails `<=`, so a non-finite anchor never matches (as in PlainShadow).
+                if hypot((b.x - a.x) * aspect, b.y - a.y) <= tolerance { frames += 1 }
+            }
+            guard frames > 0 else { continue }
+            if let b = best, frames < b.frames || (frames == b.frames && candidate.id >= b.id) { continue }
+            best = (candidate.id, frames)
+        }
+        return best
     }
 
     private static func rank(_ status: SubjectSelection.Status) -> Int {

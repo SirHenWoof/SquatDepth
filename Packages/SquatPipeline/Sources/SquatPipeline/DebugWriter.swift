@@ -123,7 +123,9 @@ public enum DebugWriter {
     // MARK: - summary.txt
 
     /// Per-pass score lines for summary.txt (T5): `pass: <chosen>`, one `pass plain:` / `pass mirrored:` line
-    /// (`coverage C, status S, lifter track N|none`) and `pass decision: <reason> (lead +L, margin M)`.
+    /// (`coverage C, status S, lifter track N|none`; the same person on both sides, T6), then, when a counterpart
+    /// was found (`matchedFrames > 0`), `pass match: plain track A <-> mirrored track B (F co-located frames)`,
+    /// and `pass decision: <reason> (lead +L, margin M)`.
     /// Empty (no lines) when only the plain pass ran (nil decision). Each line ends with a newline.
     static func passSummary(_ decision: PassDecision?) -> String {
         guard let d = decision else { return "" }
@@ -138,7 +140,12 @@ public enum DebugWriter {
         case .statusGuard: "statusGuard"
         case .mismatchedFrames: "mismatchedFrames"
         }
+        var match = ""
+        if d.matchedFrames > 0, let p = d.plain.lifter, let m = d.mirrored.lifter {
+            match = "pass match: plain track \(p) <-> mirrored track \(m) (\(d.matchedFrames) co-located frames)\n"
+        }
         return "pass: \(d.chosen == .mirrored ? "mirrored" : "plain")\n" + score(d.plain, "plain") + score(d.mirrored, "mirrored")
+            + match
             + String(format: "pass decision: %@ (lead %+.2f, margin %.2f)\n", reason as NSString, d.lead, d.margin)
     }
 
