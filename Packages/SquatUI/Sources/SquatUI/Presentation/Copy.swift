@@ -12,6 +12,7 @@ public enum Copy {
     public static let reasonLowConfidence = "Low confidence in the joint positions."
     public static let reasonNearKneeLine = "Hip is very close to the knee line."
     public static let reasonMissingData = "Not enough joint data for this rep."
+    public static let reasonHipMayBeHidden = ""
 
     // Summary
     public static let noSquatsSummary = "No squats detected."
