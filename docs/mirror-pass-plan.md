@@ -196,3 +196,30 @@ T1 and T2 run in parallel. T4 can start as soon as T2's type exists, in parallel
   reason text; margin 0.10 plus the no-`.chosen`-to-ambiguous rule (tune in T5 from logged numbers); CLI `pass` line
   and key only for mirrored clips; live framing guide stays plain-only.
 
+
+## T6. Same-person pass scoring (cv-engineer; tests first). Added after T5, from the user's device test.
+Finding: on IMG_7327 (three people, both passes `.ambiguous`) `passScore` compared different people. Plain's
+strongest squatter is the lifter (track 0, coverage 0.55); mirrored's is the other person (track 1, 0.61), so the lead
+was +0.06 and plain was kept. The lifter's own mirrored track (mirrored track 0) has coverage 0.92 and sees the hip in
+155 of 156 frames during the descent at 84.4-89.6 s, where plain sees it in 27. The user approved the fix.
+
+Rule (replaces "score each pass on its own lifter"):
+- Base person: the plain pass's lifter (`PassChooser.lifter`, unchanged). If plain has none, the base is the
+  mirrored lifter and the counterpart is searched in plain. If neither pass has a lifter, both scores are 0 (plain).
+- Counterpart: the track in the other pass with the most frames whose anchor (same anchor rule as linking, mirrored
+  anchors already unmirrored) lies within `SubjectSelection.Config.pointTolerance`, aspect-corrected, of the base's
+  anchor on the same frame index. Ties go to the lower id. No co-located frame means no counterpart, score 0.
+- Scores: plain coverage = validCoverage of the plain-side person, mirrored coverage = validCoverage of the
+  mirrored-side person. `PassScore.lifter` records each side's track id. Margin 0.10, tolerance and the status guard
+  are unchanged. Pure, in `PassChooser`; needs the image aspect ratio (the candidate set's own).
+- `--debug` summary keeps its pass lines; the mirrored line's `lifter track N` is the counterpart, and a line
+  `pass match: plain track A <-> mirrored track B (F co-located frames)` follows them when both passes ran.
+
+Tests (tester, first): synthetic selections where each pass's strongest squatter is a different person but the
+same person's coverage leads by > margin in mirrored (mirrored chosen) and by < margin (plain kept); no plain lifter
+(mirrored lifter is the base); no counterpart (score 0, plain); tie on co-located frames (lower id); the status guard
+still blocks `.chosen` to ambiguous. Fixture tests: IMG_7327 auto chooses mirrored, and with `--track` = the
+lifter's mirrored id the rep near 89.4 s is not a fail and >= 90% of frames in 84.4-89.6 s have the hip; the five
+committed fixture clips keep their pass choice and verdicts exactly (5296/5569/5643 plain, 7330/7510 mirrored, the
+same table as the baseline). Update CLAUDE.md's pass-choice wording. Any `PipelineVersion` bump: not needed if only
+the choice changes (history re-measures from stored candidates, which already record the pass).
