@@ -176,6 +176,19 @@ public final class VisionPoseProvider: PoseProvider, @unchecked Sendable {
         try await candidates(in: frame)
     }
 
+    /// Both Vision passes on one frame: `plain` (`.up`) and `mirrored` (`.upMirrored` on the same pixel
+    /// buffer, one request and handler each, never reused), with the mirrored people already mapped back to
+    /// the original image via `MirrorMapping.unmirror` (so both arrays share one coordinate space, 0.1 floor
+    /// applied). Order within each array is unspecified; the arrays are not index-aligned.
+    ///
+    /// STUB (T1 tests): returns two empty arrays. The engineer implements it.
+    public func detectCandidatePair(
+        in frame: VideoFrame
+    ) async throws -> (plain: [[SquatCore.Joint: Keypoint]], mirrored: [[SquatCore.Joint: Keypoint]]) {
+        try Task.checkCancellation()
+        return ([], [])
+    }
+
     private func candidates(in frame: VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]] {
         try Task.checkCancellation()
         // Vision's perform() is synchronous and slow; run it off the cooperative thread pool.
