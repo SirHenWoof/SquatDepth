@@ -180,13 +180,14 @@ public enum PosePipeline {
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
+        mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
         pauseGate: PauseGate? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            stageTiming: stageTiming, pauseGate: pauseGate)
+            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate)
         guard let stageTiming else { return report(from: set, choice: .automatic, analyzer: analyzer, started: started) }
         // Same steps as `report(from:choice:analyzer:started:)`, split so link/score and analyze are timed apart.
         let selecting = ContinuousClock.now
@@ -206,11 +207,13 @@ public enum PosePipeline {
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
-        candidateSource: CandidateSource? = nil
+        candidateSource: CandidateSource? = nil,
+        mirroredSource: CandidateSource? = nil
     ) async throws -> DebugReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
-            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
+            mirroredSource: mirroredSource)
         let (selection, frames) = resolve(set, choice: .automatic)
         let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
         let diag = diagnostics(
@@ -222,6 +225,17 @@ public enum PosePipeline {
             configuration: analyzer.configuration, selection: selection)
     }
 
+    /// THE shared analysis entry (mirror-pass T3): `analyzer.analyzeWithTrace(frames:imageAspectRatio:)` on the
+    /// chosen subject's `frames`, then, when `set.pass == .mirrored`, `PlainConfirmation.reconcile` against the
+    /// analysis of `PlainShadow.poseFrames(...)` built from `set.plainCandidates`. `makeReport`, both `debugReport`
+    /// overloads, `report(from:selection:...)`, `DiagnosticsFile.debugReport` and `OverlayTimelineBuilder` must all go
+    /// through it so reports, replays and overlays agree. T3 STUB: no reconciliation yet.
+    public static func analyze(
+        frames: [PoseFrame], set: CandidateSet, analyzer: SquatAnalyzer
+    ) -> (result: AnalysisResult, trace: AnalysisTrace) {
+        analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+    }
+
     /// Stage 1: runs the video through `candidateSource` (default Vision) and keeps every candidate per
     /// frame, keyed by frame index. The handler returns no keypoints (selection happens afterwards, once
     /// whole tracks can be judged); no pixel buffers are retained, only joint dictionaries.
@@ -230,9 +244,12 @@ public enum PosePipeline {
         processor: VideoProcessor = VideoProcessor(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
+        mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
         pauseGate: PauseGate? = nil
     ) async throws -> CandidateSet {
+        // T3 STUB: `mirroredSource` is accepted but ignored (plain only). Contract: when given, it runs on every
+        // frame next to the plain source and `PassChooser` picks the pass for the whole clip.
         let opening = ContinuousClock.now
         let base: CandidateSource
         if let candidateSource {
