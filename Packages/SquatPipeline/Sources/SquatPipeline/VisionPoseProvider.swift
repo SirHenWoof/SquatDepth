@@ -176,6 +176,70 @@ public final class VisionPoseProvider: PoseProvider, @unchecked Sendable {
         try await candidates(in: frame)
     }
 
+    /// Both Vision passes on one frame: `plain` (`.up`) and `mirrored` (`.upMirrored` on the same pixel
+    /// buffer, one request and handler each, never reused), with the mirrored people already mapped back to
+    /// the original image via `MirrorMapping.unmirror` (so both arrays share one coordinate space, 0.1 floor
+    /// applied). Order within each array is unspecified; the arrays are not index-aligned.
+    ///
+    /// `.upMirrored` costs no pixel copy: Vision applies the orientation itself and reports points in the
+    /// ORIENTED (mirrored) image space, so the raw people are unmirrored before the floor/mapping. Checked
+    /// against a CIImage pixel-flip control on every fixture clip (MirrorMappingFixtureTests).
+    public func detectCandidatePair(
+        in frame: VideoFrame
+    ) async throws -> (plain: [[SquatCore.Joint: Keypoint]], mirrored: [[SquatCore.Joint: Keypoint]]) {
+        try Task.checkCancellation()
+        let concurrent = Self.pairRunsConcurrently
+        return try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    cont.resume(returning: try Self.recognizePair(frame.pixelBuffer, concurrent: concurrent))
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// The two passes of `detectCandidatePair` run on two threads at once. Measured on an M5 Pro Mac over
+    /// 300 frames of IMG_5643 / IMG_5296: concurrent 6.6 / 7.0 ms per frame vs sequential 7.8 / 8.3 (plain
+    /// alone 3.9 / 4.3). Frames reach the pipeline one at a time, so nothing else overlaps the two
+    /// requests. Not measured on an iPhone (shared Neural Engine/GPU may serialize them; re-check there).
+    static let pairRunsConcurrently = true
+
+    /// Runs both passes. Each pass has its own handler and request (VNRequest is not thread-safe), so the
+    /// concurrent mode shares only the read-only pixel buffer.
+    static func recognizePair(
+        _ buffer: CVPixelBuffer, concurrent: Bool
+    ) throws -> (plain: [[SquatCore.Joint: Keypoint]], mirrored: [[SquatCore.Joint: Keypoint]]) {
+        let plainPeople: [VisionPerson]
+        let mirroredPeople: [VisionPerson]
+        if concurrent {
+            // The mirrored pass runs on a second thread while this one runs plain; the group wait orders
+            // the box write before the read. The buffer is only read by both handlers.
+            final class Box: @unchecked Sendable {
+                let buffer: CVPixelBuffer
+                var result: Result<[VisionPerson], Error> = .success([])
+                init(_ buffer: CVPixelBuffer) { self.buffer = buffer }
+            }
+            let box = Box(buffer)
+            let group = DispatchGroup()
+            DispatchQueue.global(qos: .userInitiated).async(group: group) {
+                box.result = Result { try people(in: box.buffer, orientation: .upMirrored) }
+            }
+            let plain = Result { try people(in: buffer, orientation: .up) }
+            group.wait()
+            plainPeople = try plain.get()
+            mirroredPeople = try box.result.get()
+        } else {
+            plainPeople = try people(in: buffer, orientation: .up)
+            mirroredPeople = try people(in: buffer, orientation: .upMirrored)
+        }
+        return (
+            plainPeople.map(VisionJointMapping.joints(from:)),
+            mirroredPeople.map { VisionJointMapping.joints(from: MirrorMapping.unmirror($0)) }
+        )
+    }
+
     private func candidates(in frame: VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]] {
         try Task.checkCancellation()
         // Vision's perform() is synchronous and slow; run it off the cooperative thread pool.
@@ -187,18 +251,24 @@ public final class VisionPoseProvider: PoseProvider, @unchecked Sendable {
     }
 
     private static func recognize(_ buffer: CVPixelBuffer) throws -> [[SquatCore.Joint: Keypoint]] {
+        try people(in: buffer, orientation: .up).map(VisionJointMapping.joints(from:))
+    }
+
+    /// Raw Vision people for one fresh handler + request. Points are in the space of the image AFTER
+    /// `orientation` is applied (normalized, origin bottom-left, y up).
+    private static func people(in buffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) throws -> [VisionPerson] {
         let request = VNDetectHumanBodyPoseRequest()
-        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:])
+        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation, options: [:])
         try handler.perform([request])
         return (request.results ?? []).compactMap { observation in
-            var person: VisionPerson = [:]
             // A failed load is skipped, not turned into an empty "person" that would count as a detection.
             guard let points = try? observation.recognizedPoints(.all) else { return nil }
+            var person: VisionPerson = [:]
             for (name, p) in points {
                 // VNRecognizedPoint.location is normalized, origin bottom-left, y up: no conversion.
                 person[name] = VisionPoint(x: Double(p.location.x), y: Double(p.location.y), confidence: Double(p.confidence))
             }
-            return VisionJointMapping.joints(from: person)
+            return person
         }
     }
 }
