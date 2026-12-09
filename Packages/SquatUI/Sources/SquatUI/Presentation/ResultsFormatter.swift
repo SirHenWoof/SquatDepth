@@ -108,7 +108,11 @@ public enum ResultsFormatter {
 
         var reason: String?
         if rep.verdict == .uncertain {
-            if rep.minHipKneeAnkleAngleDegrees == nil {
+            if rep.uncertaintyReason == .hipMayBeHidden {
+                // A fail seen only by the mirrored detection pass and not confirmed by the plain pass
+                // (PlainConfirmation). Takes precedence over the other reasons.
+                reason = Copy.reasonHipMayBeHidden
+            } else if rep.minHipKneeAnkleAngleDegrees == nil {
                 reason = Copy.reasonMissingData
             } else if rep.confidence < minRepConfidence {
                 reason = Copy.reasonLowConfidence
