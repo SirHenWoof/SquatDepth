@@ -18,8 +18,11 @@ enum OverlayBuildResult: Sendable, Equatable {
 enum OverlayTimelineBuilder {
     /// Rebuilds the trace for the session's subject and turns it into an `OverlayTimeline`:
     /// 1. `frames = session.selection.poseFrames(for: session.choice, in: session.candidates)`;
-    ///    `(analysis, trace) = SquatAnalyzer(configuration: session.analyzerConfiguration)
-    ///    .analyzeWithTrace(frames:imageAspectRatio: session.candidates.imageAspectRatio)`.
+    ///    `(analysis, trace) = PosePipeline.analyze(frames:set: session.candidates,
+    ///    analyzer: SquatAnalyzer(configuration: session.analyzerConfiguration))`, the one shared analysis entry
+    ///    (mirror pass), so a mirrored fail reconciled to `.uncertain` in the report agrees here too. The trace is
+    ///    the chosen frames' own, and a mirrored set is already in original orientation, so the overlay draws
+    ///    exactly as for a plain set.
     /// 2. `analysis != session.report.analysis` -> `.mismatch`; `trace.frames.map(\.time) !=
     ///    session.candidates.times` -> `.mismatch`.
     /// 3. One `OverlayFrame` per trace frame (same order and ANALYSED time):
@@ -42,9 +45,9 @@ enum OverlayTimelineBuilder {
     /// Ambiguous / no subject (`poseFrames` all empty): `.ready` with every frame empty and no markers.
     ///
     /// Cancellation: returns `.cancelled` as soon as it sees `Task.isCancelled` (of the task it runs in) at a
-    /// checkpoint: before the recompute, after `poseFrames`, after `analyzeWithTrace`, and every
-    /// `cancellationCheckInterval` frames while building the overlay frames. SquatCore's `analyzeWithTrace`
-    /// itself is not interruptible, so a cancellation that lands during it takes effect when it returns.
+    /// checkpoint: before the recompute, after `poseFrames`, after `PosePipeline.analyze`, and every
+    /// `cancellationCheckInterval` frames while building the overlay frames. `PosePipeline.analyze` (SquatCore's
+    /// analyzer underneath) is not interruptible, so a cancellation that lands during it takes effect when it returns.
     static func build(session: AnalysisSession) -> OverlayBuildResult {
         guard !Task.isCancelled else { return .cancelled }
         let configuration = session.analyzerConfiguration
