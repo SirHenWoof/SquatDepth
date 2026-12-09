@@ -64,6 +64,8 @@ struct MirrorPassFixtureTests {
     /// see the lifter on 99% of frames (validCoverage 1.00 vs 1.00, lead +0.00), so `PassChooser` keeps plain
     /// whatever the margin (a tie never wins) and plain reports `uncertain` (as before the mirror pass). No
     /// margin value can change that; the chooser would need another signal. Remove `withKnownIssue` once it does.
+    /// Also, the shipped `.upMirrored` request alone gives `uncertain` here (bottom 3.58 s); only the experiment's
+    /// CIImage flip gave `pass`. The no-regression bar (baseline: one `uncertain` rep) is asserted outside.
     @Test(.enabled(if: Clips.fixture("IMG_5643.mov") != nil, "IMG_5643.mov not found"))
     func img5643PassesFromTheMirroredPass() async throws {
         let r = try await Clips.run(try #require(Clips.fixture("IMG_5643.mov")))
@@ -71,7 +73,8 @@ struct MirrorPassFixtureTests {
             #expect(r.pass == .mirrored, "decision: \(String(describing: r.decision))")
             #expect(r.analysis.reps.first?.verdict == .pass, "\(describe(r.analysis))")
         }
-        #expect(r.analysis.reps.count == 1, "\(describe(r.analysis))")
+        try #require(r.analysis.reps.count == 1, "\(describe(r.analysis))")
+        #expect(r.analysis.reps[0].verdict != .fail, "never worse than the baseline: \(describe(r.analysis))")
     }
 
     @Test(.enabled(if: Clips.fixture("IMG_7330.mov") != nil, "IMG_7330.mov not found"))
