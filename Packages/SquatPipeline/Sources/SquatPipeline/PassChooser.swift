@@ -150,7 +150,7 @@ public enum PassChooser {
 ///  * `jsonValue(for:)`: `"mirrored"` for the JSON `pass` key, nil for plain (key omitted).
 ///  * `column(for:)`: `plain` / `mirrored`, the fixtures-table column (always shown).
 public enum PassOutput {
-    public static func line(for pass: DetectionPass) -> String? { nil }  // STUB (T5 tests first)
-    public static func jsonValue(for pass: DetectionPass) -> String? { nil }  // STUB
-    public static func column(for pass: DetectionPass) -> String { "" }  // STUB
+    public static func line(for pass: DetectionPass) -> String? { pass == .mirrored ? "pass: mirrored" : nil }
+    public static func jsonValue(for pass: DetectionPass) -> String? { pass == .mirrored ? "mirrored" : nil }
+    public static func column(for pass: DetectionPass) -> String { pass == .mirrored ? "mirrored" : "plain" }
 }
