@@ -23,6 +23,13 @@ public struct PersonDetection: Sendable, Equatable {
     }
 }
 
+/// Which Vision pass produced a `CandidateSet`'s `candidates` (mirror pass). `.mirrored` candidates are
+/// already mapped back to the original image (`MirrorMapping`), so everything downstream is unchanged.
+public enum DetectionPass: Sendable, Equatable {
+    case plain
+    case mirrored
+}
+
 /// Pixel-free result of stage 1: every candidate person per kept frame, plus timing and aspect.
 public struct CandidateSet: Sendable, Equatable {
     /// Normalized frame times (one per kept frame; index i == video frame index i).
@@ -33,15 +40,27 @@ public struct CandidateSet: Sendable, Equatable {
     public var imageAspectRatio: Double
     /// Source-file PTS of the first kept frame (diagnostics).
     public var originalStartTime: TimeInterval
+    /// The pass `candidates` came from: `PassChooser` picks it once per clip in `PosePipeline.detectCandidates`;
+    /// stored by `CandidateSetCodec` (v1 data reads as `.plain`). Tracking, scoring and the picker only ever see
+    /// `candidates`, whichever pass that is.
+    public var pass: DetectionPass
+    /// The plain pass's detections per frame (same indexing as `times`, which both passes share); non-nil only
+    /// when `pass == .mirrored`. Companion used to confirm mirrored fails (`PlainShadow`, `PlainConfirmation`
+    /// in `PosePipeline.analyze(frames:set:analyzer:)`); never linked into tracks. A mirrored set without a
+    /// companion is valid and confirms no fail (every mirrored `.fail` becomes `.uncertain`).
+    public var plainCandidates: [[PersonDetection]]?
 
     public init(
         times: [TimeInterval], candidates: [[PersonDetection]],
-        imageAspectRatio: Double, originalStartTime: TimeInterval = 0
+        imageAspectRatio: Double, originalStartTime: TimeInterval = 0,
+        pass: DetectionPass = .plain, plainCandidates: [[PersonDetection]]? = nil
     ) {
         self.times = times
         self.candidates = candidates
         self.imageAspectRatio = imageAspectRatio
         self.originalStartTime = originalStartTime
+        self.pass = pass
+        self.plainCandidates = plainCandidates
     }
 }
 

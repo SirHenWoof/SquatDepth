@@ -58,12 +58,18 @@ public struct DebugReport: Sendable, Equatable {
     /// `selection.autoChoice`. The debug writer highlights `selection.resolve(choice)`, not `autoChoice`.
     /// Contract: Tests/SquatPipelineTests/CLITrackChoiceTests.swift.
     public var choice: SubjectChoice
+    /// Both passes' scores and why one was picked (mirror pass), when stage 1 ran both; nil when only the plain
+    /// pass ran (an injected `candidateSource` without `mirroredSource`) or the report was built from stored
+    /// candidates (the unchosen mirrored set is not kept). For the `--debug` summary.
+    public var passDecision: PassDecision?
 
     public init(report: PipelineReport, trace: AnalysisTrace, poseFrames: [PoseFrame],
                 imageAspectRatio: Double, configuration: SquatAnalyzer.Configuration,
-                selection: SubjectSelection = .empty, choice: SubjectChoice = .automatic) {
+                selection: SubjectSelection = .empty, choice: SubjectChoice = .automatic,
+                passDecision: PassDecision? = nil) {
         self.selection = selection
         self.choice = choice
+        self.passDecision = passDecision
         self.report = report
         self.trace = trace
         self.poseFrames = poseFrames
@@ -149,7 +155,11 @@ public enum TimingOutput {
 }
 
 /// Per-frame candidate source (Vision by default; scripted in tests). Order of the people is unspecified.
+/// A mirrored source returns people already mapped back to the original image (`MirrorMapping`).
 public typealias CandidateSource = @Sendable (VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]]
+
+/// Receives the pass decision once per `detectCandidates` run that ran both passes (never for plain-only runs).
+public typealias PassDecisionHandler = @Sendable (PassDecision) -> Void
 
 /// End-to-end: video file -> VideoProcessor + VisionPoseProvider -> SquatAnalyzer.
 public enum PosePipeline {
@@ -173,6 +183,8 @@ public enum PosePipeline {
     ///   - analyzer: Analyzer (and thresholds) to apply to the keypoint series.
     ///   - progress: Optional progress stream (0...1); always finished.
     ///   - candidateSource: Per-frame people source; Vision when nil (tests inject scripted detections).
+    ///   - mirroredSource: Per-frame mirrored-pass source (people already unmirrored). When both sources are
+    ///     nil, Vision runs both passes on every frame; an injected `candidateSource` alone runs plain only.
     ///   - pauseGate: Awaited before each source call (D1 background pause); nil = never pauses.
     public static func report(
         videoAt url: URL,
@@ -180,13 +192,14 @@ public enum PosePipeline {
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
+        mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
         pauseGate: PauseGate? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            stageTiming: stageTiming, pauseGate: pauseGate)
+            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate)
         guard let stageTiming else { return report(from: set, choice: .automatic, analyzer: analyzer, started: started) }
         // Same steps as `report(from:choice:analyzer:started:)`, split so link/score and analyze are timed apart.
         let selecting = ContinuousClock.now
@@ -206,45 +219,112 @@ public enum PosePipeline {
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
-        candidateSource: CandidateSource? = nil
+        candidateSource: CandidateSource? = nil,
+        mirroredSource: CandidateSource? = nil
     ) async throws -> DebugReport {
         let started = ContinuousClock.now
-        let set = try await detectCandidates(
-            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource)
+        let (set, decision) = try await detectPasses(
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
+            mirroredSource: mirroredSource, stageTiming: nil, pauseGate: nil)
         let (selection, frames) = resolve(set, choice: .automatic)
-        let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        let (analysis, trace) = analyze(frames: frames, set: set, analyzer: analyzer)
         let diag = diagnostics(
             frames: frames, originalStartTime: set.originalStartTime, analysisWindows: trace.analysisWindows,
             analyzer: analyzer, started: started)
         return DebugReport(
             report: PipelineReport(analysis: analysis, diagnostics: diag),
             trace: trace, poseFrames: frames, imageAspectRatio: set.imageAspectRatio,
-            configuration: analyzer.configuration, selection: selection)
+            configuration: analyzer.configuration, selection: selection, passDecision: decision)
     }
 
-    /// Stage 1: runs the video through `candidateSource` (default Vision) and keeps every candidate per
-    /// frame, keyed by frame index. The handler returns no keypoints (selection happens afterwards, once
-    /// whole tracks can be judged); no pixel buffers are retained, only joint dictionaries.
+    /// THE shared analysis entry (mirror pass): `analyzer.analyzeWithTrace(frames:imageAspectRatio:)` on the
+    /// chosen subject's `frames`, then, when `set.pass == .mirrored`, `PlainConfirmation.reconcile` against the
+    /// analysis (same analyzer) of `PlainShadow.poseFrames(...)` built from `set.plainCandidates` (no companion =
+    /// no plain evidence, so every mirrored fail becomes `.uncertain`). `makeReport`, both `debugReport`
+    /// overloads, `report(from:selection:...)`, `DiagnosticsFile.debugReport` and `OverlayTimelineBuilder` must all go
+    /// through it so reports, replays and overlays agree.
+    ///
+    /// `frames` must be one per `set.times` entry (as `SubjectSelection.poseFrames(for:in:)` builds them): frame i
+    /// is matched against `set.plainCandidates[i]`. The trace is always the chosen frames' own (reconciliation
+    /// changes verdicts, never what the overlay draws). A plain set returns exactly `analyzeWithTrace`'s output;
+    /// a mirrored result without any `.fail` rep skips the shadow analysis (only fails can change).
+    public static func analyze(
+        frames: [PoseFrame], set: CandidateSet, analyzer: SquatAnalyzer
+    ) -> (result: AnalysisResult, trace: AnalysisTrace) {
+        let (result, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        guard set.pass == .mirrored, result.reps.contains(where: { $0.verdict == .fail }) else { return (result, trace) }
+        let shadow = PlainShadow.poseFrames(
+            chosen: frames, plain: set.plainCandidates ?? [], times: frames.map(\.time),
+            imageAspectRatio: set.imageAspectRatio)
+        let plain = analyzer.analyze(frames: shadow, imageAspectRatio: set.imageAspectRatio)
+        return (PlainConfirmation.reconcile(chosen: result, plain: plain), trace)
+    }
+
+    /// Stage 1: runs the video through the candidate source(s) and keeps every candidate per frame, keyed by
+    /// frame index. The handler returns no keypoints (selection happens afterwards, once whole tracks can be
+    /// judged); no pixel buffers are retained, only joint dictionaries.
+    ///
+    /// Passes (mirror pass): with no sources injected, Vision runs the plain and the mirrored pass on every frame
+    /// (`VisionPoseProvider.detectCandidatePair`) and `PassChooser` picks one pass for the whole clip; the
+    /// returned set is that pass (with the plain companion when mirrored wins), so everything downstream is
+    /// unchanged. An injected `candidateSource` without `mirroredSource` runs the plain pass only and returns
+    /// exactly what it did before the mirror pass. `passDecision` is called once, only when both passes ran.
+    /// Stage timing: `vision` covers both passes; the pass choice (linking and scoring both passes) runs after
+    /// the stage-1 timings are taken, so it is in no stage, only in the caller's total.
     public static func detectCandidates(
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
+        mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
-        pauseGate: PauseGate? = nil
+        pauseGate: PauseGate? = nil,
+        passDecision: PassDecisionHandler? = nil
     ) async throws -> CandidateSet {
+        let (set, decision) = try await detectPasses(
+            videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
+            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate)
+        if let decision { passDecision?(decision) }
+        return set
+    }
+
+    /// People of one frame from each pass that ran (`mirrored` nil = the plain pass only).
+    private typealias FramePeople = (plain: [[SquatCore.Joint: Keypoint]], mirrored: [[SquatCore.Joint: Keypoint]]?)
+    private typealias PassSource = @Sendable (VideoFrame) async throws -> FramePeople
+
+    /// `detectCandidates` plus the pass decision (nil when only the plain pass ran).
+    private static func detectPasses(
+        videoAt url: URL,
+        processor: VideoProcessor,
+        progress: AsyncStream<Double>.Continuation?,
+        candidateSource: CandidateSource?,
+        mirroredSource: CandidateSource?,
+        stageTiming: StageTimingHandler?,
+        pauseGate: PauseGate?
+    ) async throws -> (set: CandidateSet, decision: PassDecision?) {
         let opening = ContinuousClock.now
-        let base: CandidateSource
-        if let candidateSource {
-            base = candidateSource
-        } else {
+        let base: PassSource
+        switch (candidateSource, mirroredSource) {
+        case let (plain?, mirrored?):
+            base = { frame in (try await plain(frame), try await mirrored(frame)) }
+        case let (plain?, nil):
+            base = { frame in (try await plain(frame), nil) }
+        case let (nil, mirrored?):
+            let provider = VisionPoseProvider()
+            base = { frame in (try await provider.detectCandidates(in: frame), try await mirrored(frame)) }
+        case (nil, nil):
             let provider = VisionPoseProvider()  // stateless for candidates; one per video anyway
-            base = { frame in try await provider.detectCandidates(in: frame) }
+            base = { frame in
+                let pair = try await provider.detectCandidatePair(in: frame)
+                return (pair.plain, pair.mirrored)
+            }
         }
-        // D1: wait at the gate before each Vision call (never mid-request). No gate = the source unchanged.
-        // The wait sits inside the timed `source` call only when gated; a paused stretch would then count
-        // as Vision time, but timing (CLI) and pausing (app) are never used together.
-        let source: CandidateSource
+        let runsMirror = candidateSource == nil || mirroredSource != nil
+        // D1: wait at the gate before each Vision call (never mid-request; both passes of a frame run after one
+        // wait). No gate = the source unchanged. The wait sits inside the timed `source` call only when gated;
+        // a paused stretch would then count as Vision time, but timing (CLI) and pausing (app) are never used
+        // together.
+        let source: PassSource
         if let pauseGate {
             source = { frame in
                 try await pauseGate.waitUntilOpen()
@@ -269,13 +349,18 @@ public enum PosePipeline {
             return [:]
         }
         try Task.checkCancellation()
-        let byFrame = accumulator.snapshot()
+        let (plainByFrame, mirroredByFrame) = accumulator.snapshot()
         let count = processed.poseFrames.count
-        let set = CandidateSet(
-            times: processed.poseFrames.map(\.time),
-            candidates: (0..<count).map { (byFrame[$0] ?? []).map(PersonDetection.init) },
-            imageAspectRatio: processed.imageAspectRatio,
-            originalStartTime: processed.originalStartTime)
+        let times = processed.poseFrames.map(\.time)
+        func set(_ byFrame: [Int: [[SquatCore.Joint: Keypoint]]]) -> CandidateSet {
+            CandidateSet(
+                times: times,
+                candidates: (0..<count).map { (byFrame[$0] ?? []).map(PersonDetection.init) },
+                imageAspectRatio: processed.imageAspectRatio,
+                originalStartTime: processed.originalStartTime)
+        }
+        let plain = set(plainByFrame)
+        let mirrored = runsMirror ? set(mirroredByFrame) : nil
         if let stageTiming, let clock {
             let wall = seconds(since: opening)
             let (firstFrame, vision) = clock.snapshot()
@@ -285,7 +370,9 @@ public enum PosePipeline {
             stageTiming(.decodeConvert, max(0, wall - open - vision))
             stageTiming(.vision, vision)
         }
-        return set
+        guard let mirrored else { return (plain, nil) }
+        let chosen = PassChooser.chooseWithDecision(plain: plain, mirrored: mirrored)
+        return (chosen.set, chosen.decision)
     }
 
     /// Per-run timing state for `detectCandidates` (the handler is `@Sendable`; frames arrive one at a time).
@@ -367,7 +454,7 @@ public enum PosePipeline {
     ) -> DebugReport {
         let started = ContinuousClock.now
         let frames = selection.poseFrames(for: choice, in: set)
-        let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        let (analysis, trace) = analyze(frames: frames, set: set, analyzer: analyzer)
         let diag = diagnostics(
             frames: frames, originalStartTime: set.originalStartTime, analysisWindows: trace.analysisWindows,
             analyzer: analyzer, started: started)
@@ -395,10 +482,10 @@ public enum PosePipeline {
     private static func makeReport(
         _ frames: [PoseFrame], set: CandidateSet, analyzer: SquatAnalyzer, started: ContinuousClock.Instant
     ) -> PipelineReport {
-        // `analyzeWithTrace` rather than `analyze`: the windows are only computed alongside the trace.
-        // Same single `analyzeCore` implementation, so the analysis is identical; the extra cost is the
+        // The shared `analyze(frames:set:analyzer:)` (trace included: the windows are only computed alongside
+        // it). Same single `analyzeCore` implementation, so the analysis is identical; the extra cost is the
         // O(n) per-frame trace (the overlay builder already pays it once more for the same frames).
-        let (analysis, trace) = analyzer.analyzeWithTrace(frames: frames, imageAspectRatio: set.imageAspectRatio)
+        let (analysis, trace) = analyze(frames: frames, set: set, analyzer: analyzer)
         return PipelineReport(
             analysis: analysis,
             diagnostics: diagnostics(
@@ -406,12 +493,21 @@ public enum PosePipeline {
                 analyzer: analyzer, started: started))
     }
 
-    /// Lock-protected per-frame store for the pass-1 handler (frames may be handled concurrently).
+    /// Lock-protected per-frame store for the pass-1 handler (frames may be handled concurrently). Holds each
+    /// pass that ran (two passes = about twice the joint dictionaries until the pass is chosen).
     private final class CandidateAccumulator: @unchecked Sendable {
         private let lock = NSLock()
         private var byFrame: [Int: [[SquatCore.Joint: Keypoint]]] = [:]
-        func store(_ people: [[SquatCore.Joint: Keypoint]], at index: Int) { lock.withLock { byFrame[index] = people } }
-        func snapshot() -> [Int: [[SquatCore.Joint: Keypoint]]] { lock.withLock { byFrame } }
+        private var mirroredByFrame: [Int: [[SquatCore.Joint: Keypoint]]] = [:]
+        func store(_ people: FramePeople, at index: Int) {
+            lock.withLock {
+                byFrame[index] = people.plain
+                if let mirrored = people.mirrored { mirroredByFrame[index] = mirrored }
+            }
+        }
+        func snapshot() -> (plain: [Int: [[SquatCore.Joint: Keypoint]]], mirrored: [Int: [[SquatCore.Joint: Keypoint]]]) {
+            lock.withLock { (byFrame, mirroredByFrame) }
+        }
     }
 
     private static func diagnostics(

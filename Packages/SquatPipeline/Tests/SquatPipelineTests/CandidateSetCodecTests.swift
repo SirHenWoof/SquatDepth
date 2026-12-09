@@ -89,7 +89,8 @@ struct CandidateSetCodecTests {
         let data = try CandidateSetCodec.encode(sample)
         #expect(Array(data.prefix(4)) == Array("SQDC".utf8))
         try #require(data.count > 6, "encode must produce data")
-        #expect(data[4] == 1 && data[5] == 0)  // u16 little-endian version 1
+        // u16 little-endian: a plain set may stay v1 or be written as v2 (without a companion); never above 2.
+        #expect((data[4] == 1 || data[4] == 2) && data[5] == 0)
     }
 
     // MARK: size and speed
@@ -162,9 +163,9 @@ struct CandidateSetCodecTests {
     @Test func futureVersionThrowsUnsupportedVersion() throws {
         var data = try CandidateSetCodec.encode(sample)
         try #require(data.count > 6, "encode must produce data")
-        data[4] = 2
+        data[4] = 3  // v2 is current since the mirror pass
         data[5] = 0
-        #expect(throws: CandidateSetCodecError.unsupportedVersion(2)) { try CandidateSetCodec.decode(data) }
+        #expect(throws: CandidateSetCodecError.unsupportedVersion(3)) { try CandidateSetCodec.decode(data) }
         data[4] = 0xFF
         data[5] = 0xFF
         #expect(throws: CandidateSetCodecError.unsupportedVersion(65535)) { try CandidateSetCodec.decode(data) }
@@ -178,6 +179,8 @@ struct CandidateSetCodecTests {
         let data = try Data(contentsOf: url)
         let set = try CandidateSetCodec.decode(data)
         assertBitExact(set, goldenSet)
+        #expect(set.pass == .plain, "v1 data decodes as the plain pass")
+        #expect(set.plainCandidates == nil)
     }
 
     // MARK: PipelineVersion
