@@ -144,3 +144,13 @@ public enum PassChooser {
         }
     }
 }
+
+/// How `squat-cli` shows the detection pass (T5). Plain output stays byte-identical to the pre-mirror CLI.
+///  * `line(for:)`: `pass: mirrored` for a mirrored clip, nil for plain (no line at all).
+///  * `jsonValue(for:)`: `"mirrored"` for the JSON `pass` key, nil for plain (key omitted).
+///  * `column(for:)`: `plain` / `mirrored`, the fixtures-table column (always shown).
+public enum PassOutput {
+    public static func line(for pass: DetectionPass) -> String? { nil }  // STUB (T5 tests first)
+    public static func jsonValue(for pass: DetectionPass) -> String? { nil }  // STUB
+    public static func column(for pass: DetectionPass) -> String { "" }  // STUB
+}

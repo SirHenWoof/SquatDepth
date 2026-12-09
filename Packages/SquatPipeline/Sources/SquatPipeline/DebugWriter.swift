@@ -122,6 +122,15 @@ public enum DebugWriter {
 
     // MARK: - summary.txt
 
+    /// Per-pass score lines for summary.txt (T5): `pass: <chosen>`, one `pass plain:` / `pass mirrored:` line
+    /// (`coverage C, status S, lifter track N|none`) and `pass decision: <reason> (lead +L, margin M)`.
+    /// Empty (no lines) when only the plain pass ran (nil decision). Each line ends with a newline.
+    static func passSummary(_ decision: PassDecision?) -> String { "" }  // STUB (T5 tests first)
+
+    /// Suffix for a rep line whose mirrored fail the plain pass did not confirm (`uncertaintyReason ==
+    /// .hipMayBeHidden`): starts with two spaces and `[reconciled`; empty for every other rep.
+    static func reconciledMarker(_ rep: RepResult) -> String { "" }  // STUB
+
     static func summary(_ debug: DebugReport, clipName: String, keyFrames: [KeyFrame]) -> String {
         let t = debug.trace, c = debug.configuration, a = debug.report.analysis, d = debug.report.diagnostics
         var s = "clip: \(clipName)\n"
