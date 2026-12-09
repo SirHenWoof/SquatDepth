@@ -144,6 +144,25 @@ struct PlainConfirmationTests {
         #expect(out.reps[1].verdict == .fail)
     }
 
+    /// Equidistant plain reps (10.0 - 9.75 == 10.25 - 10.0, exact in Double): the earlier one (in time order, as the
+    /// analyzer returns them) wins, so the chosen fail follows the earlier plain pass and is not confirmed.
+    @Test func equidistantPlainRepsEarlierWins() {
+        let chosen = result([rep(.fail, bottom: 10.0, duration: 1.0)])
+        let plain = result([rep(.pass, bottom: 9.75, duration: 1.0), rep(.fail, bottom: 10.25, duration: 1.0)])
+        let out = PlainConfirmation.reconcile(chosen: chosen, plain: plain)
+        #expect(out.reps[0].verdict == .uncertain)
+        #expect(out.reps[0].uncertaintyReason == .hipMayBeHidden)
+    }
+
+    /// Plain reps are not consumed: one plain fail within tolerance of two chosen fails confirms both.
+    @Test func onePlainFailConfirmsTwoNearbyChosenFails() {
+        let chosen = result([rep(.fail, bottom: 10.0, duration: 2.0), rep(.fail, bottom: 10.5, duration: 2.0)])
+        let plain = result([rep(.fail, bottom: 10.25, duration: 2.0)])
+        let out = PlainConfirmation.reconcile(chosen: chosen, plain: plain)
+        #expect(out.reps.map(\.verdict) == [.fail, .fail])
+        #expect(out.reps.allSatisfy { $0.uncertaintyReason == nil })
+    }
+
     @Test func emptyPlainDowngradesEveryFailOnly() {
         let chosen = result([rep(.fail, bottom: 3), rep(.pass, bottom: 8), rep(.uncertain, bottom: 13)])
         let out = PlainConfirmation.reconcile(chosen: chosen, plain: result([], side: nil))
