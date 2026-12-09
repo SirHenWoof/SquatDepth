@@ -1,3 +1,4 @@
+import Foundation
 import SquatCore
 import SquatPipeline
 import Testing
@@ -294,6 +295,76 @@ struct ResultsFormatterTests {
     @Test func passAndFailRowsHaveNoReason() {
         let p = present([Fixtures.rep(.pass), Fixtures.rep(.fail)])
         #expect(p.rows.allSatisfy { $0.uncertainReason == nil })
+    }
+
+    // MARK: Hidden-hip reason (T4)
+
+    static let hiddenHipText =
+        "Your hip may have been hidden at the bottom of this rep, so it couldn't be confirmed. Try filming from the other side or further back."
+
+    @Test func hiddenHipCopyIsThePinnedAmericanText() {
+        #expect(Copy.reasonHipMayBeHidden == Self.hiddenHipText)
+    }
+
+    @Test func reconciledUncertainRepShowsTheHiddenHipReason() throws {
+        let p = present([Fixtures.rep(.uncertain, reason: .hipMayBeHidden)])
+        try #require(p.rows.count == 1)
+        #expect(p.rows[0].uncertainReason == Self.hiddenHipText)
+        #expect(p.rows[0].verdictLabel == Copy.verdictUncertain)
+    }
+
+    @Test func hiddenHipReasonBeatsMissingDataLowConfidenceAndNearKneeLine() throws {
+        let p = present([
+            Fixtures.rep(.uncertain, angle: nil, confidence: 0.9, reason: .hipMayBeHidden),
+            Fixtures.rep(.uncertain, angle: 100, confidence: 0.3, reason: .hipMayBeHidden),
+            Fixtures.rep(.uncertain, angle: 100, confidence: 0.9, reason: .hipMayBeHidden),
+            Fixtures.rep(.uncertain, angle: nil, confidence: 0.3, reason: .hipMayBeHidden),
+        ])
+        try #require(p.rows.count == 4)
+        for row in p.rows { #expect(row.uncertainReason == Self.hiddenHipText, "rep \(row.repNumber)") }
+    }
+
+    @Test func normalUncertainRepsAreUnchangedByTheNewReason() throws {
+        let p = present([
+            Fixtures.rep(.uncertain, angle: nil, confidence: 0.9),
+            Fixtures.rep(.uncertain, angle: 100, confidence: 0.3),
+            Fixtures.rep(.uncertain, angle: 100, confidence: 0.9),
+        ])
+        #expect(p.rows.map(\.uncertainReason) == [
+            "Not enough joint data for this rep.", "Low confidence in the joint positions.",
+            "Hip is very close to the knee line.",
+        ])
+    }
+
+    @Test func frontViewCaveatStillAppearsWithTheHiddenHipReason() throws {
+        let p = present([Fixtures.rep(.uncertain, reason: .hipMayBeHidden)], warnings: [.frontViewSuspected])
+        try #require(p.rows.count == 1)
+        #expect(p.rows[0].viewCaveat == Self.caveat)
+        #expect(p.rows[0].uncertainReason == Self.hiddenHipText)
+    }
+
+    @Test func hiddenHipAccessibilityOrderIsRepVerdictCaveatReasonThenDetails() throws {
+        let rep = Fixtures.rep(.uncertain, reason: .hipMayBeHidden)
+        let side = present([rep]).rows[0], front = present([rep], warnings: [.frontViewSuspected]).rows[0]
+        let details = [side.angleText, side.bottomTimeText, side.durationText, side.confidenceText]
+        #expect(side.accessibilityLabel
+            == ([Copy.repLabel(1), side.verdictLabel, Self.hiddenHipText] + details).joined(separator: ", "))
+        #expect(front.accessibilityLabel
+            == ([Copy.repLabel(1), front.verdictLabel, Self.caveat, Self.hiddenHipText] + details).joined(separator: ", "))
+    }
+
+    @Test func hiddenHipRepCountsAsUncertainInTheSummary() {
+        let p = present([Fixtures.rep(.pass), Fixtures.rep(.uncertain, reason: .hipMayBeHidden)])
+        #expect(p.summary == "2 reps: 1 depth met, 0 above parallel, 1 couldn't tell.")
+    }
+
+    @Test func hiddenHipTextLivesOnlyInCopyAndPassesTheLint() throws {
+        #expect(!Copy.reasonHipMayBeHidden.isEmpty)
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/SquatUI")
+        let formatter = try String(contentsOf: sources.appendingPathComponent("Presentation/ResultsFormatter.swift"), encoding: .utf8)
+        #expect(!formatter.contains("hidden at the bottom"))
+        for banned in ["colour", "favour", "metre"] { #expect(!Copy.reasonHipMayBeHidden.lowercased().contains(banned)) }
     }
 
     // MARK: Session convenience

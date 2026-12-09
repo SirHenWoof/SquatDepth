@@ -7,11 +7,12 @@ import SquatPipeline
 enum Fixtures {
     static func rep(
         _ verdict: DepthVerdict = .pass, angle: Double? = 92, bottom: TimeInterval = 1.5,
-        duration: TimeInterval = 2.4, confidence: Double = 0.86
+        duration: TimeInterval = 2.4, confidence: Double = 0.86,
+        reason: RepUncertaintyReason? = nil
     ) -> RepResult {
         RepResult(
             verdict: verdict, minHipKneeAnkleAngleDegrees: angle, bottomTime: bottom, duration: duration,
-            confidence: confidence)
+            confidence: confidence, uncertaintyReason: reason)
     }
 
     static func selection(_ status: SubjectSelection.Status) -> SubjectSelection {

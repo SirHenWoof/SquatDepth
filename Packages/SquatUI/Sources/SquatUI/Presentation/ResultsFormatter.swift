@@ -30,8 +30,9 @@ public enum ResultsFormatter {
     ///   - analysis: The report's analysis.
     ///   - selection: Explains insufficientData (`.ambiguous` / `.none` / `.chosen`).
     ///   - minRepConfidence: Below this an uncertain rep's reason is "low confidence".
-    ///     Reason order for uncertain reps: angle nil -> missing data; confidence < minRepConfidence ->
-    ///     low confidence; else near knee line.
+    ///     Reason order for uncertain reps: `uncertaintyReason == .hipMayBeHidden` -> hip may be hidden
+    ///     (takes precedence); angle nil -> missing data; confidence < minRepConfidence -> low confidence;
+    ///     else near knee line.
     ///   - choice: The subject choice the analysis was computed for (milestone 5, P6). A manual choice
     ///     (anything but `.automatic`) with insufficientData shows the untrackable banner whatever the status
     ///     (the status describes the automatic outcome), and sets `choiceNote`. `canChangePerson` is
@@ -108,7 +109,11 @@ public enum ResultsFormatter {
 
         var reason: String?
         if rep.verdict == .uncertain {
-            if rep.minHipKneeAnkleAngleDegrees == nil {
+            if rep.uncertaintyReason == .hipMayBeHidden {
+                // A fail seen only by the mirrored detection pass and not confirmed by the plain pass
+                // (PlainConfirmation). Takes precedence over the other reasons.
+                reason = Copy.reasonHipMayBeHidden
+            } else if rep.minHipKneeAnkleAngleDegrees == nil {
                 reason = Copy.reasonMissingData
             } else if rep.confidence < minRepConfidence {
                 reason = Copy.reasonLowConfidence
