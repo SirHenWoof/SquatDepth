@@ -37,6 +37,26 @@ struct MirrorPassOutputTests {
         #expect(s.hasSuffix("\n"))
     }
 
+    @Test func passSummaryShowsTheMatchedPersonAfterThePassLines() {
+        let d = PassDecision(
+            plain: PassScore(pass: .plain, coverage: 0.12, status: .chosen, lifter: 3),
+            mirrored: PassScore(pass: .mirrored, coverage: 0.92, status: .chosen, lifter: 0),
+            margin: 0.10, reason: .mirroredLeads, matchedFrames: 120)
+        let lines = DebugWriter.passSummary(d).split(separator: "\n").map(String.init)
+        let match = "pass match: plain track 3 <-> mirrored track 0 (120 co-located frames)"
+        let i = lines.firstIndex(of: match)
+        #expect(i != nil, "\(lines)")
+        #expect(i == (lines.firstIndex { $0.hasPrefix("pass mirrored:") } ?? -2) + 1, "right after the two pass lines: \(lines)")
+    }
+
+    @Test func passSummaryHasNoMatchLineWithoutACounterpart() {
+        #expect(!DebugWriter.passSummary(decision(.withinMargin)).contains("pass match:"))
+        var d = decision(.withinMargin)
+        d.mirrored.lifter = 0
+        #expect(d.matchedFrames == 0)
+        #expect(!DebugWriter.passSummary(d).contains("pass match:"))
+    }
+
     @Test func passSummaryNamesPlainWhenPlainWinsAndEveryReason() {
         for (reason, name) in [(PassDecision.Reason.withinMargin, "withinMargin"), (.statusGuard, "statusGuard"),
                                (.mismatchedFrames, "mismatchedFrames")] {

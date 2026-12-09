@@ -14,7 +14,11 @@ struct PassDecisionTests {
         let built = tracks.indices.map { i -> SubjectTrack in
             scores[i] = TrackScore(frames: 100, validCoverage: tracks[i].coverage, squatMotion: tracks[i].motion,
                                    score: tracks[i].motion, eligible: status != .none)
-            return SubjectTrack(id: i, detections: [:], boxes: [:])
+            // Track i stands at x = 0.1 + 0.2 i on every frame, so track i of one pass is co-located with track i
+            // of the other (T6 same-person scoring).
+            let x = 0.1 + 0.2 * Double(i)
+            let detections = Dictionary(uniqueKeysWithValues: (0..<100).map { ($0, MirrorScene.person(x)) })
+            return SubjectTrack(id: i, detections: detections, boxes: [:])
         }
         return SubjectSelection(tracks: built, scores: scores, autoChoice: auto, status: status, imageAspectRatio: 1.5)
     }
@@ -165,5 +169,168 @@ struct CandidateSetCodecPlainV1Tests {
         var s = goldenSet
         s.plainCandidates = s.candidates
         #expect(throws: CandidateSetCodecError.unencodable) { try CandidateSetCodec.encode(s) }
+    }
+}
+
+/// T6: each pass is scored on the SAME person (the plain lifter and its co-located counterpart in the other pass),
+/// not on each pass's own strongest squatter. Selections here have real per-frame anchors.
+@Suite("PassDecision: same person")
+struct PassDecisionSamePersonTests {
+    struct T {
+        var id: TrackID
+        var x: Double
+        var frames: Range<Int>
+        var coverage: Double
+        var motion: Double
+        var y: Double = 0.5
+    }
+
+    private func selection(_ status: SubjectSelection.Status, _ tracks: [T], auto: TrackID? = nil,
+                           aspect: Double = 1.5) -> SubjectSelection {
+        var scores: [TrackID: TrackScore] = [:]
+        let built = tracks.map { t -> SubjectTrack in
+            scores[t.id] = TrackScore(frames: t.frames.count, validCoverage: t.coverage, squatMotion: t.motion,
+                                      score: t.motion, eligible: status != .none)
+            let detections = Dictionary(uniqueKeysWithValues: t.frames.map { ($0, MirrorScene.person(t.x, hipY: t.y)) })
+            return SubjectTrack(id: t.id, detections: detections, boxes: [:])
+        }
+        return SubjectSelection(tracks: built, scores: scores, autoChoice: auto, status: status, imageAspectRatio: aspect)
+    }
+
+    // (1) The same person leads by more than the margin although mirrored's own strongest squatter (B) leads by less.
+    @Test func theSamePersonsLeadDecidesNotTheMirroredPassOwnStrongestSquatter() {
+        let plain = selection(.ambiguous, [T(id: 7, x: 0.3, frames: 0..<20, coverage: 0.20, motion: 1.0)])
+        let mirrored = selection(.ambiguous, [
+            T(id: 0, x: 0.8, frames: 0..<100, coverage: 0.25, motion: 1.5),  // B: mirrored's own lifter, lead 0.05
+            T(id: 1, x: 0.3, frames: 0..<100, coverage: 0.90, motion: 1.0),  // A, the plain lifter's counterpart
+        ])
+        #expect(PassChooser.lifter(of: mirrored) == 0, "setup: mirrored's own strongest squatter is B")
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.chosen == .mirrored)
+        #expect(d.reason == .mirroredLeads)
+        #expect(d.plain.coverage == 0.20)
+        #expect(d.mirrored.coverage == 0.90)
+        #expect(d.matchedFrames == 20)
+        // (8) each side's lifter is its own track id for the same person.
+        #expect(d.plain.lifter == 7)
+        #expect(d.mirrored.lifter == 1)
+    }
+
+    // (2) The same person's lead is under the margin although mirrored's own strongest squatter has a big one.
+    @Test func aSamePersonLeadUnderTheMarginKeepsPlain() {
+        let plain = selection(.ambiguous, [T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.50, motion: 1.0)])
+        let mirrored = selection(.ambiguous, [
+            T(id: 0, x: 0.8, frames: 0..<100, coverage: 0.95, motion: 1.5),
+            T(id: 1, x: 0.3, frames: 0..<100, coverage: 0.55, motion: 1.0),
+        ])
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.chosen == .plain)
+        #expect(d.reason == .withinMargin)
+        #expect(d.mirrored.coverage == 0.55)
+        #expect(d.mirrored.lifter == 1)
+    }
+
+    // (3) No plain lifter: the mirrored lifter is the base, the counterpart is searched in plain.
+    @Test func withoutAPlainLifterTheMirroredLifterIsTheBase() {
+        let plain = selection(.none, [
+            T(id: 3, x: 0.3, frames: 0..<40, coverage: 0.30, motion: 0.0),  // the same person, never squat-like
+            T(id: 4, x: 0.8, frames: 0..<100, coverage: 1.00, motion: 0.0),
+        ])
+        let mirrored = selection(.chosen, [T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.90, motion: 1.0)], auto: 0)
+        #expect(PassChooser.lifter(of: plain) == nil, "setup")
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.plain.lifter == 3)
+        #expect(d.plain.coverage == 0.30)
+        #expect(d.mirrored.lifter == 0)
+        #expect(d.mirrored.coverage == 0.90)
+        #expect(d.matchedFrames == 40)
+        #expect(d.chosen == .mirrored)
+    }
+
+    // (4)
+    @Test func withNoLifterInEitherPassBothScoresAreZero() {
+        let plain = selection(.none, [T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.9, motion: 0.0)])
+        let mirrored = selection(.none, [T(id: 0, x: 0.3, frames: 0..<100, coverage: 1.0, motion: 0.0)])
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.plain.coverage == 0 && d.mirrored.coverage == 0)
+        #expect(d.plain.lifter == nil && d.mirrored.lifter == nil)
+        #expect(d.matchedFrames == 0)
+        #expect(d.chosen == .plain)
+    }
+
+    // (5)
+    @Test func noCoLocatedFrameMeansNoCounterpartAndScoreZero() {
+        let plain = selection(.chosen, [T(id: 0, x: 0.3, frames: 0..<50, coverage: 0.50, motion: 1.0)], auto: 0)
+        // Same place but different frames, and a different place on the same frames.
+        let mirrored = selection(.chosen, [
+            T(id: 0, x: 0.3, frames: 50..<100, coverage: 0.95, motion: 1.0),
+            T(id: 1, x: 0.8, frames: 0..<50, coverage: 0.95, motion: 1.0),
+        ], auto: 0)
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.mirrored.lifter == nil)
+        #expect(d.mirrored.coverage == 0)
+        #expect(d.plain.lifter == 0 && d.plain.coverage == 0.50, "the base keeps its own score")
+        #expect(d.matchedFrames == 0)
+        #expect(d.chosen == .plain)
+    }
+
+    @Test func theTolerenceIsAspectCorrectedAndInclusiveOfNearFrames() {
+        let plain = selection(.chosen, [T(id: 0, x: 0.30, frames: 0..<10, coverage: 0.2, motion: 1.0)], auto: 0)
+        // dx 0.08: aspect 1.5 gives 0.12 > 0.1 (no match); aspect 1 gives 0.08 (match).
+        let near = [T(id: 0, x: 0.38, frames: 0..<10, coverage: 0.9, motion: 1.0)]
+        #expect(PassChooser.decide(plain: plain, mirrored: selection(.chosen, near, auto: 0, aspect: 1.5)).matchedFrames == 0)
+        let flat = selection(.chosen, [T(id: 0, x: 0.30, frames: 0..<10, coverage: 0.2, motion: 1.0)], auto: 0, aspect: 1)
+        #expect(PassChooser.decide(plain: flat, mirrored: selection(.chosen, near, auto: 0, aspect: 1)).matchedFrames == 10)
+        // Non-finite aspect counts as 1.
+        let nan = selection(.chosen, [T(id: 0, x: 0.30, frames: 0..<10, coverage: 0.2, motion: 1.0)], auto: 0, aspect: .nan)
+        #expect(PassChooser.decide(plain: nan, mirrored: selection(.chosen, near, auto: 0, aspect: .nan)).matchedFrames == 10)
+    }
+
+    // (6)
+    @Test func aTieOnCoLocatedFramesGoesToTheLowerID() {
+        let plain = selection(.ambiguous, [T(id: 0, x: 0.3, frames: 0..<10, coverage: 0.2, motion: 1.0)])
+        let mirrored = selection(.ambiguous, [
+            T(id: 5, x: 0.3, frames: 0..<10, coverage: 0.95, motion: 1.0),
+            T(id: 2, x: 0.3, frames: 0..<10, coverage: 0.60, motion: 1.0),
+            T(id: 9, x: 0.3, frames: 0..<4, coverage: 0.99, motion: 1.0),
+        ])
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.mirrored.lifter == 2)
+        #expect(d.mirrored.coverage == 0.60)
+        #expect(d.matchedFrames == 10)
+    }
+
+    @Test func theCounterpartIsTheTrackWithTheMostCoLocatedFrames() {
+        let plain = selection(.ambiguous, [T(id: 0, x: 0.3, frames: 0..<30, coverage: 0.2, motion: 1.0)])
+        let mirrored = selection(.ambiguous, [
+            T(id: 1, x: 0.3, frames: 0..<10, coverage: 0.99, motion: 1.0),
+            T(id: 2, x: 0.3, frames: 10..<30, coverage: 0.60, motion: 1.0),
+        ])
+        let d = PassChooser.decide(plain: plain, mirrored: mirrored)
+        #expect(d.mirrored.lifter == 2)
+        #expect(d.matchedFrames == 20)
+    }
+
+    // (7) The status guard still uses each pass's own status.
+    @Test func theStatusGuardStillBlocksChosenToAmbiguousAndAmbiguousToNone() {
+        let chosen = selection(.chosen, [T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.2, motion: 1.0)], auto: 0)
+        let ambiguous = selection(.ambiguous, [
+            T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.9, motion: 1.0),
+            T(id: 1, x: 0.8, frames: 0..<100, coverage: 0.9, motion: 1.0),
+        ])
+        let a = PassChooser.decide(plain: chosen, mirrored: ambiguous)
+        #expect(a.mirrored.coverage == 0.9)
+        #expect(a.reason == .statusGuard)
+        #expect(a.chosen == .plain)
+
+        let plainAmbiguous = selection(.ambiguous, [
+            T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.2, motion: 1.0),
+            T(id: 1, x: 0.8, frames: 0..<100, coverage: 0.2, motion: 0.9),
+        ])
+        let none = selection(.none, [T(id: 0, x: 0.3, frames: 0..<100, coverage: 0.9, motion: 1.0)])
+        let b = PassChooser.decide(plain: plainAmbiguous, mirrored: none)
+        #expect(b.reason == .statusGuard)
+        let c = PassChooser.decide(plain: selection(.none, []), mirrored: none)
+        #expect(c.reason == .statusGuard, "a mirrored .none never wins")
     }
 }

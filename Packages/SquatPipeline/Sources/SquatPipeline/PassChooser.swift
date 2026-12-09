@@ -34,9 +34,12 @@ public struct PassDecision: Sendable, Equatable {
     public var mirrored: PassScore
     public var margin: Double
     public var reason: Reason
+    /// Frames on which the two sides' person anchors are co-located (0 = no counterpart found).
+    public var matchedFrames: Int
 
-    public init(plain: PassScore, mirrored: PassScore, margin: Double, reason: Reason) {
+    public init(plain: PassScore, mirrored: PassScore, margin: Double, reason: Reason, matchedFrames: Int = 0) {
         self.plain = plain; self.mirrored = mirrored; self.margin = margin; self.reason = reason
+        self.matchedFrames = matchedFrames
     }
 
     /// The pass the clip is analyzed with.
