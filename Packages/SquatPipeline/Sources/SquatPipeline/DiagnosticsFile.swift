@@ -5,8 +5,11 @@ import SquatCore
 //
 // Format v1, integers little-endian:
 //   "SQDG" (4 bytes ASCII), u16 formatVersion (= 1), u32 jsonLength, jsonLength bytes of UTF-8 JSON metadata
-//   (app/pipeline version, choice, full analyzer configuration, selection summary), u32 candidatesLength,
-//   then candidatesLength bytes of `CandidateSetCodec` data; nothing after it.
+//   (app/pipeline version, choice, full analyzer configuration, selection summary, and `"pass": "mirrored"` only
+//   when the mirrored pass was analyzed), u32 candidatesLength, then candidatesLength bytes of `CandidateSetCodec`
+//   data (v2 for a mirrored set, carrying the plain companion); nothing after it.
+// The container stays v1 for the mirror pass: the metadata `pass` key is optional (absent = plain), and the
+// candidate blob is authoritative for the pass and the companion; the key is a readable copy and is not checked.
 // Both sections are length-prefixed so a cut-short file is always `.truncated` (the LZFSE stream inside the
 // candidate blob cannot tell a missing tail from damage) and trailing bytes are `.corrupt`.
 // Never contains video, paths or a user name: only keypoints, times, the aspect ratio and the metadata above.
@@ -211,10 +214,15 @@ public enum DiagnosticsFileCodec {
         var choice: ChoiceDTO
         var analyzerConfiguration: ConfigurationDTO
         var selection: DiagnosticsSelectionSummary
+        /// "mirrored" when the stored candidates are the mirrored pass; omitted for plain, so a plain file has the
+        /// same keys (and a v1 candidate blob) as before. Decoded with `decodeIfPresent` (synthesized for an
+        /// Optional) and kept as a String, so an unknown value never rejects a file.
+        var pass: String?
 
         init(_ f: DiagnosticsFile) {
             appVersion = f.appVersion; pipelineVersion = f.pipelineVersion; choice = ChoiceDTO(f.choice)
             analyzerConfiguration = ConfigurationDTO(f.analyzerConfiguration); selection = f.selection
+            pass = f.candidates.pass == .mirrored ? "mirrored" : nil
         }
     }
 

@@ -23,7 +23,7 @@ public struct PersonDetection: Sendable, Equatable {
     }
 }
 
-/// Which Vision pass produced a `CandidateSet`'s `candidates` (mirror-pass T3). `.mirrored` candidates are
+/// Which Vision pass produced a `CandidateSet`'s `candidates` (mirror pass). `.mirrored` candidates are
 /// already mapped back to the original image (`MirrorMapping`), so everything downstream is unchanged.
 public enum DetectionPass: Sendable, Equatable {
     case plain
@@ -40,10 +40,14 @@ public struct CandidateSet: Sendable, Equatable {
     public var imageAspectRatio: Double
     /// Source-file PTS of the first kept frame (diagnostics).
     public var originalStartTime: TimeInterval
-    /// The pass `candidates` came from (T3 stub: not yet produced or stored by anything).
+    /// The pass `candidates` came from: `PassChooser` picks it once per clip in `PosePipeline.detectCandidates`;
+    /// stored by `CandidateSetCodec` (v1 data reads as `.plain`). Tracking, scoring and the picker only ever see
+    /// `candidates`, whichever pass that is.
     public var pass: DetectionPass
-    /// The plain pass's detections per frame (same indexing as `times`); non-nil only when `pass == .mirrored`.
-    /// Companion used to confirm mirrored fails (`PlainShadow`, `PlainConfirmation`).
+    /// The plain pass's detections per frame (same indexing as `times`, which both passes share); non-nil only
+    /// when `pass == .mirrored`. Companion used to confirm mirrored fails (`PlainShadow`, `PlainConfirmation`
+    /// in `PosePipeline.analyze(frames:set:analyzer:)`); never linked into tracks. A mirrored set without a
+    /// companion is valid and confirms no fail (every mirrored `.fail` becomes `.uncertain`).
     public var plainCandidates: [[PersonDetection]]?
 
     public init(
