@@ -161,7 +161,10 @@ struct MirrorMappingJointsTests {
 private let fixtureVideos: URL? = {
     let fm = FileManager.default
     let env = ProcessInfo.processInfo.environment["SQUAT_FIXTURE_VIDEOS"]
-    let path = (env?.isEmpty == false) ? env! : "Fixtures/videos"
+    // $SQUAT_FIXTURE_VIDEOS (use it from a git worktree, which has no videos), else this checkout's Fixtures/videos.
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let path = (env?.isEmpty == false) ? env! : repo.appendingPathComponent("Fixtures/videos").path
     var isDir: ObjCBool = false
     return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue ? URL(fileURLWithPath: path) : nil
 }()
