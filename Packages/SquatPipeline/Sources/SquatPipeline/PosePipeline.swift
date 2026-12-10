@@ -161,6 +161,10 @@ public typealias CandidateSource = @Sendable (VideoFrame) async throws -> [[Squa
 /// Receives the pass decision once per `detectCandidates` run that ran both passes (never for plain-only runs).
 public typealias PassDecisionHandler = @Sendable (PassDecision) -> Void
 
+/// P2b (STUB): receives the scout plan outcome once per `detectCandidates` run (`.noScout` for clips that are
+/// not scouted, including `scoutConfig == nil`).
+public typealias ScoutOutcomeHandler = @Sendable (ScoutPlan.Outcome) -> Void
+
 /// End-to-end: video file -> VideoProcessor + VisionPoseProvider -> SquatAnalyzer.
 public enum PosePipeline {
     /// Convenience over `report(videoAt:...)` that returns only the analysis.
@@ -194,12 +198,14 @@ public enum PosePipeline {
         candidateSource: CandidateSource? = nil,
         mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
-        pauseGate: PauseGate? = nil
+        pauseGate: PauseGate? = nil,
+        scoutConfig: ScoutPlan.Config? = ScoutPlan.Config()
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate)
+            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate,
+            analyzer: analyzer, scoutConfig: scoutConfig)
         guard let stageTiming else { return report(from: set, choice: .automatic, analyzer: analyzer, started: started) }
         // Same steps as `report(from:choice:analyzer:started:)`, split so link/score and analyze are timed apart.
         let selecting = ContinuousClock.now
@@ -279,7 +285,10 @@ public enum PosePipeline {
         mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
         pauseGate: PauseGate? = nil,
-        passDecision: PassDecisionHandler? = nil
+        passDecision: PassDecisionHandler? = nil,
+        analyzer: SquatAnalyzer = SquatAnalyzer(),
+        scoutConfig: ScoutPlan.Config? = ScoutPlan.Config(),
+        scoutOutcome: ScoutOutcomeHandler? = nil
     ) async throws -> CandidateSet {
         let (set, decision) = try await detectPasses(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,

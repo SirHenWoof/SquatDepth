@@ -120,8 +120,18 @@ public struct VideoProcessor: Sendable {
     /// It is not what a player shows: AVPlayer and AVAssetImageGenerator produce no image inside the
     /// empty edit. No pose is detected on the black frame, so the analyzer just sees one frame with no
     /// keypoints, which is harmless, and an overlay has nothing to draw there.
+    ///
+    /// P2b (STUB, not implemented yet): `range` (seconds on the NORMALIZED timeline, i.e. relative to the
+    /// clip's first frame) limits decoding to that closed range (AVAssetReader.timeRange); `timeOrigin` is the
+    /// clip's `originalStartTime` (source PTS of its first frame) so frame times stay on the whole-clip
+    /// timeline (nil = the first decoded frame is 0, as before); `stride` keeps every `stride`-th frame of
+    /// those the frame-rate cap keeps (1 = all). Frame `index` counts delivered frames from 0.
+    /// With `timeOrigin` given, `VideoProcessingResult.originalStartTime` is that origin.
     public func process(
         url: URL,
+        range: ClosedRange<TimeInterval>? = nil,
+        stride: Int = 1,
+        timeOrigin: TimeInterval? = nil,
         progress: AsyncStream<Double>.Continuation? = nil,
         handler: FrameHandler
     ) async throws -> VideoProcessingResult {
