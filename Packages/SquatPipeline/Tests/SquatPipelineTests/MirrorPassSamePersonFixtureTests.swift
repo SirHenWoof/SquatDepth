@@ -70,14 +70,25 @@ struct MirrorPassSamePersonFixtureTests {
         #expect(Double(withHip) / Double(window.count) >= 0.9, "hip on \(withHip) of \(window.count) frames")
     }
 
-    @Test(arguments: [("IMG_5296.mov", DetectionPass.plain), ("IMG_5569.mov", .plain), ("IMG_5643.mov", .plain),
-                      ("IMG_7330.mov", .mirrored), ("IMG_7510.mov", .mirrored)])
-    func committedClipsKeepTheirPassAndVerdict(_ name: String, _ pass: DetectionPass) async throws {
-        guard let url = SamePersonClips.fixture(name) else {
-            Issue.record("\(name) not found (set SQUAT_FIXTURE_VIDEOS); skipped")
-            return
-        }
-        let r = try await SamePersonClips.run(url)
+    // One test per clip so each is skipped on its own when its video is absent (`.enabled(if:)` is evaluated
+    // once per test, so a parameterized test could not skip a single argument).
+    @Test(.enabled(if: SamePersonClips.fixture("IMG_5296.mov") != nil, "IMG_5296.mov not found (set SQUAT_FIXTURE_VIDEOS)"))
+    func img5296KeepsPlainAndPasses() async throws { try await checkPassAndVerdict("IMG_5296.mov", .plain) }
+
+    @Test(.enabled(if: SamePersonClips.fixture("IMG_5569.mov") != nil, "IMG_5569.mov not found (set SQUAT_FIXTURE_VIDEOS)"))
+    func img5569KeepsPlainAndPasses() async throws { try await checkPassAndVerdict("IMG_5569.mov", .plain) }
+
+    @Test(.enabled(if: SamePersonClips.fixture("IMG_5643.mov") != nil, "IMG_5643.mov not found (set SQUAT_FIXTURE_VIDEOS)"))
+    func img5643KeepsPlainAndIsUncertain() async throws { try await checkPassAndVerdict("IMG_5643.mov", .plain) }
+
+    @Test(.enabled(if: SamePersonClips.fixture("IMG_7330.mov") != nil, "IMG_7330.mov not found (set SQUAT_FIXTURE_VIDEOS)"))
+    func img7330KeepsMirroredAndIsUncertain() async throws { try await checkPassAndVerdict("IMG_7330.mov", .mirrored) }
+
+    @Test(.enabled(if: SamePersonClips.fixture("IMG_7510.mov") != nil, "IMG_7510.mov not found (set SQUAT_FIXTURE_VIDEOS)"))
+    func img7510KeepsMirroredAndNeverPasses() async throws { try await checkPassAndVerdict("IMG_7510.mov", .mirrored) }
+
+    private func checkPassAndVerdict(_ name: String, _ pass: DetectionPass) async throws {
+        let r = try await SamePersonClips.run(try #require(SamePersonClips.fixture(name)))
         #expect(r.set.pass == pass, "\(name): \(describe(r))")
         let reps = r.analysis().reps
         try #require(!reps.isEmpty, "\(name): no reps")
