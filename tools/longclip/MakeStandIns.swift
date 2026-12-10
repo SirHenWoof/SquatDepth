@@ -7,6 +7,9 @@
 //   long-3m30.mov  IMG_7327 + its first 68 s
 //   long-4m45.mov  IMG_7327 twice
 // The out-dir is normally Fixtures/videos/long/ (gitignored by Fixtures/**/*.mov). Never commit the videos.
+// Only the first video track (its rotation transform kept) and the first audio track are copied; the source's
+// other audio and timed-metadata tracks are dropped. Re-running gives the same media bytes: only the movie
+// header's creation/modification times differ, so the LongClipStandInTests pins hold for any rebuild.
 import AVFoundation
 import Foundation
 
