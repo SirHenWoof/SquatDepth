@@ -24,7 +24,7 @@ extension CLI {
         }
     }
 
-    static func runFixtures(directory: String?, strict: Bool, json: Bool) async -> Int32 {
+    static func runFixtures(directory: String?, strict: Bool, json: Bool, passes: PassesMode) async -> Int32 {
         let fixtures = directory.map { URL(fileURLWithPath: $0) } ?? locateFixtures()
         guard let fixtures else {
             printError("could not find a Fixtures directory (run from the repo or pass its path)")
@@ -43,7 +43,7 @@ extension CLI {
         let labelFiles = ((try? FileManager.default.contentsOfDirectory(at: labelsDir, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-        struct Row: Encodable { var fixture: String; var status: String; var detail: [String] }
+        struct Row: Encodable { var fixture: String; var status: String; var pass: String?; var detail: [String] }
         var rows: [Row] = []
         var passed = 0, failed = 0, skipped = 0, soft = 0
 
@@ -55,24 +55,31 @@ extension CLI {
                 label = try FixtureLabel.decode(from: Data(contentsOf: file))
             } catch {
                 failed += 1
-                rows.append(Row(fixture: name, status: "FAIL", detail: ["label: \(error.localizedDescription)"]))
+                rows.append(Row(fixture: name, status: "FAIL", pass: nil, detail: ["label: \(error.localizedDescription)"]))
                 continue
             }
+            let passBox = PassBox()
             let outcome = await FixtureHarness.run(
                 label: label, videosDirectory: videosDir, manifest: manifest, strict: strict
-            ) { url in try await PosePipeline.analyze(videoAt: url) }
+            ) { url in
+                // Same as `PosePipeline.analyze(videoAt:)`, keeping the chosen pass for the table.
+                let set = try await PosePipeline.detectCandidates(videoAt: url, candidateSource: passes.plainOnlySource)
+                passBox.set(set.pass)
+                return PosePipeline.report(from: set, choice: .automatic, analyzer: SquatAnalyzer()).analysis
+            }
+            let pass = passBox.value.map(PassOutput.column(for:))
             if Task.isCancelled { printError("cancelled"); return 130 }
             switch outcome {
             case .passed(let misses):
                 passed += 1
                 soft += misses.count
-                rows.append(Row(fixture: label.video, status: "PASS", detail: misses.map { "soft: " + issueText($0) }))
+                rows.append(Row(fixture: label.video, status: "PASS", pass: pass, detail: misses.map { "soft: " + issueText($0) }))
             case .failed(let issues):
                 failed += 1
-                rows.append(Row(fixture: label.video, status: "FAIL", detail: issues.map(issueText)))
+                rows.append(Row(fixture: label.video, status: "FAIL", pass: pass, detail: issues.map(issueText)))
             case .skipped(let reason):
                 skipped += 1
-                rows.append(Row(fixture: label.video, status: "SKIP", detail: [reason]))
+                rows.append(Row(fixture: label.video, status: "SKIP", pass: nil, detail: [reason]))
             }
         }
 
@@ -90,7 +97,8 @@ extension CLI {
             if rows.isEmpty { print("No labelled fixtures in \(labelsDir.path)") }
             let width = max(rows.map(\.fixture.count).max() ?? 0, 7)
             for row in rows {
-                print(row.fixture.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + row.status)
+                print(row.fixture.padding(toLength: width, withPad: " ", startingAt: 0) + "  "
+                      + row.status.padding(toLength: 4, withPad: " ", startingAt: 0) + "  " + (row.pass ?? "-"))
                 for d in row.detail { print("    - \(d)") }
             }
             print("Summary: \(passed) passed, \(failed) failed, \(skipped) skipped, \(soft) soft misses"
@@ -115,4 +123,12 @@ extension CLI {
         case .analysisFailed(let m): "analysis failed: \(m)"
         }
     }
+}
+
+/// The pass the fixture closure ran with (the harness closure only returns the analysis).
+private final class PassBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: DetectionPass?
+    var value: DetectionPass? { lock.withLock { stored } }
+    func set(_ p: DetectionPass) { lock.withLock { stored = p } }
 }

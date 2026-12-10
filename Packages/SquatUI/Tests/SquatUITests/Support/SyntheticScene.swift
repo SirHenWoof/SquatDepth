@@ -122,8 +122,8 @@ enum SyntheticScene {
     /// The reference recomputation the builder must agree with (same calls as its contract).
     static func reference(_ session: AnalysisSession) -> (frames: [PoseFrame], analysis: AnalysisResult, trace: AnalysisTrace) {
         let frames = session.selection.poseFrames(for: session.choice, in: session.candidates)
-        let r = SquatAnalyzer(configuration: session.analyzerConfiguration)
-            .analyzeWithTrace(frames: frames, imageAspectRatio: session.candidates.imageAspectRatio)
+        let r = PosePipeline.analyze(
+            frames: frames, set: session.candidates, analyzer: SquatAnalyzer(configuration: session.analyzerConfiguration))
         return (frames, r.result, r.trace)
     }
 }

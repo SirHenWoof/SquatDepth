@@ -6,10 +6,10 @@ import SquatPipeline
 /// so `--json` stdout stays machine-parseable.
 enum CLI {
     static let usage = """
-        usage: squat-cli [--json] [--timing] [--] <video-or-directory>
-               squat-cli [--json] [--timing] --track <id> [--] <video>
-               squat-cli --fixtures [--strict] [--] [Fixtures-directory]
-               squat-cli --debug [--sample <N>] [--out <dir>] [--track <id>] [--] <video>
+        usage: squat-cli [--json] [--timing] [--passes plain|auto] [--] <video-or-directory>
+               squat-cli [--json] [--timing] [--passes plain|auto] --track <id> [--] <video>
+               squat-cli --fixtures [--strict] [--passes plain|auto] [--] [Fixtures-directory]
+               squat-cli --debug [--sample <N>] [--out <dir>] [--track <id>] [--passes plain|auto] [--] <video>
                squat-cli --replay [--json | --debug [--out <dir>]] [--track <id>] [--] <file.squatdiag>
 
         options:
@@ -17,10 +17,18 @@ enum CLI {
           --timing     per-stage wall times (open, decode+convert, Vision, link/score, analyze, total),
                        frames/s and peak memory footprint; with --json a "timing" object per clip
                        (peak footprint is process-wide, so with a directory it is the peak so far)
+          --passes <m> detection passes: auto (default) runs Vision on the plain and the mirrored frame and
+                       picks one pass per clip; plain runs the plain pass only (the pre-mirror baseline and
+                       escape hatch). A mirrored clip prints `pass: mirrored` (JSON "pass": "mirrored"), a
+                       plain one prints nothing extra; --fixtures adds a pass column; --debug summary.txt
+                       lists both passes' scores and the margin decision. Not with --replay
           --fixtures   run every labelled clip in Fixtures/ and print a table
           --strict     (with --fixtures) treat 'uncertain' vs definite labels as failures
                        (also enabled by SQUAT_STRICT_FIXTURES=1/true/yes)
-          --debug      write frames.csv (last column chosen_track), summary.txt (selection + track table), annotated key-frame PNGs (every track drawn in its own colour, chosen = thick white) and index.html for ONE clip
+          --debug      write frames.csv (columns ..., trimmed, chosen_track: trimmed = outside every analysis
+                       window), summary.txt (an 'analysis windows' line: one window per set, or whole clip;
+                       selection + track table), annotated key-frame PNGs (every track drawn in its own colour,
+                       chosen = thick white) and index.html for ONE clip
                        (default folder: <repo>/Fixtures/debug/<clip>/, gitignored: contains images of people)
           --sample <N> (with --debug) also write N evenly spaced skeleton-annotated frames (1...60) as
                        sample_NNN_fNNNN.png, even when no reps are detected
@@ -41,6 +49,19 @@ enum CLI {
         provisional proxy for iPhone; verify on device.
         """
 
+    /// `--passes`: `auto` = both passes and the chooser, `plain` = the plain pass only.
+    enum PassesMode: String {
+        case plain, auto
+
+        /// The injected plain-only source for `plain` (Vision on the plain frame, one person list per frame);
+        /// nil for `auto`, which lets the pipeline run both passes itself.
+        var plainOnlySource: CandidateSource? {
+            guard self == .plain else { return nil }
+            let provider = VisionPoseProvider()
+            return { frame in try await provider.detectCandidates(in: frame) }
+        }
+    }
+
     static let videoExtensions: Set<String> = ["mov", "mp4", "m4v", "hevc"]
 
     /// Makes Ctrl-C cancel `task`. Deliberately a nonisolated function: a handler closure written in
@@ -59,6 +80,8 @@ enum CLI {
         var outDir: String?
         var sampleCount: Int?
         var track: TrackID?
+        var passes = PassesMode.auto
+        var passesGiven = false
         var positional: [String] = []
         var optionsEnded = false
         var args = arguments[...]
@@ -80,6 +103,12 @@ enum CLI {
                     printError("--track needs an integer track id\n\(usage)"); return 2
                 }
                 track = id
+            case "--passes":
+                guard let value = args.popFirst(), let mode = PassesMode(rawValue: value) else {
+                    printError("--passes needs plain|auto\n\(usage)"); return 2
+                }
+                passes = mode
+                passesGiven = true
             case "--": optionsEnded = true
             case "--json": json = true
             case "--timing": timing = true
@@ -107,6 +136,7 @@ enum CLI {
             if fixtures || timing || sampleCount != nil {
                 printError("--replay does not apply with --fixtures, --timing or --sample\n\(usage)"); return 2
             }
+            if passesGiven { printError("--passes does not apply with --replay (the file records its pass)\n\(usage)"); return 2 }
             if outDir != nil && !debug { printError("--out only applies with --debug\n\(usage)"); return 2 }
             if debug && json { printError("--debug does not apply with --json\n\(usage)"); return 2 }
             guard positional.count == 1, let path = positional.first else {
@@ -129,15 +159,15 @@ enum CLI {
         }
         if debug {
             guard !fixtures, !json, positional.count == 1, let path = positional.first else { printError(usage); return 2 }
-            return await runDebug(path: path, out: outDir, sampleCount: sampleCount ?? 0, track: track)
+            return await runDebug(path: path, out: outDir, sampleCount: sampleCount ?? 0, track: track, passes: passes)
         }
         if fixtures {
             guard positional.count <= 1 else { printError(usage); return 2 }
-            return await runFixtures(directory: positional.first, strict: strict, json: json)
+            return await runFixtures(directory: positional.first, strict: strict, json: json, passes: passes)
         }
         guard positional.count == 1, let path = positional.first else { printError(usage); return 2 }
-        if let track { return await runManualTrack(path: path, track: track, json: json, timing: timing) }
-        return await runAnalysis(path: path, json: json, timing: timing)
+        if let track { return await runManualTrack(path: path, track: track, json: json, timing: timing, passes: passes) }
+        return await runAnalysis(path: path, json: json, timing: timing, passes: passes)
     }
 
     // MARK: - Replay (--replay file.squatdiag)
@@ -194,7 +224,7 @@ enum CLI {
             } catch {
                 printError("\(name): could not write debug output (\(error.localizedDescription))"); return 1
             }
-            printHuman(file: url, report: d.report, showName: false, choice: manualTrack)
+            printHuman(file: url, report: d.report, showName: false, choice: manualTrack, pass: file.candidates.pass)
             printSelection(d.selection, automaticLabel: manualTrack != nil)
             print(versions)
             print(DebugWriter.imagesSkippedNote)
@@ -204,9 +234,10 @@ enum CLI {
         if json {
             var item = JSONReport(file: name, report: d.report, error: nil)
             item.choice = manualTrack.map { .track($0) }
+            item.pass = PassOutput.jsonValue(for: file.candidates.pass)
             emitJSON(.single(item))
         } else {
-            printHuman(file: url, report: d.report, showName: false, choice: manualTrack)
+            printHuman(file: url, report: d.report, showName: false, choice: manualTrack, pass: file.candidates.pass)
             print(versions)
             print(notice)
         }
@@ -236,7 +267,7 @@ enum CLI {
 
     /// One decode, one `SubjectSelection.select`, then the chosen track is analyzed with the selection as
     /// built (never relinked or rescored). Exit 1 with no reps for an id the selection does not know.
-    private static func runManualTrack(path: String, track: TrackID, json: Bool, timing: Bool) async -> Int32 {
+    private static func runManualTrack(path: String, track: TrackID, json: Bool, timing: Bool, passes: PassesMode) async -> Int32 {
         guard FileManager.default.fileExists(atPath: path) else {
             printError("no such file: \(path)")
             return 1
@@ -245,7 +276,7 @@ enum CLI {
         do {
             let started = ContinuousClock.now
             let recorder = timing ? StageRecorder() : nil
-            let (set, selection) = try await candidatesAndSelection(file, stageTiming: recorder?.handler)
+            let (set, selection, _) = try await candidatesAndSelection(file, passes: passes, stageTiming: recorder?.handler)
             if let message = ManualTrackOutput.unknownTrackMessage(track, in: selection) {
                 printError(message)
                 return 1
@@ -257,10 +288,11 @@ enum CLI {
             if json {
                 var item = JSONReport(file: file.lastPathComponent, report: report, error: nil)
                 item.choice = .track(track)
+                item.pass = PassOutput.jsonValue(for: set.pass)
                 item.timing = timings
                 emitJSON(.single(item))
             } else {
-                printHuman(file: file, report: report, showName: false, choice: track)
+                printHuman(file: file, report: report, showName: false, choice: track, pass: set.pass)
                 if let timings { printTiming(timings) }
                 print(notice)
             }
@@ -276,15 +308,25 @@ enum CLI {
 
     /// Stage 1 (decode + Vision, with progress) and the single automatic selection over its tracks.
     private static func candidatesAndSelection(
-        _ file: URL, stageTiming: StageTimingHandler? = nil
-    ) async throws -> (CandidateSet, SubjectSelection) {
+        _ file: URL, passes: PassesMode, stageTiming: StageTimingHandler? = nil
+    ) async throws -> (CandidateSet, SubjectSelection, PassDecision?) {
+        let decision = DecisionBox()
         let set = try await withProgress(file) { continuation in
-            try await PosePipeline.detectCandidates(videoAt: file, progress: continuation, stageTiming: stageTiming)
+            try await PosePipeline.detectCandidates(
+                videoAt: file, progress: continuation, candidateSource: passes.plainOnlySource,
+                stageTiming: stageTiming, passDecision: { decision.set($0) })
         }
         let selecting = ContinuousClock.now
         let selection = SubjectSelection.select(from: set)
         stageTiming?(.linkScore, seconds(since: selecting))
-        return (set, selection)
+        return (set, selection, decision.value)
+    }
+
+    private final class DecisionBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: PassDecision?
+        var value: PassDecision? { lock.withLock { stored } }
+        func set(_ d: PassDecision) { lock.withLock { stored = d } }
     }
 
     /// Wall-clock seconds since `start`, so `processed in` with --track covers decoding as it does without.
@@ -295,7 +337,7 @@ enum CLI {
 
     // MARK: - Analysis
 
-    private static func runAnalysis(path: String, json: Bool, timing: Bool) async -> Int32 {
+    private static func runAnalysis(path: String, json: Bool, timing: Bool, passes: PassesMode) async -> Int32 {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
             printError("no such file or directory: \(path)")
@@ -327,14 +369,15 @@ enum CLI {
             do {
                 let started = ContinuousClock.now
                 let recorder = timing ? StageRecorder() : nil
-                let report = try await analyzeWithProgress(file, stageTiming: recorder?.handler)
+                let (report, pass) = try await analyzeWithProgress(file, passes: passes, stageTiming: recorder?.handler)
                 let timings = recorder?.timings(total: seconds(since: started), frameCount: report.diagnostics.frameCount)
                 if json {
                     var item = JSONReport(file: file.lastPathComponent, report: report, error: nil)
+                    item.pass = PassOutput.jsonValue(for: pass)
                     item.timing = timings
                     jsonItems.append(item)
                 } else {
-                    printHuman(file: file, report: report, showName: files.count > 1)
+                    printHuman(file: file, report: report, showName: files.count > 1, pass: pass)
                     if let timings { printTiming(timings) }
                 }
             } catch is CancellationError {
@@ -357,7 +400,7 @@ enum CLI {
 
     // MARK: - Debug bundle
 
-    private static func runDebug(path: String, out: String?, sampleCount: Int, track: TrackID?) async -> Int32 {
+    private static func runDebug(path: String, out: String?, sampleCount: Int, track: TrackID?, passes: PassesMode) async -> Int32 {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
             printError("no such file: \(path)")
@@ -371,21 +414,23 @@ enum CLI {
             let debug: DebugReport
             if let track {
                 let started = ContinuousClock.now
-                let (set, selection) = try await candidatesAndSelection(file)
+                let (set, selection, decision) = try await candidatesAndSelection(file, passes: passes)
                 if let message = ManualTrackOutput.unknownTrackMessage(track, in: selection) {
                     printError(message)
                     return 1
                 }
                 var d = PosePipeline.debugReport(from: set, selection: selection, choice: .track(track), analyzer: SquatAnalyzer())
                 d.report.diagnostics.processingTime = seconds(since: started)
+                d.passDecision = decision
                 debug = d
             } else {
                 debug = try await withProgress(file) { continuation in
-                    try await PosePipeline.debugReport(videoAt: file, progress: continuation)
+                    try await PosePipeline.debugReport(
+                        videoAt: file, progress: continuation, candidateSource: passes.plainOnlySource)
                 }
             }
             let output = try await DebugWriter.write(debug, clipName: clip, videoURL: file, outputDirectory: outURL, sampleCount: sampleCount)
-            printHuman(file: file, report: debug.report, showName: false, choice: track)
+            printHuman(file: file, report: debug.report, showName: false, choice: track, pass: debug.passDecision?.chosen ?? .plain)
             printSelection(debug.selection, automaticLabel: track != nil)
             if sampleCount > 0 {
                 print("Wrote \(output.samplePNGs.count) sample PNGs.")
@@ -410,10 +455,17 @@ enum CLI {
     }
 
     /// Runs the pipeline while rendering progress on stderr.
-    private static func analyzeWithProgress(_ file: URL, stageTiming: StageTimingHandler? = nil) async throws -> PipelineReport {
-        try await withProgress(file) { continuation in
-            try await PosePipeline.report(videoAt: file, progress: continuation, stageTiming: stageTiming)
-        }
+    /// Same stages and numbers as `PosePipeline.report(videoAt:)` (one selection over the chosen pass, then the
+    /// automatic analysis), split so the chosen pass can be shown. `--passes plain` injects the plain-only source.
+    private static func analyzeWithProgress(
+        _ file: URL, passes: PassesMode, stageTiming: StageTimingHandler? = nil
+    ) async throws -> (PipelineReport, DetectionPass) {
+        let started = ContinuousClock.now
+        let (set, selection, _) = try await candidatesAndSelection(file, passes: passes, stageTiming: stageTiming)
+        var report = PosePipeline.report(from: set, selection: selection, choice: .automatic, analyzer: SquatAnalyzer(),
+                                         stageTiming: stageTiming)
+        report.diagnostics.processingTime = seconds(since: started)
+        return (report, set.pass)
     }
 
     // MARK: - Timing (--timing)
@@ -480,10 +532,12 @@ enum CLI {
 
     // MARK: - Human output
 
-    private static func printHuman(file: URL, report: PipelineReport, showName: Bool, choice: TrackID? = nil) {
+    private static func printHuman(file: URL, report: PipelineReport, showName: Bool, choice: TrackID? = nil,
+                                   pass: DetectionPass = .plain) {
         let a = report.analysis, d = report.diagnostics
         print(showName ? "== \(file.lastPathComponent) ==" : "Video: \(file.lastPathComponent)")
         if let choice { print(ManualTrackOutput.choiceLine(track: choice)) }
+        if let line = PassOutput.line(for: pass) { print(line) }
         if a.reps.isEmpty {
             print("Reps: none detected")
         } else {
@@ -577,6 +631,8 @@ enum CLI {
         var notice: String = CLI.notice
         /// Only set with --track; nil is omitted by the synthesized encoder, so output without it is unchanged.
         var choice: ManualTrackOutput.JSONChoice?
+        /// Only set for a mirrored clip ("mirrored"); omitted when nil, so plain output is unchanged.
+        var pass: String?
         /// Only set with --timing; omitted when nil, so output without the flag is unchanged.
         var timing: StageTimings?
 

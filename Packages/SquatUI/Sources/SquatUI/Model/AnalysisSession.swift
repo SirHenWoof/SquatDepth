@@ -30,4 +30,13 @@ public struct AnalysisSession: Sendable, Equatable {
         self.report = report
         self.analyzerConfiguration = analyzerConfiguration
     }
+
+    /// The display<->source map of the analysed part (T3): `PlaybackTimeMap.make` over
+    /// `report.diagnostics.analysisWindows`, `candidates.times` and `candidates.originalStartTime`. The identity
+    /// when nothing was trimmed (no windows).
+    var playbackTimeMap: PlaybackTimeMap {
+        PlaybackTimeMap.make(
+            windows: report.diagnostics.analysisWindows, times: candidates.times,
+            timeOffset: candidates.originalStartTime)
+    }
 }

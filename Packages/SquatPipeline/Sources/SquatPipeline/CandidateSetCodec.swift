@@ -30,12 +30,23 @@ public enum CandidateSetCodecError: Error, Equatable, Sendable {
 ///   Float64 x, Float64 y, Float64 confidence.
 /// Doubles round-trip bit-exactly (incl. -0.0, subnormals, NaN payloads). Decoding never traps on bad input.
 ///
+/// Format v2 (mirror pass) = the v1 header with version 2, and the v1 payload followed by an OPTIONAL trailing
+/// section (inside the compressed payload): u8 pass (0 = plain, 1 = mirrored), u8 hasCompanion (0/1), then, when
+/// 1, the plain companion (`CandidateSet.plainCandidates`): exactly frameCount frames in the per-frame layout
+/// above (same string table). A v2 payload that ends right after the candidates is a plain set with no companion;
+/// a plain pass with a companion, or any other flag value, is `.corrupt`.
+/// Writing: a `.plain` set is written as v1, byte-identical to builds before the mirror pass (so they still read
+/// it); a `.mirrored` set is written as v2. `currentVersion` (2) is the newest version this build reads; v1
+/// always decodes as `.plain` without a companion.
+///
 /// The string table exists because `Joint` has no raw value: the decoder maps names, not case order, so a
 /// reordered or extended `Joint` still reads old files. Names the decoder does not know are skipped (their
 /// values are consumed and dropped) rather than rejected.
 public enum CandidateSetCodec {
     public static let magic = "SQDC"
-    public static let currentVersion = 1
+    public static let currentVersion = 2
+    /// The version a `.plain` set is written as (no trailing section).
+    static let plainVersion = 1
 
     static let headerSize = 10
     /// Upper bound on the declared decompressed size, so a corrupt header cannot trigger a huge allocation.
@@ -66,13 +77,21 @@ public enum CandidateSetCodec {
 
     // MARK: encode
 
+    /// Throws `.unencodable` when times and candidates (or the companion) differ in length, when a plain set
+    /// carries a companion, or when a count overflows its field width.
     public static func encode(_ set: CandidateSet) throws -> Data {
         guard set.times.count == set.candidates.count, set.times.count <= Int(UInt32.max) else {
             throw CandidateSetCodecError.unencodable
         }
+        if let companion = set.plainCandidates {
+            guard set.pass == .mirrored, companion.count == set.times.count else { throw CandidateSetCodecError.unencodable }
+        }
+        let version = set.pass == .plain ? plainVersion : currentVersion
         var w = ByteWriter()
         let totalPeople = set.candidates.reduce(0) { $0 + $1.count }
-        w.bytes.reserveCapacity(64 + set.times.count * 10 + totalPeople * (2 + v1Table.count * 24))
+            + (set.plainCandidates?.reduce(0) { $0 + $1.count } ?? 0)
+        let frameBytes = set.times.count * (set.plainCandidates == nil ? 10 : 12)
+        w.bytes.reserveCapacity(64 + frameBytes + totalPeople * (2 + v1Table.count * 24))
 
         w.u16(UInt16(v1Table.count))
         for joint in v1Table {
@@ -84,7 +103,28 @@ public enum CandidateSetCodec {
         w.f64(set.originalStartTime)
         w.u32(UInt32(set.times.count))
         for t in set.times { w.f64(t) }
-        for frame in set.candidates {
+        try writeFrames(set.candidates, into: &w)
+        if version >= 2 {
+            w.u8(set.pass == .mirrored ? 1 : 0)
+            w.u8(set.plainCandidates == nil ? 0 : 1)
+            if let companion = set.plainCandidates { try writeFrames(companion, into: &w) }
+        }
+        let payload = w.bytes
+        guard payload.count <= maxPayloadLength else { throw CandidateSetCodecError.unencodable }
+
+        var out = Data(capacity: headerSize + payload.count / 2)
+        out.append(contentsOf: Array(magic.utf8))
+        var header = ByteWriter()
+        header.u16(UInt16(version))
+        header.u32(UInt32(payload.count))
+        out.append(contentsOf: header.bytes)
+        out.append(try compress(payload))
+        return out
+    }
+
+    /// Per frame: u16 personCount, per person u16 jointMask + the set joints' x, y, confidence.
+    private static func writeFrames(_ frames: [[PersonDetection]], into w: inout ByteWriter) throws {
+        for frame in frames {
             guard frame.count <= Int(UInt16.max) else { throw CandidateSetCodecError.unencodable }
             w.u16(UInt16(frame.count))
             for person in frame {
@@ -101,17 +141,6 @@ public enum CandidateSetCodec {
                 }
             }
         }
-        let payload = w.bytes
-        guard payload.count <= maxPayloadLength else { throw CandidateSetCodecError.unencodable }
-
-        var out = Data(capacity: headerSize + payload.count / 2)
-        out.append(contentsOf: Array(magic.utf8))
-        var header = ByteWriter()
-        header.u16(UInt16(currentVersion))
-        header.u32(UInt32(payload.count))
-        out.append(contentsOf: header.bytes)
-        out.append(try compress(payload))
-        return out
     }
 
     // MARK: decode
@@ -125,7 +154,9 @@ public enum CandidateSetCodec {
 
         let header = Array(data.prefix(headerSize))
         let version = Int(header[4]) | Int(header[5]) << 8
-        guard version == currentVersion else { throw CandidateSetCodecError.unsupportedVersion(version) }
+        guard version == plainVersion || version == currentVersion else {
+            throw CandidateSetCodecError.unsupportedVersion(version)
+        }
         let payloadLength = Int(header[6]) | Int(header[7]) << 8 | Int(header[8]) << 16 | Int(header[9]) << 24
         guard payloadLength <= maxPayloadLength else { throw CandidateSetCodecError.corrupt }
 
@@ -134,11 +165,11 @@ public enum CandidateSetCodec {
         let payload = try decompress(compressed, expectedLength: payloadLength)
         return try payload.withUnsafeBytes { raw in
             var r = ByteReader(buffer: raw)
-            return try parsePayload(&r)
+            return try parsePayload(&r, version: version)
         }
     }
 
-    private static func parsePayload(_ r: inout ByteReader) throws -> CandidateSet {
+    private static func parsePayload(_ r: inout ByteReader, version: Int) throws -> CandidateSet {
         let nameCount = Int(try r.u16())
         guard nameCount <= 16 else { throw CandidateSetCodecError.corrupt }  // u16 mask holds 16 bits
         let known = Dictionary(uniqueKeysWithValues: SquatCore.Joint.allCases.map { (name(of: $0), $0) })
@@ -166,8 +197,38 @@ public enum CandidateSetCodec {
         times.reserveCapacity(frameCount)
         for _ in 0..<frameCount { times.append(try r.f64()) }
 
-        var candidates: [[PersonDetection]] = []
-        candidates.reserveCapacity(frameCount)
+        let candidates = try readFrames(frameCount, table: table, validMask: validMask, from: &r)
+        var pass = DetectionPass.plain
+        var companion: [[PersonDetection]]?
+        if version >= 2, r.remaining > 0 {
+            switch try r.u8() {
+            case 0: pass = .plain
+            case 1: pass = .mirrored
+            default: throw CandidateSetCodecError.corrupt
+            }
+            switch try r.u8() {
+            case 0: break
+            case 1:
+                guard pass == .mirrored else { throw CandidateSetCodecError.corrupt }  // plain carries no companion
+                companion = try readFrames(frameCount, table: table, validMask: validMask, from: &r)
+            default: throw CandidateSetCodecError.corrupt
+            }
+        }
+        guard r.remaining == 0 else { throw CandidateSetCodecError.corrupt }
+        return CandidateSet(
+            times: times, candidates: candidates, imageAspectRatio: aspect, originalStartTime: start,
+            pass: pass, plainCandidates: companion)
+    }
+
+    /// `frameCount` frames in the `writeFrames` layout. Counts are checked against the bytes left before any
+    /// allocation, so corrupt counts throw instead of allocating or trapping.
+    private static func readFrames(
+        _ frameCount: Int, table: [SquatCore.Joint?], validMask: UInt16, from r: inout ByteReader
+    ) throws -> [[PersonDetection]] {
+        // Each frame needs >= 2 bytes (its person count).
+        guard frameCount <= r.remaining / 2 else { throw CandidateSetCodecError.corrupt }
+        var frames: [[PersonDetection]] = []
+        frames.reserveCapacity(frameCount)
         for _ in 0..<frameCount {
             let people = Int(try r.u16())
             guard people <= r.remaining / 2 else { throw CandidateSetCodecError.corrupt }
@@ -178,16 +239,15 @@ public enum CandidateSetCodec {
                 guard mask & ~validMask == 0 else { throw CandidateSetCodecError.corrupt }
                 var joints: [SquatCore.Joint: Keypoint] = [:]
                 joints.reserveCapacity(mask.nonzeroBitCount)
-                for bit in 0..<nameCount where mask & (1 << UInt16(bit)) != 0 {
+                for bit in 0..<table.count where mask & (1 << UInt16(bit)) != 0 {
                     let k = Keypoint(x: try r.f64(), y: try r.f64(), confidence: try r.f64())
                     if let joint = table[bit] { joints[joint] = k }
                 }
                 frame.append(PersonDetection(joints: joints))
             }
-            candidates.append(frame)
+            frames.append(frame)
         }
-        guard r.remaining == 0 else { throw CandidateSetCodecError.corrupt }
-        return CandidateSet(times: times, candidates: candidates, imageAspectRatio: aspect, originalStartTime: start)
+        return frames
     }
 
     // MARK: compression

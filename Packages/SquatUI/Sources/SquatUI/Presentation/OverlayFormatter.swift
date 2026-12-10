@@ -27,6 +27,7 @@ enum OverlayFormatter {
             hipLineLabel: Copy.hipLineLabel,
             legend: topOfKneeOffset == 0 ? Copy.overlayLegend : nil,
             noMeasurementText: Copy.noMeasurementChip,
+            notAnalysedText: Copy.notAnalysedChip,
             viewCaveat: caveat)
     }
 

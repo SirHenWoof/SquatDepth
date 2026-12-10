@@ -24,11 +24,16 @@ import Testing
 
 final class FakeHistory: HistoryRecording, @unchecked Sendable {
     struct Save {
-        var session: AnalysisSession; var thumbnail: Data; var videoSource: URL?; var onMain: Bool; var id: UUID
-        /// Whether `videoSource` was a file on disk when `save` was called (false when nil).
+        var session: AnalysisSession; var thumbnail: Data; var video: HistoryVideoSource?; var onMain: Bool; var id: UUID
+        /// Whether the source file was on disk when `save` was called (false when nil).
         var videoSourceExisted: Bool = false
+        /// The file the video comes from (`.full` or `.trimmed`), nil when none is kept.
+        var videoSource: URL? { video?.url }
     }
-    struct Update { var id: UUID; var session: AnalysisSession; var onMain: Bool }
+    struct Update {
+        var id: UUID; var session: AnalysisSession; var onMain: Bool; var video: HistoryVideoSource? = nil
+        var videoSource: URL? { video?.url }
+    }
     struct Boom: Error {}
 
     private let lock = NSLock()
@@ -46,14 +51,14 @@ final class FakeHistory: HistoryRecording, @unchecked Sendable {
     func gateSaves() { lock.withLock { saveGate = DispatchSemaphore(value: 0) } }
     func openSaves() { lock.withLock { saveGate }?.signal() }
 
-    func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?) async throws -> UUID {
+    func save(_ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?) async throws -> UUID {
         let main = pthread_main_np() != 0
         let id = UUID()
-        let existed = videoSource.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let existed = video.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
         if let gate = lock.withLock({ saveGate }) { passGate(gate) }  // stays open for later saves
         let fail = lock.withLock { () -> Bool in
             _saves.append(Save(
-                session: session, thumbnail: thumbnail, videoSource: videoSource, onMain: main, id: id,
+                session: session, thumbnail: thumbnail, video: video, onMain: main, id: id,
                 videoSourceExisted: existed))
             return _failSave
         }
@@ -61,10 +66,10 @@ final class FakeHistory: HistoryRecording, @unchecked Sendable {
         return id
     }
 
-    func updateChoice(id: UUID, session: AnalysisSession) async throws {
+    func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) async throws {
         let main = pthread_main_np() != 0
         let fail = lock.withLock { () -> Bool in
-            _updates.append(Update(id: id, session: session, onMain: main))
+            _updates.append(Update(id: id, session: session, onMain: main, video: video))
             return _failUpdate
         }
         if fail { throw Boom() }
@@ -492,5 +497,268 @@ struct AnalysisViewModelHistoryTests {
         let s = PersonScenes.session(PersonScenes.chosenCandidates, url: picked)
         let frames = FakeFrameImageProvider(error: FrameImageError.unreadable)
         await #expect(throws: (any Error).self) { _ = try await HistoryThumbnail.jpegData(for: s, frames: frames) }
+    }
+}
+
+// MARK: T4a: the trimmed video in history
+
+// CONTRACT (T4a)
+//  * With keepVideos on and `session.report.diagnostics.analysisWindows` non-empty, `save` gets
+//    `.trimmed(session.videoURL, segments:)` where segments are
+//    `PlaybackTimeMap.make(windows:times: candidates.times, timeOffset: candidates.originalStartTime).segments`
+//    mapped to `sourceRange` (source player time, so the offset and the midpoint boundaries are applied).
+//  * Empty windows -> `.full(session.videoURL)`; keepVideos off -> nil (nothing is exported).
+//  * A re-pick passes the same kind of source, built from the NEW session's windows, to `updateChoice`.
+//  * The working copy outlives the export: reset / a new import right after the first save waits for it.
+extension AnalysisViewModelHistoryTests {
+    private static let windows: [ClosedRange<TimeInterval>] = [1.0...2.0, 4.0...5.0]
+    private static let originalStart: TimeInterval = 0.5
+
+    /// One deep squatter and one shallow bobber (`.chosen`, both pickable), with `windows` set on the report.
+    private func windowed(_ url: URL, windows: [ClosedRange<TimeInterval>]) throws -> (AnalysisSession, [TrackID]) {
+        let set = SyntheticScene.candidates([
+            SyntheticLifter(depths: [0.4], cx: 0.3), SyntheticLifter(depths: [-0.3], cx: 0.75),
+        ], originalStart: Self.originalStart)
+        var s = SyntheticScene.session(set)
+        s.videoURL = url
+        s.report.diagnostics.analysisWindows = windows
+        try #require(s.selection.status == .chosen)
+        return (s, s.selection.pickableTracks())
+    }
+
+    private func expectedSegments(_ session: AnalysisSession) -> [Range<TimeInterval>] {
+        PlaybackTimeMap.make(
+            windows: session.report.diagnostics.analysisWindows, times: session.candidates.times,
+            timeOffset: session.candidates.originalStartTime).segments.map(\.sourceRange)
+    }
+
+    @Test func keepVideoWithWindowsSavesATrimmedSourceInSourcePlayerTime() async throws {
+        let rig = make(keepVideos: true)
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let (s, _) = try windowed(file, windows: Self.windows)
+        let expected = expectedSegments(s)
+        try #require(expected.count == 2)
+        try #require(expected[0].lowerBound > 1.4, "the 0.5 s original start is part of the segments")
+        try await run(rig, s)
+        #expect(rig.history.saves.count == 1)
+        #expect(rig.history.saves.first?.video == .trimmed(file, segments: expected))
+    }
+
+    @Test func keepVideoWithoutWindowsSavesAFullSource() async throws {
+        let rig = make(keepVideos: true)
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let (s, _) = try windowed(file, windows: [])
+        try await run(rig, s)
+        #expect(rig.history.saves.first?.video == .full(file))
+    }
+
+    @Test func keepVideosOffSavesNoSourceEvenWithWindows() async throws {
+        let rig = make(keepVideos: false)
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let (s, pickable) = try windowed(file, windows: Self.windows)
+        try await run(rig, s)
+        #expect(rig.history.saves.count == 1)
+        #expect(rig.history.saves.first?.video == nil)
+        rig.vm.changePerson()
+        rig.vm.choosePerson(pickable[1])
+        let ok = await waitForPhase(rig.vm, "re-picked") { $0.resultsSession?.choice == .track(pickable[1]) }
+        try #require(ok)
+        await rig.vm.waitForInFlightWork()
+        #expect(rig.history.updates.first?.video == nil, "nothing is re-exported either")
+    }
+
+    // MARK: Re-pick
+
+    private func makeRepick(keepVideos: Bool, newReport: PipelineReport?) -> (Rig, ReanalyzeProbe) {
+        let recorder = OrderRecorder()
+        let analyzer = FakeAnalyzer()
+        let importer = OrderRecordingImporter(recorder: recorder)
+        let player = FakePlayer(recorder: recorder)
+        let timeline = OverlayTimeline(frames: (0..<10).map { OverlayFrame(time: Double($0) / 30, hasDetection: true) })
+        let playback = PlaybackModel(player: player, buildTimeline: BuildProbe(.ready(timeline)).closure)
+        let history = FakeHistory()
+        let frames = FakeFrameImageProvider(width: 1280, height: 720)
+        let probe = ReanalyzeProbe(results: newReport.map { [0: $0] } ?? [:])
+        let vm = AnalysisViewModel(
+            analyzer: analyzer, importer: importer, playback: playback, reanalyze: probe.closure,
+            history: history, historySettings: FakeSettings(keepVideos: keepVideos), thumbnails: frames)
+        return (Rig(vm: vm, analyzer: analyzer, player: player, importer: importer, history: history, frames: frames, playback: playback), probe)
+    }
+
+    @Test func aRepickPassesTheNewPersonsSegmentsToUpdateChoice() async throws {
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let (s, pickable) = try windowed(file, windows: Self.windows)
+        var newReport = referenceReanalysis(s, .track(pickable[1]))
+        newReport.diagnostics.analysisWindows = [2.5...3.5]
+        var repicked = s
+        repicked.choice = .track(pickable[1])
+        repicked.report = newReport
+        let newExpected = expectedSegments(repicked)
+        try #require(newExpected.count == 1)
+
+        let (rig, _) = makeRepick(keepVideos: true, newReport: newReport)
+        try await run(rig, s)
+        rig.vm.changePerson()
+        rig.vm.choosePerson(pickable[1])
+        let ok = await waitForPhase(rig.vm, "re-picked") { $0.resultsSession?.choice == .track(pickable[1]) }
+        try #require(ok)
+        await rig.vm.waitForInFlightWork()
+
+        #expect(rig.history.saves.count == 1)
+        #expect(rig.history.saves.first?.video == .trimmed(file, segments: expectedSegments(s)))
+        let update = try #require(rig.history.updates.first)
+        #expect(update.video == .trimmed(file, segments: newExpected))
+        #expect(update.video != rig.history.saves.first?.video)
+    }
+
+    @Test func aRepickWithNoWindowsPassesAFullSourceToUpdateChoice() async throws {
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let (s, pickable) = try windowed(file, windows: Self.windows)
+        var newReport = referenceReanalysis(s, .track(pickable[1]))
+        newReport.diagnostics.analysisWindows = []
+        let (rig, _) = makeRepick(keepVideos: true, newReport: newReport)
+        try await run(rig, s)
+        rig.vm.changePerson()
+        rig.vm.choosePerson(pickable[1])
+        let ok = await waitForPhase(rig.vm, "re-picked") { $0.resultsSession?.choice == .track(pickable[1]) }
+        try #require(ok)
+        await rig.vm.waitForInFlightWork()
+        #expect(rig.history.updates.first?.video == .full(file))
+    }
+
+    // MARK: Whole stack: view model -> HistoryStoreRecorder -> HistoryStore -> exporter
+
+    private func makeStack(copies: [URL], exporter: FakeTrimmedVideoExporter) throws
+        -> (vm: AnalysisViewModel, analyzer: FakeAnalyzer, importer: DeletingImporter, store: HistoryStore, root: URL)
+    {
+        let analyzer = FakeAnalyzer()
+        let importer = DeletingImporter(copies: copies)
+        let timeline = OverlayTimeline(frames: (0..<10).map { OverlayFrame(time: Double($0) / 30, hasDetection: true) })
+        let playback = PlaybackModel(player: FakePlayer(recorder: OrderRecorder()), buildTimeline: BuildProbe(.ready(timeline)).closure)
+        let root = try Fixtures.tempDirectory().appendingPathComponent("History", isDirectory: true)
+        let store = HistoryStore(root: root, exporter: exporter)
+        let vm = AnalysisViewModel(
+            analyzer: analyzer, importer: importer, playback: playback, reanalyze: ReanalyzeProbe().closure,
+            history: HistoryStoreRecorder(store: store), historySettings: FakeSettings(keepVideos: true),
+            thumbnails: FakeFrameImageProvider(width: 1280, height: 720))
+        return (vm, analyzer, importer, store, root)
+    }
+
+    @Test func aResetDuringTheExportKeepsTheWorkingCopyUntilTheExportIsDone() async throws {
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.hold()
+        let (vm, analyzer, importer, store, _) = try makeStack(copies: [file], exporter: exporter)
+        let (s, _) = try windowed(file, windows: Self.windows)
+        vm.importVideo(from: picked)
+        await analyzer.waitForCalls(1)
+        analyzer.complete(s)
+        let ok = await waitForPhase(vm, "results") { $0.resultsSession != nil }
+        try #require(ok)
+        await exporter.waitForCalls(1)  // the export is running (held)
+
+        vm.reset()
+        try? await Task.sleep(for: .milliseconds(150))  // a wrong implementation would delete the copy meanwhile
+        #expect(importer.discarded.isEmpty, "the copy is not discarded while the export is still running")
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        exporter.release()
+        await vm.waitForInFlightWork()
+        #expect(exporter.calls.count == 1)
+        #expect(exporter.calls.first?.segments == expectedSegments(s))
+        #expect(exporter.sourceExistedAfterHold == [true], "the export still read a live working copy")
+        #expect(importer.discarded == [file], "discarded only afterwards")
+        let entries = try await store.list()
+        let entry = try #require(entries.compactMap { listing -> HistoryEntry? in
+            if case let .entry(e) = listing { return e } else { return nil }
+        }.first)
+        #expect(entry.hasVideo)
+        #expect(entry.trimmedVideo == StoredTrimmedVideo(ranges: expectedSegments(s)))
+        #expect(vm.phase == .idle)
+    }
+
+    @Test func aNewImportDuringTheExportAlsoWaitsForIt() async throws {
+        let first = try makeVideoFile("first.mov")
+        let second = try makeVideoFile("second.mov")
+        defer { removeVideoFile(first); removeVideoFile(second) }
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.hold()
+        let (vm, analyzer, importer, _, _) = try makeStack(copies: [first, second], exporter: exporter)
+        let (s1, _) = try windowed(first, windows: Self.windows)
+        vm.importVideo(from: picked)
+        await analyzer.waitForCalls(1)
+        analyzer.complete(s1)
+        let ok = await waitForPhase(vm, "first results") { $0.resultsSession != nil }
+        try #require(ok)
+        await exporter.waitForCalls(1)
+        vm.importVideo(from: picked)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(importer.discarded.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+        exporter.release()
+        await analyzer.waitForCalls(2)
+        let (s2, _) = try windowed(second, windows: [])
+        analyzer.complete(s2, call: 1)
+        let ok2 = await waitForPhase(vm, "second results") { $0.resultsSession?.videoURL == second }
+        try #require(ok2)
+        await vm.waitForInFlightWork()
+        #expect(exporter.sourceExistedAfterHold == [true])
+        #expect(importer.discarded == [first])
+    }
+
+    @Test func aFailingExportStillSavesTheResultAndNothingIsLeftInStaging() async throws {
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let exporter = FakeTrimmedVideoExporter()
+        exporter.fail(with: TrimmedVideoError.exportFailed, leavePartialFile: true)
+        let (vm, analyzer, _, store, root) = try makeStack(copies: [file], exporter: exporter)
+        let (s, _) = try windowed(file, windows: Self.windows)
+        vm.importVideo(from: picked)
+        await analyzer.waitForCalls(1)
+        analyzer.complete(s)
+        let ok = await waitForPhase(vm, "results") { $0.resultsSession != nil }
+        try #require(ok)
+        await vm.waitForInFlightWork()
+        let listing = try await store.list()
+        try #require(listing.count == 1)
+        guard case let .entry(entry) = listing[0] else { Issue.record("expected a readable entry"); return }
+        #expect(!entry.hasVideo && entry.trimmedVideo == nil)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(entry.id.uuidString + "/video.mov").path))
+        let staging = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".staging").path)) ?? []
+        #expect(staging.isEmpty)
+        #expect(vm.phase.resultsSession != nil, "results are shown regardless")
+    }
+
+    @Test func keepVideosOffExportsNothingThroughTheWholeStack() async throws {
+        let file = try makeVideoFile()
+        defer { removeVideoFile(file) }
+        let exporter = FakeTrimmedVideoExporter()
+        let analyzer = FakeAnalyzer()
+        let importer = DeletingImporter(copies: [file])
+        let timeline = OverlayTimeline(frames: (0..<10).map { OverlayFrame(time: Double($0) / 30, hasDetection: true) })
+        let playback = PlaybackModel(player: FakePlayer(recorder: OrderRecorder()), buildTimeline: BuildProbe(.ready(timeline)).closure)
+        let root = try Fixtures.tempDirectory().appendingPathComponent("History", isDirectory: true)
+        let store = HistoryStore(root: root, exporter: exporter)
+        let vm = AnalysisViewModel(
+            analyzer: analyzer, importer: importer, playback: playback, reanalyze: ReanalyzeProbe().closure,
+            history: HistoryStoreRecorder(store: store), historySettings: FakeSettings(keepVideos: false),
+            thumbnails: FakeFrameImageProvider(width: 1280, height: 720))
+        let (s, _) = try windowed(file, windows: Self.windows)
+        vm.importVideo(from: picked)
+        await analyzer.waitForCalls(1)
+        analyzer.complete(s)
+        let ok = await waitForPhase(vm, "results") { $0.resultsSession != nil }
+        try #require(ok)
+        await vm.waitForInFlightWork()
+        #expect(exporter.calls.isEmpty)
+        let listing = try await store.list()
+        guard case let .entry(entry)? = listing.first else { Issue.record("expected an entry"); return }
+        #expect(!entry.hasVideo && entry.trimmedVideo == nil)
     }
 }

@@ -10,9 +10,19 @@ import SquatPipeline
 /// still saved; the list shows its placeholder).
 public protocol HistoryRecording: Sendable {
     /// Saves a new entry; `videoSource` (the working copy) is non-nil only when videos are kept.
-    func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?) async throws -> UUID
-    /// Updates the choice of an entry created by `save` after a re-pick.
-    func updateChoice(id: UUID, session: AnalysisSession) async throws
+    func save(_ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?) async throws -> UUID
+    /// Updates the choice of an entry created by `save` after a re-pick. `video` (non-nil only when videos are
+    /// kept) is the source for re-exporting the saved video for the new person's windows; nil leaves it alone.
+    func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) async throws
+}
+
+extension HistoryRecording {
+    public func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?) async throws -> UUID {
+        try await save(session, thumbnail: thumbnail, video: videoSource.map(HistoryVideoSource.full))
+    }
+    public func updateChoice(id: UUID, session: AnalysisSession) async throws {
+        try await updateChoice(id: id, session: session, video: nil)
+    }
 }
 
 /// "Keep videos in history" (D3), read at save time. Default off.
@@ -93,13 +103,13 @@ public actor HistoryStoreRecorder: HistoryRecording {
         prepared = true
     }
 
-    public func save(_ session: AnalysisSession, thumbnail: Data, videoSource: URL?) async throws -> UUID {
+    public func save(_ session: AnalysisSession, thumbnail: Data, video: HistoryVideoSource?) async throws -> UUID {
         try await prepareOnce()
-        return try await store.save(session, thumbnail: thumbnail, videoSource: videoSource).id
+        return try await store.save(session, thumbnail: thumbnail, video: video).id
     }
 
-    public func updateChoice(id: UUID, session: AnalysisSession) async throws {
+    public func updateChoice(id: UUID, session: AnalysisSession, video: HistoryVideoSource?) async throws {
         try await prepareOnce()
-        _ = try await store.updateChoice(id: id, session: session)
+        _ = try await store.updateChoice(id: id, session: session, video: video)
     }
 }

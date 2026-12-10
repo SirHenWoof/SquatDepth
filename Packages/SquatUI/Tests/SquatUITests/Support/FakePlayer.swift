@@ -20,6 +20,9 @@ final class OrderRecorder: @unchecked Sendable {
 final class FakePlayer: PlayerControlling {
     enum Call: Equatable, CustomStringConvertible {
         case load(URL)
+        /// `load(url:segments:startingAt:)` (T2/T3): the segments and the start time's raw fields. An EMPTY
+        /// segment list means "the plain, untrimmed file".
+        case loadSegments(url: URL, segments: [Range<TimeInterval>], value: Int64, timescale: Int32)
         case tearDown
         case play
         case pause
@@ -29,6 +32,7 @@ final class FakePlayer: PlayerControlling {
         var description: String {
             switch self {
             case .load(let url): "load(\(url.lastPathComponent))"
+            case let .loadSegments(url, segments, v, s): "loadSegments(\(url.lastPathComponent), \(segments.count) segments, at \(v)/\(s))"
             case .tearDown: "tearDown"
             case .play: "play"
             case .pause: "pause"
@@ -44,6 +48,12 @@ final class FakePlayer: PlayerControlling {
     init(recorder: OrderRecorder? = nil) { self.recorder = recorder }
 
     var loads: [URL] { calls.compactMap { if case .load(let u) = $0 { u } else { nil } } }
+    /// Every `load(url:segments:startingAt:)` call: (url, segments, start time in seconds).
+    var segmentLoads: [(url: URL, segments: [Range<TimeInterval>], start: TimeInterval)] {
+        calls.compactMap {
+            if case let .loadSegments(url, segments, v, s) = $0 { (url, segments, Double(v) / Double(s)) } else { nil }
+        }
+    }
     var seeks: [Call] { calls.filter { if case .seek = $0 { true } else { false } } }
 
     private func record(_ call: Call) {
@@ -55,6 +65,7 @@ final class FakePlayer: PlayerControlling {
     static func tag(_ call: Call) -> String {
         switch call {
         case .load: "load"
+        case .loadSegments: "loadSegments"
         case .tearDown: "tearDown"
         case .play: "play"
         case .pause: "pause"
@@ -63,6 +74,10 @@ final class FakePlayer: PlayerControlling {
     }
 
     func load(url: URL) { record(.load(url)) }
+    func load(url: URL, segments: [Range<TimeInterval>], startingAt time: CMTime) {
+        record(.loadSegments(url: url, segments: segments, value: time.value, timescale: time.timescale))
+        now = time
+    }
     func tearDown() { record(.tearDown) }
     func play() { record(.play) }
     func pause() { record(.pause) }

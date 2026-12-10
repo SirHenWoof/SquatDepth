@@ -15,10 +15,14 @@ extension HistoryStore: HistoryDetailSource {}
 /// - `load()`: `state = .loading`, then `source.load(id)`. Success: `state = .loaded`, `session`, and
 ///   `presentation = ResultsFormatter.present(session)` with `canChangePerson == false` always (D13), and
 ///   `playback.load(session:)` (video kept -> player loads `video.mov`; not kept -> `.unavailable`, no player load).
-///   `isRemeasured` mirrors `LoadedHistoryEntry.remeasured`. Failure: `state = .failed`, no presentation,
+///   `isRemeasured` mirrors `LoadedHistoryEntry.remeasured`. T4b: the player load is
+///   `playback.load(session:savedSegments: loaded.savedSegments)` (also on the failed-delete reload): a saved
+///   trimmed video plays as a plain file on the stored segments' timeline (they win over re-measured windows;
+///   reps outside them get no marker and no jump), with no "Show full video". Failure: `state = .failed`, no presentation,
 ///   playback untouched.
 /// - `remeasuredNote` is `Copy.remeasuredNote` iff `isRemeasured`; `videoNotKeptNote` is `Copy.videoNotKept` iff
-///   loaded without a video.
+///   loaded without a video. `isVideoTrimmed` == `savedSegments != nil` (false before load, after a failure and
+///   without a video); `trimmedVideoNote` is `Copy.historyVideoTrimmedNote` iff loaded and `isVideoTrimmed`.
 /// - `delete()`: tears playback down, then `source.delete(id)`; success -> `state = .deleted` (the view returns to
 ///   the list). A throwing delete leaves `state == .loaded`, sets `deleteFailed`, and playback stays usable.
 /// - `tearDown()`: `playback.tearDown()` (idempotent).
@@ -46,6 +50,13 @@ final class HistoryDetailModel {
     @ObservationIgnored private var isTornDown = false
 
     var remeasuredNote: String? { isRemeasured ? Copy.remeasuredNote : nil }
+    /// T4b: the source-time ranges the saved `video.mov` holds (`LoadedHistoryEntry.savedSegments`); nil = the whole
+    /// clip (an older entry), no video, not loaded or failed.
+    @ObservationIgnored private var savedSegments: [Range<TimeInterval>]?
+    /// True iff the loaded entry's video holds only the analysed part.
+    private(set) var isVideoTrimmed = false
+    /// `Copy.historyVideoTrimmedNote` iff loaded and `isVideoTrimmed`.
+    var trimmedVideoNote: String? { state == .loaded && isVideoTrimmed ? Copy.historyVideoTrimmedNote : nil }
     var videoNotKeptNote: String? { state == .loaded && !hasVideo ? Copy.videoNotKept : nil }
 
     /// Reads the entry (re-measured off main by the store) and shows it. Ignored while a load is in flight or
@@ -66,14 +77,18 @@ final class HistoryDetailModel {
             presentation = shown
             isRemeasured = loaded.remeasured
             hasVideo = loaded.videoURL != nil
+            savedSegments = hasVideo ? loaded.savedSegments : nil
+            isVideoTrimmed = savedSegments != nil
             state = .loaded
-            if !isTornDown { playback.load(session: loaded.session) }
+            if !isTornDown { playback.load(session: loaded.session, savedSegments: savedSegments) }
         } catch {
             guard state == .loading else { return }
             session = nil
             presentation = nil
             isRemeasured = false
             hasVideo = false
+            savedSegments = nil
+            isVideoTrimmed = false
             state = .failed
         }
     }
@@ -91,7 +106,7 @@ final class HistoryDetailModel {
         } catch {
             state = previous
             deleteFailed = true
-            if let session, !isTornDown { playback.load(session: session) }
+            if let session, !isTornDown { playback.load(session: session, savedSegments: savedSegments) }
         }
     }
 

@@ -18,8 +18,11 @@ enum OverlayBuildResult: Sendable, Equatable {
 enum OverlayTimelineBuilder {
     /// Rebuilds the trace for the session's subject and turns it into an `OverlayTimeline`:
     /// 1. `frames = session.selection.poseFrames(for: session.choice, in: session.candidates)`;
-    ///    `(analysis, trace) = SquatAnalyzer(configuration: session.analyzerConfiguration)
-    ///    .analyzeWithTrace(frames:imageAspectRatio: session.candidates.imageAspectRatio)`.
+    ///    `(analysis, trace) = PosePipeline.analyze(frames:set: session.candidates,
+    ///    analyzer: SquatAnalyzer(configuration: session.analyzerConfiguration))`, the one shared analysis entry
+    ///    (mirror pass), so a mirrored fail reconciled to `.uncertain` in the report agrees here too. The trace is
+    ///    the chosen frames' own, and a mirrored set is already in original orientation, so the overlay draws
+    ///    exactly as for a plain set.
     /// 2. `analysis != session.report.analysis` -> `.mismatch`; `trace.frames.map(\.time) !=
     ///    session.candidates.times` -> `.mismatch`.
     /// 3. One `OverlayFrame` per trace frame (same order and ANALYSED time):
@@ -34,22 +37,25 @@ enum OverlayTimelineBuilder {
     ///      (`trace.frames[i].hip/knee`) are both present with confidence >= validConfidence:
     ///      `kneeLineY = trace.depthLineY(at: i, configuration:)`, `hipLineY = trace.frames[i].smoothedHipY`;
     ///    - `phase` and `repIndex` copied from the trace.
+    ///    - trimmed frames (`trace.frames[i].isTrimmed`, outside every analysis window; T3): `isTrimmed = true`,
+    ///      no joints, no segments, no lines and `isHole = false` (never analysed, so the full-video view shows
+    ///      "Not analysed", not "No measurement"); `hasDetection`, `phase` and `repIndex` as above.
     /// 4. `timeOffset = session.candidates.originalStartTime`; `viewCaveat` = frontViewSuspected;
     ///    `markers = OverlayMarkerPolicy.markers(for: analysis, spans: trace.repSpans(), timeOffset:)`.
     /// Ambiguous / no subject (`poseFrames` all empty): `.ready` with every frame empty and no markers.
     ///
     /// Cancellation: returns `.cancelled` as soon as it sees `Task.isCancelled` (of the task it runs in) at a
-    /// checkpoint: before the recompute, after `poseFrames`, after `analyzeWithTrace`, and every
-    /// `cancellationCheckInterval` frames while building the overlay frames. SquatCore's `analyzeWithTrace`
-    /// itself is not interruptible, so a cancellation that lands during it takes effect when it returns.
+    /// checkpoint: before the recompute, after `poseFrames`, after `PosePipeline.analyze`, and every
+    /// `cancellationCheckInterval` frames while building the overlay frames. `PosePipeline.analyze` (SquatCore's
+    /// analyzer underneath) is not interruptible, so a cancellation that lands during it takes effect when it returns.
     static func build(session: AnalysisSession) -> OverlayBuildResult {
         guard !Task.isCancelled else { return .cancelled }
         let configuration = session.analyzerConfiguration
         let poseFrames = session.selection.poseFrames(for: session.choice, in: session.candidates)
         guard !Task.isCancelled else { return .cancelled }
         // Not interruptible (SquatCore): runs to completion even if the task is cancelled meanwhile.
-        let (analysis, trace) = SquatAnalyzer(configuration: configuration)
-            .analyzeWithTrace(frames: poseFrames, imageAspectRatio: session.candidates.imageAspectRatio)
+        let (analysis, trace) = PosePipeline.analyze(
+            frames: poseFrames, set: session.candidates, analyzer: SquatAnalyzer(configuration: configuration))
         guard !Task.isCancelled else { return .cancelled }
         guard analysis == session.report.analysis else { return .mismatch }
         guard trace.frames.map(\.time) == session.candidates.times, trace.frames.count == poseFrames.count else {
@@ -91,8 +97,10 @@ enum OverlayTimelineBuilder {
         configuration: SquatAnalyzer.Configuration, validConfidence: Double
     ) -> OverlayFrame {
         var out = OverlayFrame(
-            time: f.time, isHole: f.isHole, hasDetection: !raw.isEmpty, phase: f.phase, repIndex: f.repIndex)
-        guard !f.isHole else { return out }
+            time: f.time, isHole: f.isHole && !f.isTrimmed, hasDetection: !raw.isEmpty, isTrimmed: f.isTrimmed,
+            phase: f.phase, repIndex: f.repIndex)
+        // Trimmed: never analysed, so nothing is drawn (raw hip/knee are echoed in the trace but not measured).
+        guard !f.isHole, !f.isTrimmed else { return out }
 
         func passes(_ k: Keypoint?) -> Bool { (k?.confidence ?? -1) >= validConfidence }
 

@@ -5,8 +5,11 @@ import SquatCore
 //
 // Format v1, integers little-endian:
 //   "SQDG" (4 bytes ASCII), u16 formatVersion (= 1), u32 jsonLength, jsonLength bytes of UTF-8 JSON metadata
-//   (app/pipeline version, choice, full analyzer configuration, selection summary), u32 candidatesLength,
-//   then candidatesLength bytes of `CandidateSetCodec` data; nothing after it.
+//   (app/pipeline version, choice, full analyzer configuration, selection summary, and `"pass": "mirrored"` only
+//   when the mirrored pass was analyzed), u32 candidatesLength, then candidatesLength bytes of `CandidateSetCodec`
+//   data (v2 for a mirrored set, carrying the plain companion); nothing after it.
+// The container stays v1 for the mirror pass: the metadata `pass` key is optional (absent = plain), and the
+// candidate blob is authoritative for the pass and the companion; the key is a readable copy and is not checked.
 // Both sections are length-prefixed so a cut-short file is always `.truncated` (the LZFSE stream inside the
 // candidate blob cannot tell a missing tail from damage) and trailing bytes are `.corrupt`.
 // Never contains video, paths or a user name: only keypoints, times, the aspect ratio and the metadata above.
@@ -211,10 +214,15 @@ public enum DiagnosticsFileCodec {
         var choice: ChoiceDTO
         var analyzerConfiguration: ConfigurationDTO
         var selection: DiagnosticsSelectionSummary
+        /// "mirrored" when the stored candidates are the mirrored pass; omitted for plain, so a plain file has the
+        /// same keys (and a v1 candidate blob) as before. Decoded with `decodeIfPresent` (synthesized for an
+        /// Optional) and kept as a String, so an unknown value never rejects a file.
+        var pass: String?
 
         init(_ f: DiagnosticsFile) {
             appVersion = f.appVersion; pipelineVersion = f.pipelineVersion; choice = ChoiceDTO(f.choice)
             analyzerConfiguration = ConfigurationDTO(f.analyzerConfiguration); selection = f.selection
+            pass = f.candidates.pass == .mirrored ? "mirrored" : nil
         }
     }
 
@@ -253,7 +261,11 @@ public enum DiagnosticsFileCodec {
     /// Every `SquatAnalyzer.Configuration` field by name. `Configuration` is not Codable (SquatCore stays free of
     /// persistence concerns), so the fields are listed here (computed: key-path arrays are not Sendable statics); `DiagnosticsFileCoverageTests` fails when a field
     /// is added to `Configuration` but not to these tables. A key missing from a file decodes as the default
-    /// (an older exporter did not have that knob, so it ran with the behaviour the default preserves).
+    /// (an older exporter did not have that knob, so it ran with the behaviour the default preserves). Exception:
+    /// `trimToSquats` and `trimPadding` (pipeline 2) default to trimming, which pipeline-1 exports did not do;
+    /// a replay re-measures with today's pipeline, and the CLI already warns when the pipeline version differs.
+    /// The one Bool field, `trimToSquats`, rides in the `ints` table as 0/1 (any non-zero decodes as true), so
+    /// the two tables still name every field.
     struct ConfigurationDTO: Codable {
         typealias C = SquatAnalyzer.Configuration
         static var doubles: [(String, WritableKeyPath<C, Double>)] { [
@@ -264,10 +276,11 @@ public enum DiagnosticsFileCodec {
             ("minSideCoverage", \.minSideCoverage), ("frontViewRatio", \.frontViewRatio),
             ("frontViewFrameFraction", \.frontViewFrameFraction), ("bottomWindow", \.bottomWindow),
             ("minOverallConfidence", \.minOverallConfidence), ("maxRepKneeAngleDegrees", \.maxRepKneeAngleDegrees),
-            ("minDepthHoldSeconds", \.minDepthHoldSeconds),
+            ("minDepthHoldSeconds", \.minDepthHoldSeconds), ("trimPadding", \.trimPadding),
         ] }
         static var ints: [(String, WritableKeyPath<C, Int>)] { [
             ("minFrames", \.minFrames), ("minDepthHoldFrames", \.minDepthHoldFrames),
+            ("trimToSquats", \.trimToSquatsAsInt),
         ] }
 
         var value: C
@@ -294,6 +307,14 @@ public enum DiagnosticsFileCodec {
             for (name, kp) in Self.doubles { try c.encode(value[keyPath: kp], forKey: Key(name)) }
             for (name, kp) in Self.ints { try c.encode(value[keyPath: kp], forKey: Key(name)) }
         }
+    }
+}
+
+private extension SquatAnalyzer.Configuration {
+    /// `trimToSquats` as 0/1 for the `ints` table of `ConfigurationDTO`.
+    var trimToSquatsAsInt: Int {
+        get { trimToSquats ? 1 : 0 }
+        set { trimToSquats = newValue != 0 }
     }
 }
 

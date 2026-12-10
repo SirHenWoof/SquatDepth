@@ -108,13 +108,13 @@ public enum DebugWriter {
         func f(_ v: Double?, _ digits: Int = 5) -> String { v.map { String(format: "%.\(digits)f", $0) } ?? "" }
         func k(_ p: Keypoint?) -> String { "\(f(p?.x)),\(f(p?.y)),\(f(p?.confidence, 3))" }
         var s = "index,time,hip_x,hip_y,hip_conf,knee_x,knee_y,knee_conf,ankle_x,ankle_y,ankle_conf,"
-            + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex,chosen_track\n"
+            + "smooth_hip_y,smooth_knee_y,smooth_ankle_y,depthD,isHole,phase,repIndex,trimmed,chosen_track\n"
         // The highlighted track follows the run's choice (`--track N`), not the automatic one.
         let chosen = highlightedTrack(debug).flatMap { id in debug.selection.tracks.first { $0.id == id } }
         for (i, fr) in debug.trace.frames.enumerated() {
             s += "\(i),\(f(fr.time, 4)),\(k(fr.hip)),\(k(fr.knee)),\(k(fr.ankle)),"
             s += "\(f(fr.smoothedHipY)),\(f(fr.smoothedKneeY)),\(f(fr.smoothedAnkleY)),\(f(fr.depthD)),"
-            s += "\(fr.isHole),\(phaseName(fr.phase)),\(fr.repIndex.map(String.init) ?? ""),"
+            s += "\(fr.isHole),\(phaseName(fr.phase)),\(fr.repIndex.map(String.init) ?? ""),\(fr.isTrimmed),"
             s += (chosen.flatMap { $0.detections[i] != nil ? String($0.id) : nil } ?? "") + "\n"
         }
         return s
@@ -122,11 +122,55 @@ public enum DebugWriter {
 
     // MARK: - summary.txt
 
+    /// Per-pass score lines for summary.txt (T5): `pass: <chosen>`, one `pass plain:` / `pass mirrored:` line
+    /// (`coverage C, status S, lifter track N|none`; the same person on both sides, T6), then, when a counterpart
+    /// was found (`matchedFrames > 0`), `pass match: plain track A <-> mirrored track B (F co-located frames)`,
+    /// and `pass decision: <reason> (lead +L, margin M)`.
+    /// Empty (no lines) when only the plain pass ran (nil decision). Each line ends with a newline.
+    static func passSummary(_ decision: PassDecision?) -> String {
+        guard let d = decision else { return "" }
+        func score(_ p: PassScore, _ name: String) -> String {
+            let lifter = p.lifter.map { "track \($0)" } ?? "none"
+            return String(format: "pass %@: coverage %.2f, status %@, lifter %@\n", name as NSString, p.coverage,
+                          statusName(p.status) as NSString, lifter as NSString)
+        }
+        let reason: String = switch d.reason {
+        case .mirroredLeads: "mirroredLeads"
+        case .withinMargin: "withinMargin"
+        case .statusGuard: "statusGuard"
+        case .mismatchedFrames: "mismatchedFrames"
+        }
+        var match = ""
+        if d.matchedFrames > 0, let p = d.plain.lifter, let m = d.mirrored.lifter {
+            match = "pass match: plain track \(p) <-> mirrored track \(m) (\(d.matchedFrames) co-located frames)\n"
+        }
+        return "pass: \(d.chosen == .mirrored ? "mirrored" : "plain")\n" + score(d.plain, "plain") + score(d.mirrored, "mirrored")
+            + match
+            + String(format: "pass decision: %@ (lead %+.2f, margin %.2f)\n", reason as NSString, d.lead, d.margin)
+    }
+
+    private static func statusName(_ s: SubjectSelection.Status) -> String {
+        switch s {
+        case .chosen: "chosen"
+        case .ambiguous: "ambiguous"
+        case .none: "none"
+        }
+    }
+
+    /// Suffix for a rep line whose mirrored fail the plain pass did not confirm (`uncertaintyReason ==
+    /// .hipMayBeHidden`): starts with two spaces and `[reconciled`; empty for every other rep.
+    static func reconciledMarker(_ rep: RepResult) -> String {
+        rep.uncertaintyReason == .hipMayBeHidden
+            ? "  [reconciled: mirrored fail not confirmed by the plain pass, hipMayBeHidden]" : ""
+    }
+
     static func summary(_ debug: DebugReport, clipName: String, keyFrames: [KeyFrame]) -> String {
         let t = debug.trace, c = debug.configuration, a = debug.report.analysis, d = debug.report.diagnostics
         var s = "clip: \(clipName)\n"
         if case let .track(id) = debug.choice { s += ManualTrackOutput.choiceLine(track: id) + "\n" }
         s += "frames: \(t.frames.count) (\(d.framesWithLegDetected) with whole leg, detection rate \(String(format: "%.0f%%", d.detectionRate * 100)))\n"
+        s += analysisWindowsLine(t) + "\n"
+        s += passSummary(debug.passDecision)
         s += "aspect ratio (w/h): \(String(format: "%.4f", debug.imageAspectRatio))\n"
         s += "side: \(a.sideUsed.map { $0 == .left ? "left" : "right" } ?? "none")\n"
         // Under a manual choice the `*` column still marks autoChoice, so it is headed `auto` (the manual track
@@ -149,8 +193,9 @@ public enum DebugWriter {
             s += "reps: \(a.reps.count)   (#N here = repIndex N-1 in frames.csv)\n"
             for (i, r) in a.reps.enumerated() {
                 let angle = r.minHipKneeAnkleAngleDegrees.map { String(format: "%.0f deg", $0) } ?? "n/a"
-                s += String(format: "  #%d  %@  angle %@  bottom %.2fs  duration %.2fs  confidence %.2f\n",
+                s += String(format: "  #%d  %@  angle %@  bottom %.2fs  duration %.2fs  confidence %.2f",
                             i + 1, verdictName(r.verdict) as NSString, angle as NSString, r.bottomTime, r.duration, r.confidence)
+                    + reconciledMarker(r) + "\n"
             }
         }
         s += "warnings: " + (a.warnings.isEmpty ? "none" : a.warnings.map(warningName).joined(separator: ", ")) + "\n"
@@ -163,6 +208,17 @@ public enum DebugWriter {
             }
         }
         return s
+    }
+
+    /// `analysis windows: A-Bs, C-Ds (trimmed, whole clip X-Ys)` (one entry per set, in trace order), or
+    /// `analysis windows: whole clip` when nothing was trimmed. The whole-clip span is the first to the last
+    /// trace frame time.
+    static func analysisWindowsLine(_ t: AnalysisTrace) -> String {
+        guard !t.analysisWindows.isEmpty else { return "analysis windows: whole clip" }
+        let list = t.analysisWindows.map { String(format: "%.2f-%.2fs", $0.lowerBound, $0.upperBound) }
+            .joined(separator: ", ")
+        let clip = String(format: "%.2f-%.2fs", t.frames.first?.time ?? 0, t.frames.last?.time ?? 0)
+        return "analysis windows: \(list) (trimmed, whole clip \(clip))"
     }
 
     static func selectionSummary(_ sel: SubjectSelection, markColumn: String = "chosen") -> String {

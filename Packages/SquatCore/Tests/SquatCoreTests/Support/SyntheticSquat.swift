@@ -305,6 +305,32 @@ struct SyntheticSquat: Sendable {
     }
 }
 
+// MARK: - Embedding in a longer timeline
+
+extension SyntheticSquat {
+    /// Places `frames` (shifted by `offset` seconds) into a clip of `duration` seconds at `fps`. Every grid
+    /// time k/fps outside the span of the shifted frames becomes an ABSENT frame, `PoseFrame(time:, keypoints: [:])`,
+    /// exactly what `SubjectSelection.poseFrames` yields where a track has no detection. Result is sorted by time.
+    static func embedded(in frames: [PoseFrame], duration: TimeInterval, offset: TimeInterval, fps: Double = 30) -> [PoseFrame] {
+        let shifted = frames.map { PoseFrame(time: $0.time + offset, keypoints: $0.keypoints) }
+        guard let lo = shifted.first?.time, let hi = shifted.last?.time else { return [] }
+        var out: [PoseFrame] = []
+        var k = 0
+        while Double(k) / fps <= duration {
+            let t = Double(k) / fps
+            if t < lo - 1e-9 || t > hi + 1e-9 { out.append(PoseFrame(time: t, keypoints: [:])) }
+            k += 1
+        }
+        out += shifted
+        return out.sorted { $0.time < $1.time }
+    }
+
+    /// This generator's frames embedded in a longer clip of absent frames (see the static overload).
+    func embedded(duration: TimeInterval, offset: TimeInterval, fps: Double = 30) -> [PoseFrame] {
+        Self.embedded(in: frames(), duration: duration, offset: offset, fps: fps)
+    }
+}
+
 // MARK: - Self-tests of the generator
 
 import Testing
@@ -380,6 +406,18 @@ struct SyntheticSquatSelfTests {
         let f = s.frames()
         #expect(f.first!.time >= 2 && f.last!.time <= 4)
         #expect(zip(f, f.dropFirst()).allSatisfy { $0.time < $1.time })
+    }
+
+    @Test func embeddingKeepsPresentFramesAndFillsTheRestWithAbsentOnes() {
+        var s = SyntheticSquat()
+        s.depths = [0.3]
+        let present = s.frames()
+        let clip = s.embedded(duration: 40, offset: 10)
+        #expect(zip(clip, clip.dropFirst()).allSatisfy { $0.time < $1.time })
+        #expect(clip.first?.time == 0)
+        #expect(clip.filter { !$0.keypoints.isEmpty }.count == present.count)
+        #expect(clip.filter { $0.keypoints.isEmpty }.allSatisfy { $0.time < 10 || $0.time > 10 + present.last!.time })
+        #expect(clip.last!.time >= 39.9)
     }
 
     @Test func allJointsInsideImage() {

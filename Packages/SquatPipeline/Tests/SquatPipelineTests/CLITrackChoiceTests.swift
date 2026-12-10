@@ -763,3 +763,14 @@ struct CLITrackFixtureTests {
         #expect(Set(col).isSubset(of: ["", String(auto)]))
     }
 }
+
+// MARK: - T4 (trim to squats): help documents the debug additions (here for the file-private CLIBinary)
+@Suite("squat-cli --help: analysis windows", .avExclusive)
+struct DebugAnalysisWindowsHelpTests {
+    @Test func helpDocumentsTrimmedColumnAndAnalysisWindowsLine() throws {
+        let r = try CLIBinary.run(["--help"])
+        #expect(r.status == 0)
+        #expect(r.stdout.contains("trimmed"), "usage must document the frames.csv trimmed column")
+        #expect(r.stdout.contains("analysis windows"), "usage must document the summary.txt analysis windows line")
+    }
+}
