@@ -73,8 +73,16 @@ struct LongClipStandInTests {
 
     private func check(_ pin: StandInPin) async throws {
         let url = try #require(standInURL(pin.file))
-        let set = try await PosePipeline.detectCandidates(videoAt: url)
-        #expect(set.times.count == pin.frames, "frames \(set.times.count)")
+        let outcome = Recorder<ScoutPlan.Outcome>()
+        let set = try await PosePipeline.detectCandidates(videoAt: url, scoutOutcome: { outcome.append($0) })
+        // `pin.frames` is the full-rate decode's frame count. Since P2b these clips are scouted: the merged set is
+        // scout-rate outside the focus, so it holds fewer frames, and still spans the whole clip.
+        #expect(outcome.all.count == 1 && outcome.all.first != .noScout, "outcome \(outcome.all)")
+        #expect(set.times.count <= pin.frames, "frames \(set.times.count) vs \(pin.frames) at full rate")
+        #expect(set.times.first.map { $0 < 0.1 } == true, "first time \(String(describing: set.times.first))")
+        if let duration = await VideoProcessor.videoTrackDuration(of: url) {
+            #expect(set.times.last.map { $0 > duration - 0.2 } == true, "last \(String(describing: set.times.last)) of \(duration)")
+        }
         #expect(set.pass == pin.pass, "pass \(set.pass)")
 
         // Automatic choice: nothing is guessed (no subject, insufficientData, no reps).

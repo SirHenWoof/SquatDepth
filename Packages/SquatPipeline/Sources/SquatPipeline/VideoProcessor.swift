@@ -120,12 +120,76 @@ public struct VideoProcessor: Sendable {
     /// It is not what a player shows: AVPlayer and AVAssetImageGenerator produce no image inside the
     /// empty edit. No pose is detected on the black frame, so the analyzer just sees one frame with no
     /// keypoints, which is harmless, and an overlay has nothing to draw there.
+    ///
+    /// Scout and focus (P2b, docs/long-clip-perf-plan.md):
+    /// - `range`: closed range in seconds on the NORMALIZED timeline (relative to `timeOrigin`, or to the
+    ///   track's start when `timeOrigin` is nil); only frames whose time lies in it (within `rangeTolerance`)
+    ///   are delivered. The reader is limited to it (`AVAssetReader.timeRange`, padded by `rangePadding`
+    ///   because the reader's end is exclusive and its edges are approximate), so frames outside are not decoded.
+    ///   Progress then runs over the range instead of the whole track.
+    /// - `stride`: keeps every `stride`-th frame of those the frame-rate cap keeps (values < 1 count as 1), so
+    ///   the kept times are exactly every `stride`-th time of a stride-1 decode. Dropped frames are not converted.
+    /// - `timeOrigin`: the clip's `originalStartTime` (the source PTS its normalized times are relative to), so a
+    ///   range decode reports whole-clip times; `VideoProcessingResult.originalStartTime` is then that origin.
+    ///   nil = the first delivered frame is 0, as before.
+    /// Frame `index` counts delivered frames from 0 in every mode.
+    ///
+    /// The frame-rate cap starts at the first frame in `range`, so for a source above the cap a range decode
+    /// may keep a different phase than a whole-clip decode; `PosePipeline` seeds the cap from its scout pass
+    /// (`DecodePlan.capSeed`) so its focus frames are exactly the whole-clip decode's frames.
     public func process(
         url: URL,
+        range: ClosedRange<TimeInterval>? = nil,
+        stride: Int = 1,
+        timeOrigin: TimeInterval? = nil,
         progress: AsyncStream<Double>.Continuation? = nil,
         handler: FrameHandler
     ) async throws -> VideoProcessingResult {
         defer { progress?.finish() }  // always, on every exit path
+        var sink: ProgressSink?
+        if let progress { sink = { value in progress.yield(value) } }
+        return try await decode(
+            url: url, plan: DecodePlan(range: range, stride: stride, timeOrigin: timeOrigin),
+            progress: sink, handler: handler
+        ).result
+    }
+
+    /// Receives progress values (see `process`) synchronously, on the processing task.
+    typealias ProgressSink = @Sendable (Double) -> Void
+
+    /// Reader padding around a `range` (seconds): `AVAssetReader.timeRange` excludes its end and may start a
+    /// frame late, so the reader reads a little more and the decoder filters by PTS.
+    static let rangePadding: TimeInterval = 0.1
+    /// A frame whose normalized time is within this of a `range` bound counts as inside (float noise only).
+    static let rangeTolerance: TimeInterval = 1e-6
+
+    /// What to decode (P2b). The public `process` uses `range`, `stride` and `timeOrigin`; `capSeed` and
+    /// `recordsCapKept` are the pipeline's scout/focus plumbing.
+    struct DecodePlan: Sendable {
+        var range: ClosedRange<TimeInterval>?
+        var stride: Int = 1
+        var timeOrigin: TimeInterval?
+        /// Normalized time (on `timeOrigin`'s timeline) of the last frame the frame-rate cap kept before
+        /// `range` in a whole-clip decode. Seeds the cap, so the range decode keeps exactly the frames the
+        /// whole-clip decode keeps there (with no seed the first frame in range restarts the cap). Only used
+        /// with `range` and `timeOrigin`.
+        var capSeed: TimeInterval?
+        /// Collect the normalized time of every frame the cap keeps (before the stride) in `DecodeOutput.capKeptTimes`.
+        var recordsCapKept = false
+    }
+
+    struct DecodeOutput: Sendable {
+        var result: VideoProcessingResult
+        /// Every frame the frame-rate cap kept (before the stride), normalized, ascending; empty unless
+        /// `DecodePlan.recordsCapKept`.
+        var capKeptTimes: [TimeInterval]
+    }
+
+    /// `process`, with the internal plan options and a progress sink that is NOT finished here (the caller
+    /// owns the stream). The sink gets non-decreasing values in 0...1 and 1.0 last, on success only.
+    func decode(
+        url: URL, plan: DecodePlan, progress: ProgressSink?, handler: FrameHandler
+    ) async throws -> DecodeOutput {
         try Task.checkCancellation()
 
         guard FileManager.default.fileExists(atPath: url.path) else { throw VideoProcessorError.fileNotFound }
@@ -151,6 +215,18 @@ public struct VideoProcessor: Sendable {
 
         let reader: AVAssetReader
         do { reader = try AVAssetReader(asset: asset) } catch { throw VideoProcessorError.unreadable }
+        // Source-PTS window of `plan.range` (nil = the whole track).
+        let window = Self.sourceWindow(plan: plan, trackRange: trackRange)
+        if let window {
+            let start = max(window.lower - Self.rangePadding, trackRange.start.seconds)
+            let end = window.upper + Self.rangePadding
+            guard start.isFinite, !(end <= start) else { throw VideoProcessorError.unreadable }
+            let scale: CMTimeScale = 1_000_000
+            reader.timeRange = end.isFinite
+                ? CMTimeRange(start: CMTime(seconds: start, preferredTimescale: scale),
+                              end: CMTime(seconds: end, preferredTimescale: scale))
+                : CMTimeRange(start: CMTime(seconds: start, preferredTimescale: scale), duration: .positiveInfinity)
+        }
         var settings: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         ]
@@ -181,10 +257,32 @@ public struct VideoProcessor: Sendable {
         let box = ReaderBox(reader)
         return try await withTaskCancellationHandler {
             try await run(reader: reader, output: output, transform: preferredTransform, isHDR: isHDR,
-                          trackRange: trackRange, progress: progress, handler: handler)
+                          trackRange: trackRange, window: window, plan: plan, progress: progress, handler: handler)
         } onCancel: {
             box.reader.cancelReading()  // unblocks a pending copyNextSampleBuffer immediately
         }
+    }
+
+    /// The source-PTS bounds of `plan.range` (nil when there is no range): the range shifted by `timeOrigin`,
+    /// or by the track start when there is no origin.
+    private static func sourceWindow(
+        plan: DecodePlan, trackRange: CMTimeRange
+    ) -> (lower: TimeInterval, upper: TimeInterval)? {
+        guard let range = plan.range else { return nil }
+        let base = plan.timeOrigin ?? (trackRange.start.isNumeric ? trackRange.start.seconds : 0)
+        return (base + range.lowerBound, base + range.upperBound)
+    }
+
+    /// Duration (seconds) of the first video track's time range, from container metadata only (no decode); nil
+    /// when the file is missing, unreadable, has no video track or no numeric duration. The pipeline's scout
+    /// decision reads it; errors are left to `process`, which reports them precisely.
+    static func videoTrackDuration(of url: URL) async -> TimeInterval? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let range = try? await track.load(.timeRange), range.duration.isNumeric else { return nil }
+        let seconds = range.duration.seconds
+        return seconds.isFinite ? seconds : nil
     }
 
     /// True when the track is tagged HLG/PQ transfer or BT.2020 primaries. SDR tracks are left
@@ -212,33 +310,45 @@ public struct VideoProcessor: Sendable {
         transform: CGAffineTransform,
         isHDR: Bool,
         trackRange: CMTimeRange,
-        progress: AsyncStream<Double>.Continuation?,
+        window: (lower: TimeInterval, upper: TimeInterval)?,
+        plan: DecodePlan,
+        progress: ProgressSink?,
         handler: FrameHandler
-    ) async throws -> VideoProcessingResult {
+    ) async throws -> DecodeOutput {
         // Orientation + downscale (UprightDownscaler.swift). Pass-through allowed: offline buffers are only
         // held until the handler call returns, and keeping the reader's buffer keeps SDR pixels byte-stable.
         let converter = UprightDownscaler(transform: transform, maxLongestSide: max(maxLongestSide, 16),
                                           renderColorSpace: isHDR ? CGColorSpace(name: CGColorSpace.sRGB) : nil,
                                           allowsPassThrough: true)
         let fps = maxFrameRate > 0 ? maxFrameRate : 1  // properties are mutable: re-validate
+        let tolerance = Self.rangeTolerance
+        let seedPTS: TimeInterval? = window != nil ? plan.timeOrigin.flatMap { o in plan.capSeed.map { o + $0 } } : nil
         let decoder = FrameDecoder(output: output, converter: converter,
                                    minGap: (1.0 / fps) * 0.95,  // 5% tolerance for jittery gaps just under 1/fps
-                                   observer: decodeObserver)
+                                   observer: decodeObserver,
+                                   stride: plan.stride,
+                                   window: window.map { ($0.lower - tolerance, $0.upper + tolerance) },
+                                   capSeedPTS: seedPTS,
+                                   recordsCapKept: plan.recordsCapKept)
+        // Progress runs over the decoded span: the range (clamped to the track) or the whole track.
         let trackStart = trackRange.start.seconds
-        let trackDuration = trackRange.duration.seconds
+        let trackEnd = trackStart + trackRange.duration.seconds
+        let spanStart = window.map { max($0.lower, trackStart) } ?? trackStart
+        let spanEnd = window.map { $0.upper.isFinite ? min($0.upper, trackEnd) : trackEnd } ?? trackEnd
+        let spanDuration = spanEnd - spanStart
 
         var poseFrames: [PoseFrame] = []
-        var originalStart: TimeInterval?
+        var originalStart: TimeInterval? = plan.timeOrigin
         var lastProgress = 0.0
         var index = 0
 
         func report(_ pts: TimeInterval) {
-            guard let progress, trackDuration > 0 else { return }
+            guard let progress, spanDuration > 0 else { return }
             // Capped below 1 while reading; the final 1.0 is only sent on success.
-            let p = min(max((pts - trackStart) / trackDuration, 0), 0.999)
+            let p = min(max((pts - spanStart) / spanDuration, 0), 0.999)
             if p > lastProgress {
                 lastProgress = p
-                progress.yield(p)
+                progress(p)
             }
         }
 
@@ -288,14 +398,16 @@ public struct VideoProcessor: Sendable {
         default: break
         }
         try Task.checkCancellation()
-        guard let originalStart, let size = decoder.outputSize else {
-            throw VideoProcessorError.unreadable  // zero decodable frames
+        guard let originalStart, !poseFrames.isEmpty, let size = decoder.outputSize else {
+            throw VideoProcessorError.unreadable  // zero decodable frames (in the range)
         }
-        progress?.yield(1.0)
-        return VideoProcessingResult(
-            poseFrames: poseFrames,
-            imageAspectRatio: Double(size.width) / Double(size.height),
-            originalStartTime: originalStart)
+        progress?(1.0)
+        return DecodeOutput(
+            result: VideoProcessingResult(
+                poseFrames: poseFrames,
+                imageAspectRatio: Double(size.width) / Double(size.height),
+                originalStartTime: originalStart),
+            capKeptTimes: decoder.capKeptPTS.map { $0 - originalStart })
     }
 }
 
@@ -308,24 +420,42 @@ struct DecodedStep: @unchecked Sendable {
     var kept: (buffer: CVPixelBuffer, pts: TimeInterval)?
 }
 
-/// Reads samples, thins them by timestamp (frame-rate cap) and converts the kept ones. Blocking.
+/// Reads samples, thins them by timestamp (frame-rate cap), then by `stride`, filters to `window`, and converts
+/// the kept ones. Blocking.
 // @unchecked Sendable: single owner at a time, never concurrent. Either the processing task calls `next()`
 // (lookahead 0), or the prefetcher's decode thread does until `FramePrefetcher.join()` returns, after which
-// the task reads `outputSize`; the prefetcher's lock orders those accesses.
+// the task reads `outputSize` and `capKeptPTS`; the prefetcher's lock orders those accesses.
 final class FrameDecoder: @unchecked Sendable {
     private let output: AVAssetReaderTrackOutput
     private var converter: UprightDownscaler
     private let minGap: TimeInterval
     private let observer: (@Sendable (Int) -> Void)?
+    private let stride: Int
+    private let window: (lower: TimeInterval, upper: TimeInterval)?
+    private let recordsCapKept: Bool
     private var lastKeptPTS: TimeInterval?
+    /// Frames the cap kept so far (the stride counts these).
+    private var capKeptCount = 0
     private var keptCount = 0
+    /// Source PTS of every frame the cap kept (only when `recordsCapKept`).
+    private(set) var capKeptPTS: [TimeInterval] = []
 
+    /// - Parameters:
+    ///   - stride: every `stride`-th cap-kept frame is delivered (< 1 counts as 1).
+    ///   - window: source-PTS bounds (inclusive); samples outside are read but neither kept nor counted by the cap.
+    ///   - capSeedPTS: the cap's last kept PTS before the first sample (a whole-clip decode's state at the window).
     init(output: AVAssetReaderTrackOutput, converter: UprightDownscaler, minGap: TimeInterval,
-         observer: (@Sendable (Int) -> Void)?) {
+         observer: (@Sendable (Int) -> Void)?, stride: Int = 1,
+         window: (lower: TimeInterval, upper: TimeInterval)? = nil, capSeedPTS: TimeInterval? = nil,
+         recordsCapKept: Bool = false) {
         self.output = output
         self.converter = converter
         self.minGap = minGap
         self.observer = observer
+        self.stride = max(1, stride)
+        self.window = window
+        self.lastKeptPTS = capSeedPTS
+        self.recordsCapKept = recordsCapKept
     }
 
     /// Output size, fixed by the first converted buffer.
@@ -341,16 +471,22 @@ final class FrameDecoder: @unchecked Sendable {
                 guard let sample = output.copyNextSampleBuffer() else { return nil }
                 let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
                 guard let image = CMSampleBufferGetImageBuffer(sample), pts.isFinite else { return (pts, nil) }
+                // Outside the range: not a frame of this decode at all (the cap state is the seed's).
+                if let window, pts < window.lower || pts > window.upper { return (pts, nil) }
                 if let last = lastKeptPTS {
                     // Cap by timestamp (not a fixed stride) so VFR sources are thinned correctly.
                     if pts - last < minGap { return (pts, nil) }
                 }
+                lastKeptPTS = pts
+                if recordsCapKept { capKeptPTS.append(pts) }
+                capKeptCount += 1
+                // Stride after the cap, before the (costly) conversion.
+                if (capKeptCount - 1) % stride != 0 { return (pts, nil) }
                 return (pts, try converter.convert(image))
             }
             guard let sample else { return DecodedStep(readPTS: read, kept: nil) }
             read.append(sample.pts)
             guard let buffer = sample.buffer else { continue }
-            lastKeptPTS = sample.pts
             observer?(keptCount)
             keptCount += 1
             return DecodedStep(readPTS: read, kept: (buffer, sample.pts))
