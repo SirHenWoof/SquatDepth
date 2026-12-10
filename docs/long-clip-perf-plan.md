@@ -1,5 +1,9 @@
 # Long-clip performance plan (M6 T0.2, T2.2-T2.4)
 
+Status: P0-P3 done on `feature/long-clip-perf` (not on main). Mac only: the bar holds on the fixtures and stand-ins,
+and the app's path (both passes) is 8-34% faster on the stand-ins (see "Final measurement" at the end). Phone times
+are pending (`docs/m6-device-checklist.md`, "Long clips").
+
 ## Context
 Analysis runs Vision on every frame (up to ~30 fps) of the whole clip, and since the mirror pass it runs two Vision
 requests per frame. On the Mac, IMG_7327 (2:22, 4275 frames) takes about 34 s in total, 29 s of it in Vision (both
@@ -70,41 +74,67 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
   checklist: phone time for the three stand-ins (AirDrop them), thermals and memory on the 4:45 one, progress
   smoothness across the two stages, cancel mid-scout and mid-focus, picker on a scouted clip.
 - Update `docs/m6-plan.md`: T0.2 done with stand-ins, T2.2-T2.4 replaced by this plan.
-</content>
-</invoke>
 
-## Final measurement (P3, Mac, Release squat-cli, one run at a time)
-IMG_7327 is `long-2m22` (the stand-in is the clip as is). "Baseline" = P0 numbers (build 9d40cab, no prefetch, no scout).
-"Final" = `--timing` on the integration branch (prefetch on, scouting on by default). "Final no-scout" = `--no-scout` on
-the same build, run right after, under the same machine load, so it is the fair A/B for the scouting part.
+## Final measurement (P3)
+Mac, Release `squat-cli`, one run at a time, `--timing` with `--passes plain` and `--passes auto`. For each clip and
+passes setting three builds ran back to back, so they share the machine's conditions: the P0 build (9d40cab: no
+prefetch, no scout), the final build (e13fb4f, the integration head: prefetch, scouting on by default) and the final
+build with `--no-scout` (prefetch only). Three rounds; a run that started while another process (WindowServer
+excluded) used 40% CPU or more is dropped with its round's triple (round 1's first two clips ran under heavy load
+from another app); the table gives the median of the remaining rounds (1 to 3 per row). Within a row the final and
+no-scout runs agree within 2% across rounds; the P0 build's plain runs vary by up to 30%. "P0 total" is the same P0
+binary measured during P0, for reference only: same-session numbers are the comparison.
 
-| clip | passes | frames (full / merged set) | baseline total s | final total s | final no-scout total s | peak MB (baseline / final) |
-|---|---|---|---|---|---|---|
-| long-2m22 | plain | 4275 / 3146 | 23.6 | 22.0 | 29.7 | 101 / 120 |
-| long-2m22 | auto | 4275 / 3146 | 33.2 | 38.2 | 52.1 | 103 / 118 |
-| long-3m30 | plain | 6311 / 5992 | 39.1 | 44.1 | 22.7 | 102 / 127 |
-| long-3m30 | auto | 6311 / 5992 | 48.2 | 78.1 | 50.8 | 108 / 120 |
-| long-4m45 | plain | 8550 / 7475 | 52.5 | 55.0 | 55.5 | 104 / 128 |
-| long-4m45 | auto | 8550 / 7475 | 64.4 | 94.3 | 108.2 | 112 / 125 |
+| clip | passes | frames full / merged | P0 total s | P0 build s | final s | final `--no-scout` s | final / P0 build | final / no-scout | peak MB P0 build / no-scout / final |
+|---|---|---|---|---|---|---|---|---|---|
+| long-2m22 | plain | 4275 / 3146 | 23.6 | 22.9 | 12.8 | 15.3 | 0.56 | 0.84 | 100 / 110 / 120 |
+| long-2m22 | auto | 4275 / 3146 | 33.2 | 32.2 | 21.2 | 28.5 | 0.66 | 0.74 | 103 / 110 / 118 |
+| IMG_7327 | plain | 4275 / 3146 | - | 19.3 | 12.8 | 15.4 | 0.66 | 0.83 | 105 / 114 / 126 |
+| IMG_7327 | auto | 4275 / 3146 | - | 32.2 | 21.2 | 28.5 | 0.66 | 0.74 | 107 / 115 / 125 |
+| long-3m30 | plain | 6311 / 5992 | 39.1 | 28.7 | 23.3 | 22.6 | 0.81 | 1.03 | 104 / 111 / 125 |
+| long-3m30 | auto | 6311 / 5992 | 48.2 | 47.5 | 43.8 | 42.2 | 0.92 | 1.04 | 107 / 115 / 121 |
+| long-4m45 | plain | 8550 / 7475 | 52.5 | 41.9 | 29.7 | 30.4 | 0.71 | 0.98 | 105 / 113 / 131 |
+| long-4m45 | auto | 8550 / 7475 | 64.4 | 64.4 | 53.5 | 56.7 | 0.83 | 0.94 | 112 / 118 / 125 |
 
-Reading the table honestly:
-- The Mac was busier during P3 than during P0 (load average 3.5-5 against 1.9-3.3, other sessions running), and the
-  same command varies a lot between runs (the no-scout plain run of long-3m30 took 22.7 s here and 39.1 s at P0).
-  Absolute times are not comparable across the two sessions; only the "final" vs "final no-scout" columns are.
-- On those two columns scouting helps on long-2m22 (38.2 vs 52.1 s auto, 22.0 vs 29.7 s plain) and long-4m45 auto
-  (94.3 vs 108.2 s), is neutral on long-4m45 plain, and was slower on long-3m30 (78.1 vs 50.8 s auto, 44.1 vs 22.7 s
-  plain; the no-scout runs of that clip look unusually fast, so treat this row as noise-limited, not as a measured loss).
-- The gain is small because the stand-ins do not have much to skip: the merged set holds 3146, 5992 and 7475
-  frames, which (scout frames are a third of the clip outside the focus ranges) puts the focus ranges at roughly 60%,
-  92% and 81% of the clip. The pickable people on IMG_7327 (three people, ambiguous) give many padded rep spans that
-  merge into large ranges. A clip with one person and a few reps among minutes of idle time would gain more; none of
-  the stand-ins is that.
-- Prefetch (P1) overlaps decode with Vision; decode+convert is a small share on these clips (1.5-4.4 s of 22-94 s),
-  so it cannot move the totals much. Peak footprint stays near 120-130 MB (+10-25 MB over the baseline).
-- Results vs the P0 baseline: unchanged. `--json` (automatic) is the same on all three (no reps, `insufficientData`;
-  pass mirrored / plain / mirrored). `--json --track 0` gives the same reps and verdicts: long-2m22 one uncertain
-  rep at 89.38 s (min angle 59.8), long-3m30 one at 89.48 s, long-4m45 two at 89.38 s and 232.16 s, same side
-  (right) and pass.
-- `--fixtures --strict` on the five committed clips matches the P0-build output line for line (3 passed, 2 failed:
-  IMG_5643 and IMG_7330 are `uncertain` vs label pass, as before). Clips under 45 s are never scouted.
-- The 2 to 5 minute phone clips are still unmeasured; the phone numbers go in `docs/m6-device-checklist.md`.
+The app runs the auto rows (both passes, scouting on). "merged" is the frame count `--timing` and the Diagnostics
+line report on a scouted run (frames/s is merged frames / total, so it understates the work). IMG_7327 is the
+original file; `long-2m22` is its passthrough copy, and the two give identical frames, times and results.
+
+What each part buys:
+- Overall (final vs the P0 build): 8% (long-3m30 auto) to 44% (long-2m22 plain) faster; on the auto rows the app
+  uses, 34% / 8% / 17% faster on the 2:22 / 3:30 / 4:45 clips.
+- Prefetch (P1; no-scout vs the P0 build): plain 20-33% faster, auto 11-12%. Decoding no longer adds to the total:
+  `decode+convert` (now the decoding not hidden behind Vision) is 0.04-0.07 s against 2.8-7.4 s. On plain runs the
+  Vision time itself also drops by 7-19% (e.g. long-2m22 18.7 -> 15.1 s); on auto runs it does not (not investigated).
+  Cost: +6-10 MB peak (two frames ahead).
+- Scouting (P2b; final vs no-scout): it depends on how much of the clip the focus ranges cover. The plain pass runs
+  once per merged frame and the mirrored pass once per focus frame, so a scouted auto run makes about `merged +
+  focus` Vision calls against `2 x full` (plain: `merged` against `full`). The merged counts put the focus at about
+  60%, 92% and 81% of the 2:22, 3:30 and 4:45 clips (upper bounds: bridge frames outside the focus count as scout
+  frames). Measured: 26% faster on long-2m22 auto (16% plain), 6% on long-4m45 auto (2% plain), and 3-4% slower on
+  long-3m30. The scout decodes the whole clip and the focus decodes its ranges again (decode work about 1 + focus
+  share times the clip, visible as 0.7-2.0 s of exposed decoding), which the few Vision calls saved on long-3m30 do
+  not pay for. Cost: +6-18 MB peak over no-scout (the scout, bridge and focus candidate sets until the merge).
+- Why so little to skip: IMG_7327 has three pickable people, and their padded rep spans (each kept rep +/- its
+  duration + 6 s) merge into ranges covering most of the clip; on long-3m30 the appended first 68 s raise that to
+  about 92%. Estimate, not measured: a clip whose focus covers 20% (one lifter, one or two sets in a few minutes)
+  would need about a third of the auto Vision calls (`N/3 + 0.2 N x 2/3` plain + `0.2 N` mirrored against `2 N`);
+  the user's real clips will show where they fall.
+- Memory: peak footprint (process-wide) 118-131 MB with everything on, against 100-112 MB for the P0 build; it grows
+  slightly with clip length (+7-11 MB from 2:22 to 4:45, the candidate sets), not with frames in flight.
+
+Results against the bar (all unchanged):
+- `--json` (automatic) on the four clips: identical to the P0 baseline (for IMG_7327, the P0 build run in this
+  session) except `diagnostics.frameCount` (the merged set): no reps, `insufficientData`, pass mirrored (2:22,
+  IMG_7327, 4:45) / plain (3:30).
+- `--json --track 0`: the same reps with the same bottoms, verdicts, minimum angles and confidence, the same side
+  (right) and pass: long-2m22 and IMG_7327 one uncertain rep at 89.377 s (min angle 59.8), long-3m30 one at 89.477 s
+  (66.6, plain pass), long-4m45 two at 89.377 s and 232.158 s (mirrored). The only numeric change is long-3m30's rep
+  duration, 7.616 -> 7.605 s. The diagnostics' frame counts and detection rate describe the merged set.
+- `--fixtures --strict` (all five committed clips are 5-11 s, never scouted): identical line for line to the P0 build,
+  3 passed, 2 failed (IMG_5643 and IMG_7330 `uncertain` against label pass, the known gap), exit 1 as before.
+- SquatPipeline suite (`swift test --no-parallel`, with the stand-ins, fixtures, IMG_7327 and the slow 5-minute
+  streaming test enabled): 892 tests in 111 suites passed, with the 2 known issues of the IMG_5643 mirrored-pass gap
+  (`MirrorPassFixtureTests`). The 10 tests that read only the checkout's own `Fixtures/videos` skip in a git worktree;
+  they pass when the fixture clips are linked there.
+- Phone: not measured yet; the checks are in `docs/m6-device-checklist.md` ("Long clips").
