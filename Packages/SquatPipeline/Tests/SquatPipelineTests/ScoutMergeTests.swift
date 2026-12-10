@@ -128,6 +128,22 @@ struct ScoutMergeTests {
         #expect(Self.tags(m) == [1, 1, 2, 2, 2, 2, 1])
     }
 
+    @Test func mergeKeepsTheFullRateFrameWhenAScoutFrameIsWithinEpsilonAcrossTheEdge() {
+        // The scout frame is just outside the range, the full-rate one just inside, < timeEpsilon apart: one frame.
+        let scout = Self.set([0, 20 - 5e-7, 40], tag: 1)
+        let full = Self.set([20, 25], tag: 2)
+        let r = ScoutMerge.merge(scout: scout, ranges: [20...30], focusPlain: full, focusMirrored: nil)
+        #expect(r.set.times == [0, 20, 25, 40])
+        #expect(Self.tags(r.set) == [1, 2, 2, 1])
+        #expect(r.focusIndices == [1, 2])
+        // And at the upper edge.
+        let scout2 = Self.set([0, 30 + 5e-7, 40], tag: 1)
+        let r2 = ScoutMerge.merge(scout: scout2, ranges: [20...30], focusPlain: Self.set([25, 30], tag: 2), focusMirrored: nil)
+        #expect(r2.set.times == [0, 25, 30, 40])
+        #expect(Self.tags(r2.set) == [1, 2, 2, 1])
+        #expect(r2.focusIndices == [1, 2])
+    }
+
     @Test func mergeSortsOutOfOrderFullRateInput() {
         let scout = Self.set([0, 10, 40], tag: 1)
         let full = Self.set([22, 20, 21], tag: 2)

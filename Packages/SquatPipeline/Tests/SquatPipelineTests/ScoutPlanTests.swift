@@ -89,7 +89,10 @@ struct ScoutPlanTests {
     }
 
     @Test func rangesThatCoverTheWholeClipCollapseToOne() {
-        #expect(ScoutPlan.ranges(forRepSpans: [3...5, 55...57], clipDuration: 60) == [0...60])
+        // padded: -3...11 (-> 0...11), 9...26, 24...46, 44...63 (-> 44...60): each overlaps the next.
+        #expect(ScoutPlan.ranges(forRepSpans: [3...5, 15...20, 30...40, 50...57], clipDuration: 60) == [0...60])
+        // Two far-apart spans do not cover the clip: the gap 11...49 stays.
+        #expect(ScoutPlan.ranges(forRepSpans: [3...5, 55...57], clipDuration: 60) == [0...11, 49...60])
     }
 
     // MARK: Rep span
@@ -186,6 +189,38 @@ struct ScoutPlanTests {
     @Test func emptyScoutSetOnALongClipFallsBackToTheWholeClip() {
         let empty = CandidateSet(times: [], candidates: [], imageAspectRatio: 16.0 / 9.0)
         #expect(ScoutPlan.plan(scout: empty, clipDuration: 120) == .wholeClip)
+    }
+
+    @Test func analyzerWithoutTrimmingIsNotScouted() {
+        // No trimming = the whole clip feeds one analysis, so scout-rate frames outside a focus would change it.
+        var analyzer = SquatAnalyzer()
+        analyzer.configuration.trimToSquats = false
+        let set = Self.scout(seconds: 120, depths: [0.4, 0.4, 0.4])
+        #expect(!ScoutPlan.shouldScout(clipDuration: 120, analyzer: analyzer))
+        #expect(ScoutPlan.plan(scout: set, clipDuration: 120, analyzer: analyzer) == .noScout)
+        analyzer.configuration.trimToSquats = true
+        analyzer.configuration.trimPadding = -1   // disables trimming in the analyzer too
+        #expect(ScoutPlan.plan(scout: set, clipDuration: 120, analyzer: analyzer) == .noScout)
+        #expect(ScoutPlan.shouldScout(clipDuration: 120))
+        #expect(!ScoutPlan.shouldScout(clipDuration: .nan))
+    }
+
+    @Test func padIsNeverBelowTheAnalyzersTrimPadding() throws {
+        // The analyzer pads its windows by 8 s; the focus must still hold them (+ the 1 s margin).
+        var analyzer = SquatAnalyzer()
+        analyzer.configuration.trimPadding = 8
+        let set = Self.scout(seconds: 120, depths: [0.4, 0.4, 0.4], holdBefore: 30)
+        let reps = Self.keptReps(set)
+        try #require(reps.count == 3)
+        let outcome = ScoutPlan.plan(scout: set, clipDuration: 120, analyzer: analyzer)
+        let range = try #require(Self.focus(outcome)?.first)
+        // Rep span (bottom +- duration) plus 8 + 1 s, not the default 5 + 1 s.
+        #expect(range.lowerBound <= reps[0].bottomTime - reps[0].duration - 9 + 1e-9)
+        #expect(range.upperBound >= reps[2].bottomTime + reps[2].duration + 9 - 1e-9)
+        // Same as asking for 8 s explicitly.
+        var config = ScoutPlan.Config()
+        config.trimPadding = 8
+        #expect(outcome == ScoutPlan.plan(scout: set, clipDuration: 120, analyzer: analyzer, config: config))
     }
 
     @Test func everyPickableTracksRepsCount() throws {
