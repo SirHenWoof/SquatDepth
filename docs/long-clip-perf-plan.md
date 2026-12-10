@@ -1,6 +1,6 @@
 # Long-clip performance plan (M6 T0.2, T2.2-T2.4)
 
-Status: P0, P1 and P3 are on `feature/long-clip-perf` (not on main). P2a/P2b (scout-and-focus) were built, measured
+Status: P0, P1 and P3 are on main (merged from `feature/long-clip-perf`). P2a/P2b (scout-and-focus) were built, measured
 and then REMOVED at the user's request (see "Decision: scouting removed" at the end). What remains is P1's prefetch:
 results byte-identical, the app's path (both passes) 11-12% faster on the stand-ins on the Mac. Phone times are pending
 (`docs/m6-device-checklist.md`, "Long clips").

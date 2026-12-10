@@ -2,7 +2,7 @@
 
 Everything in the main sections is merged on `feature/polish-m6` and covered by package tests, but has NOT run on a
 device. Check on an iPhone before merging `feature/polish-m6` to main. Long-clip performance work (T2.2-T2.4) was
-replaced by `docs/long-clip-perf-plan.md` (on `feature/long-clip-perf`, measured on the Mac with stand-in clips);
+replaced by `docs/long-clip-perf-plan.md` (on main, measured on the Mac with stand-in clips);
 its phone checks are the last section, "Long clips: prefetch". Recording items from M5 stay in
 `docs/m5-device-checklist.md`.
 
@@ -131,7 +131,7 @@ Clips where trim to squats cut something (two sets with a long gap, or a long le
   vertically with the scope button visible; Reduce Motion.
 
 ## Long clips: prefetch
-On `feature/long-clip-perf` (`docs/long-clip-perf-plan.md`); measured on the Mac only. Setup: build the stand-ins on
+On main (`docs/long-clip-perf-plan.md`); measured on the Mac only. Setup: build the stand-ins on
 the Mac with `swift tools/longclip/MakeStandIns.swift <IMG_7327.MOV> Fixtures/videos/long` (`long-2m22.mov` = IMG_7327
 as is, `long-3m30.mov` = plus its first 68 s, `long-4m45.mov` = twice; about 420 / 620 / 840 MB, HEVC passthrough),
 then AirDrop them to the phone (they land in Photos; also save one to Files to cover both import paths). The app runs
