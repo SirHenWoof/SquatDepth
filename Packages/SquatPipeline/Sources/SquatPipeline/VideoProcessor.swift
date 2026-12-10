@@ -13,8 +13,9 @@ private let logger = Logger(
 ///
 /// CONTRACT: `pixelBuffer` is `kCVPixelFormatType_32BGRA`, upright (display orientation, i.e. the
 /// track's preferredTransform already applied), and its longest side is <= `maxLongestSide`.
-/// `time` is the normalized presentation time (first kept frame = 0). The processor must not retain
-/// frames beyond the call (streaming).
+/// `time` is the normalized presentation time (first kept frame = 0). The processor does not retain a
+/// delivered frame beyond the call (streaming); only up to `VideoProcessor.lookahead` later frames, decoded
+/// ahead and not yet delivered, are alive alongside it.
 // @unchecked Sendable: CVPixelBuffer is an immutable-by-contract CF reference here (written once before
 // delivery, only read afterwards), and the other fields are value types.
 public struct VideoFrame: @unchecked Sendable {
@@ -70,8 +71,11 @@ public struct VideoProcessingResult: Sendable, Equatable {
 ///   `AVVideoColorPropertiesKey`, so AVFoundation tone-maps to SDR before either path sees the
 ///   pixels, and the Core Image path additionally renders into sRGB. Limitation: Dolby Vision
 ///   metadata is ignored (the HLG base layer is used) and tone-mapping is the system default.
-/// - Everything is pull-based: one frame is decoded, converted, handed to the handler, and released
-///   before the next is read, so memory stays flat regardless of video length.
+/// - Streaming with a bounded lookahead (P1): with `lookahead` N > 0 a decode thread reads and converts
+///   up to N kept frames ahead of the handler (`FramePrefetcher`), so decode + conversion overlap the
+///   handler's Vision call; with N = 0 one frame is decoded, converted, handed to the handler and released
+///   before the next is read (the original pull loop). Either way memory stays flat regardless of video
+///   length: at most N + 1 frames (N ready, one in the handler) are alive.
 public struct VideoProcessor: Sendable {
     public typealias FrameHandler = @Sendable (VideoFrame) async throws -> [Joint: Keypoint]
 
@@ -84,6 +88,15 @@ public struct VideoProcessor: Sendable {
     /// quantized to source_fps / n: a 50 fps source with the default 30 yields 25 fps (every 2nd frame),
     /// i.e. the floor is 25 fps there. Values <= 0 (or NaN) are clamped to 1 fps.
     public var maxFrameRate: Double
+
+    /// Kept frames decoded and converted ahead of the handler (P1 producer/consumer). 0 = fully
+    /// synchronous pull on the caller's thread; negative values are treated as 0. Frame order, times,
+    /// progress and the results are identical for every value; only the overlap changes.
+    public var lookahead: Int = 2
+
+    /// Test hook: called with the frame index right after each kept frame is decoded and converted,
+    /// before it is delivered to the handler.
+    var decodeObserver: (@Sendable (Int) -> Void)?
 
     public init(maxLongestSide: Int = 1280, maxFrameRate: Double = 30) {
         self.maxLongestSide = max(maxLongestSide, 16)
@@ -153,7 +166,8 @@ public struct VideoProcessor: Sendable {
             ]
         }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
-        // false: avoid a copy per frame. We never keep buffers past the handler call.
+        // false: avoid a copy per frame. Buffers are never modified and never kept past the handler call
+        // (pass-through frames decoded ahead are held only until delivered).
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw VideoProcessorError.unreadable }
         reader.add(output)
@@ -202,18 +216,19 @@ public struct VideoProcessor: Sendable {
         handler: FrameHandler
     ) async throws -> VideoProcessingResult {
         // Orientation + downscale (UprightDownscaler.swift). Pass-through allowed: offline buffers are only
-        // held for the handler call, and keeping the reader's buffer keeps SDR pixels byte-stable.
-        var converter = UprightDownscaler(transform: transform, maxLongestSide: max(maxLongestSide, 16),
+        // held until the handler call returns, and keeping the reader's buffer keeps SDR pixels byte-stable.
+        let converter = UprightDownscaler(transform: transform, maxLongestSide: max(maxLongestSide, 16),
                                           renderColorSpace: isHDR ? CGColorSpace(name: CGColorSpace.sRGB) : nil,
                                           allowsPassThrough: true)
         let fps = maxFrameRate > 0 ? maxFrameRate : 1  // properties are mutable: re-validate
-        let minGap = (1.0 / fps) * 0.95  // 5% tolerance for jittery gaps just under 1/fps
+        let decoder = FrameDecoder(output: output, converter: converter,
+                                   minGap: (1.0 / fps) * 0.95,  // 5% tolerance for jittery gaps just under 1/fps
+                                   observer: decodeObserver)
         let trackStart = trackRange.start.seconds
         let trackDuration = trackRange.duration.seconds
 
         var poseFrames: [PoseFrame] = []
         var originalStart: TimeInterval?
-        var lastKeptPTS: TimeInterval?
         var lastProgress = 0.0
         var index = 0
 
@@ -227,38 +242,42 @@ public struct VideoProcessor: Sendable {
             }
         }
 
-        while true {
-            try Task.checkCancellation()
+        // lookahead 0: decode inline on this task (the original loop). Otherwise the decoder belongs to the
+        // prefetcher's thread until `join()` returns, and this task only consumes its queue.
+        let prefetcher = lookahead > 0 ? FramePrefetcher(decoder: decoder, capacity: lookahead) : nil
+        prefetcher?.start()
+        do {
+            while true {
+                try Task.checkCancellation()
+                let step: DecodedStep
+                if let prefetcher { step = try await prefetcher.next() } else { step = try decoder.next() }
+                // Every sample read (dropped ones too) moves progress, in read order, as before the prefetch.
+                for pts in step.readPTS { report(pts) }
+                guard let kept = step.kept else { break }
 
-            struct Step { var pts: TimeInterval; var buffer: CVPixelBuffer? }
-            // autoreleasepool: CoreMedia/ObjC objects created here are released per frame instead of
-            // piling up until the (long-lived) async task unwinds.
-            let step: Step? = try autoreleasepool {
-                guard let sample = output.copyNextSampleBuffer() else { return nil }
-                let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                guard let image = CMSampleBufferGetImageBuffer(sample), pts.isFinite else {
-                    return Step(pts: pts, buffer: nil)
-                }
-                if let last = lastKeptPTS {
-                    // Cap by timestamp (not a fixed stride) so VFR sources are thinned correctly.
-                    if pts - last < minGap { return Step(pts: pts, buffer: nil) }
-                }
-                return Step(pts: pts, buffer: try converter.convert(image))
+                let start = originalStart ?? kept.pts
+                originalStart = start
+                let time = kept.pts - start
+                // A frame decoded ahead must not reach the handler once the task is cancelled.
+                try Task.checkCancellation()
+                let keypoints = try await handler(VideoFrame(pixelBuffer: kept.buffer, time: time, index: index))
+                poseFrames.append(PoseFrame(time: time, keypoints: keypoints))
+                index += 1
+                // The handler may ignore cancellation; stop here rather than take another frame.
+                try Task.checkCancellation()
             }
-
-            guard let step else { break }
-            report(step.pts)
-            guard let buffer = step.buffer else { continue }
-
-            let start = originalStart ?? step.pts
-            originalStart = start
-            lastKeptPTS = step.pts
-            let time = step.pts - start
-            let keypoints = try await handler(VideoFrame(pixelBuffer: buffer, time: time, index: index))
-            poseFrames.append(PoseFrame(time: time, keypoints: keypoints))
-            index += 1
-            // The handler may ignore cancellation; stop here rather than decode another frame.
-            try Task.checkCancellation()
+            // The producer delivered its end and is exiting: wait for it so the reader status and the
+            // converter's output size below are read after its last write.
+            await prefetcher?.join()
+        } catch {
+            if let prefetcher {
+                // Stop and wait for the decode thread before rethrowing, so nothing is decoded or delivered
+                // after `process` returns. cancelReading unblocks a pending copyNextSampleBuffer.
+                prefetcher.stop()
+                reader.cancelReading()
+                await prefetcher.join()
+            }
+            throw error
         }
 
         switch reader.status {
@@ -269,7 +288,7 @@ public struct VideoProcessor: Sendable {
         default: break
         }
         try Task.checkCancellation()
-        guard let originalStart, let size = converter.outputSize else {
+        guard let originalStart, let size = decoder.outputSize else {
             throw VideoProcessorError.unreadable  // zero decodable frames
         }
         progress?.yield(1.0)
@@ -277,6 +296,202 @@ public struct VideoProcessor: Sendable {
             poseFrames: poseFrames,
             imageAspectRatio: Double(size.width) / Double(size.height),
             originalStartTime: originalStart)
+    }
+}
+
+/// What one `FrameDecoder.next()` read: the PTS of every sample it consumed (dropped ones first, in read
+/// order), and the kept frame, or nil at the end of the stream.
+// @unchecked Sendable: same reasoning as `VideoFrame` (the buffer is written once before it is handed over,
+// only read afterwards).
+struct DecodedStep: @unchecked Sendable {
+    var readPTS: [TimeInterval]
+    var kept: (buffer: CVPixelBuffer, pts: TimeInterval)?
+}
+
+/// Reads samples, thins them by timestamp (frame-rate cap) and converts the kept ones. Blocking.
+// @unchecked Sendable: single owner at a time, never concurrent. Either the processing task calls `next()`
+// (lookahead 0), or the prefetcher's decode thread does until `FramePrefetcher.join()` returns, after which
+// the task reads `outputSize`; the prefetcher's lock orders those accesses.
+final class FrameDecoder: @unchecked Sendable {
+    private let output: AVAssetReaderTrackOutput
+    private var converter: UprightDownscaler
+    private let minGap: TimeInterval
+    private let observer: (@Sendable (Int) -> Void)?
+    private var lastKeptPTS: TimeInterval?
+    private var keptCount = 0
+
+    init(output: AVAssetReaderTrackOutput, converter: UprightDownscaler, minGap: TimeInterval,
+         observer: (@Sendable (Int) -> Void)?) {
+        self.output = output
+        self.converter = converter
+        self.minGap = minGap
+        self.observer = observer
+    }
+
+    /// Output size, fixed by the first converted buffer.
+    var outputSize: (width: Int, height: Int)? { converter.outputSize }
+
+    /// Reads up to and including the next kept frame (or to the end). Throws when a buffer cannot be converted.
+    func next() throws -> DecodedStep {
+        var read: [TimeInterval] = []
+        while true {
+            // autoreleasepool: CoreMedia/ObjC objects created here are released per sample instead of
+            // piling up until the (long-lived) task or decode thread unwinds.
+            let sample: (pts: TimeInterval, buffer: CVPixelBuffer?)? = try autoreleasepool {
+                guard let sample = output.copyNextSampleBuffer() else { return nil }
+                let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                guard let image = CMSampleBufferGetImageBuffer(sample), pts.isFinite else { return (pts, nil) }
+                if let last = lastKeptPTS {
+                    // Cap by timestamp (not a fixed stride) so VFR sources are thinned correctly.
+                    if pts - last < minGap { return (pts, nil) }
+                }
+                return (pts, try converter.convert(image))
+            }
+            guard let sample else { return DecodedStep(readPTS: read, kept: nil) }
+            read.append(sample.pts)
+            guard let buffer = sample.buffer else { continue }
+            lastKeptPTS = sample.pts
+            observer?(keptCount)
+            keptCount += 1
+            return DecodedStep(readPTS: read, kept: (buffer, sample.pts))
+        }
+    }
+}
+
+/// Bounded producer/consumer between decode and the handler (P1): one decode thread runs
+/// `FrameDecoder.next()` and keeps at most `capacity` steps ready; the processing task takes them in order.
+///
+/// - Bound: the decode thread waits for a free slot BEFORE decoding, so at most `capacity` frames exist
+///   that are decoded but not yet taken (plus the one in the handler).
+/// - Order: one producer appends, one consumer takes from the front, and a direct hand-off to a waiting
+///   consumer only happens when the queue is empty.
+/// - Errors and the end of the stream are queued after the frames before them, so the handler still sees
+///   every frame decoded before a failure, as with the inline loop.
+/// - Stop: `stop()` drops the ready frames and makes the decode thread exit at its next check (a step it is
+///   decoding is discarded, never delivered); `join()` waits for that exit. The caller must also cancel
+///   the reader so a blocked `copyNextSampleBuffer` returns.
+/// - Cancellation: a consumer waiting in `next()` throws `CancellationError` as soon as its task is cancelled.
+// @unchecked Sendable: all mutable state is guarded by `condition`.
+final class FramePrefetcher: @unchecked Sendable {
+    private let decoder: FrameDecoder
+    private let capacity: Int
+    private let condition = NSCondition()
+    // A dedicated serial queue, not the cooperative pool: the decode loop blocks (copyNextSampleBuffer, the
+    // slot wait). Same QoS as the Vision calls; `.utility` measured no faster on the Mac (IMG_7327).
+    private let queue = DispatchQueue(label: "SquatPipeline.VideoProcessor.decode", qos: .userInitiated)
+    // Guarded by `condition`.
+    private var ready: [Result<DecodedStep, any Error>] = []
+    private var waiting: CheckedContinuation<DecodedStep, any Error>?
+    private var stopped = false
+    private var exited = false
+    private var joiner: CheckedContinuation<Void, Never>?
+
+    init(decoder: FrameDecoder, capacity: Int) {
+        self.decoder = decoder
+        self.capacity = max(1, capacity)
+    }
+
+    func start() {
+        queue.async { self.produce() }
+    }
+
+    private func produce() {
+        defer { markExited() }
+        while true {
+            condition.lock()
+            while !stopped && ready.count >= capacity { condition.wait() }
+            let stop = stopped
+            condition.unlock()
+            if stop { return }
+
+            let result = Result { try decoder.next() }
+            let isLast: Bool
+            switch result {
+            case .success(let step): isLast = step.kept == nil
+            case .failure: isLast = true
+            }
+
+            condition.lock()
+            if stopped {
+                condition.unlock()
+                return  // `result` is dropped here: nothing is delivered after stop
+            }
+            if let consumer = waiting {
+                waiting = nil
+                condition.unlock()
+                consumer.resume(with: result)
+            } else {
+                ready.append(result)
+                condition.unlock()
+            }
+            if isLast { return }
+        }
+    }
+
+    /// The next step in decode order. Throws the decoder's error in its place in the sequence, or
+    /// `CancellationError` when the calling task is cancelled (or the prefetcher was stopped).
+    func next() async throws -> DecodedStep {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<DecodedStep, any Error>) in
+                condition.lock()
+                if !ready.isEmpty {
+                    let first = ready.removeFirst()
+                    condition.signal()  // a slot is free
+                    condition.unlock()
+                    c.resume(with: first)
+                } else if stopped || Task.isCancelled {
+                    // If the cancellation handler already ran it found no waiter; Task.isCancelled is true here.
+                    condition.unlock()
+                    c.resume(throwing: CancellationError())
+                } else {
+                    waiting = c
+                    condition.unlock()
+                }
+            }
+        } onCancel: {
+            condition.lock()
+            let c = waiting
+            waiting = nil
+            condition.unlock()
+            c?.resume(throwing: CancellationError())
+        }
+    }
+
+    /// Makes the decode thread exit and releases the frames it had ready. Idempotent.
+    func stop() {
+        condition.lock()
+        stopped = true
+        let dropped = ready
+        ready.removeAll()
+        let c = waiting
+        waiting = nil
+        condition.broadcast()
+        condition.unlock()
+        c?.resume(throwing: CancellationError())
+        _ = dropped  // released outside the lock
+    }
+
+    /// Returns once the decode thread has exited (after the end of the stream, an error, or `stop()`).
+    func join() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            condition.lock()
+            if exited {
+                condition.unlock()
+                c.resume()
+            } else {
+                joiner = c
+                condition.unlock()
+            }
+        }
+    }
+
+    private func markExited() {
+        condition.lock()
+        exited = true
+        let j = joiner
+        joiner = nil
+        condition.unlock()
+        j?.resume()
     }
 }
 

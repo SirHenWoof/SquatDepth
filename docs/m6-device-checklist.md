@@ -1,8 +1,9 @@
 # Milestone 6 device checklist
 
 Everything in the main sections is merged on `feature/polish-m6` and covered by package tests, but has NOT run on a
-device. Check on an iPhone before merging `feature/polish-m6` to main. Long-clip performance work (T2.2-T2.4) is
-blocked on the user's 2/3.5/5-minute clips (T0.2) and is not covered here. Recording items from M5 stay in
+device. Check on an iPhone before merging `feature/polish-m6` to main. Long-clip performance work (T2.2-T2.4) was
+replaced by `docs/long-clip-perf-plan.md` (on `feature/long-clip-perf`, measured on the Mac with stand-in clips);
+its phone checks are the last section, "Long clips: prefetch". Recording items from M5 stay in
 `docs/m5-device-checklist.md`.
 
 ## Imports: staging and space
@@ -128,3 +129,26 @@ Clips where trim to squats cut something (two sets with a long gap, or a long le
   reads display times; a "Show in video" for a rep outside the saved video (an entry re-measured with different
   windows) is shown disabled and reads as dimmed. Largest Dynamic Type stacks the controls
   vertically with the scope button visible; Reduce Motion.
+
+## Long clips: prefetch
+On `feature/long-clip-perf` (`docs/long-clip-perf-plan.md`); measured on the Mac only. Setup: build the stand-ins on
+the Mac with `swift tools/longclip/MakeStandIns.swift <IMG_7327.MOV> Fixtures/videos/long` (`long-2m22.mov` = IMG_7327
+as is, `long-3m30.mov` = plus its first 68 s, `long-4m45.mov` = twice; about 420 / 620 / 840 MB, HEVC passthrough),
+then AirDrop them to the phone (they land in Photos; also save one to Files to cover both import paths). The app runs
+both passes on every frame, decoding up to 2 frames ahead of Vision; compare with the Mac "auto" `--no-scout` column
+of the plan's final table (about 28.5 s, 42 s and 57 s for the 2:22, 3:30 and 4:45 clips).
+- Phone time for each stand-in: stopwatch from tapping the clip to the person picker, run each clip twice, and note
+  the device, iOS version, battery level, Low Power Mode (off) and whether it was the first run after launch.
+- Thermals and memory on the 4:45 clip: Xcode memory gauge (or Instruments, VM Tracker) through the whole run: flat,
+  not growing with clip time (Mac, both passes: 110-118 MB process-wide); no jetsam kill; touch temperature, any
+  "iPhone needs to cool down", and `ProcessInfo.thermalState` before and after when the debugger is attached; a second
+  back-to-back run is not much slower (thermal throttling).
+- Progress: the bar moves steadily, never backwards, reaches 100% when detection ends, then "Analyzing...".
+- Cancel mid-run: the cancel is prompt, the cancelled screen appears, "Analyze again" gives the same result, and
+  nothing is left in the app tmp folder after reset.
+- Background and return mid-run (D1): the run pauses (`PauseGate` is awaited before every Vision call; the decode
+  thread stops at most 2 frames ahead) and resumes on return, or ends as interrupted with "Analyze again".
+- Picker on a long clip: the stand-ins are ambiguous, so the picker opens (on the Mac, long-2m22 has three pickable
+  people). Picking the lifter (the person who squats at about 1:29) gives the Mac's `squat-cli --track 0` reps: 2:22
+  one uncertain rep at about 89.4 s (mirrored pass), 3:30 one at about 89.5 s (plain pass), 4:45 two at about 89.4 s
+  and 232.2 s (mirrored pass).
