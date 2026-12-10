@@ -24,7 +24,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 - `AnalysisFailure` (CaseIterable, no payloads): fileMissing, unreadable, noVideoTrack, couldNotImport, unexpected. `VideoImporter.importVideo` maps every I/O error to `copyFailed`; Vision errors fall to `.unexpected`; Photos failures always show `couldNotImport`.
 - Only the recorder gets scenePhase (`RootView.onChange(of: scenePhase)` -> `recorder.scenePhaseChanged`). `AnalysisViewModel` has no scene hook. `CancelledView` only offers reset.
 - `VideoFileTransferable` copies the system file inside the closure (2x peak). `loadTransferable(type:)` async exposes no progress.
-- Stage 1 is sequential (decode -> convert -> Vision, awaited per frame). Only `PipelineDiagnostics.processingTime`.
+- Stage 1 is sequential (decode -> convert -> Vision, awaited per frame). Only `PipelineDiagnostics.processingTime`. (As planned; since the long-clip plan, `VideoProcessor` decodes up to 2 frames ahead of Vision and clips of 45 s or more are scouted: `docs/long-clip-perf-plan.md`.)
 - `RecordingModel.evaluateLimits` calls `storage.freeBytes()` every 0.25 s tick on the main actor.
 - `FramingConfiguration`: conditionWindow 1.0, raiseAfter 0.7, clearAfter 1.2, readyAfter 1.0, minDisplay 1.5, thighWindow 3.0.
 - CandidateSet/PersonDetection/Keypoint/Joint/SubjectSelection/SquatAnalyzer.Configuration/AnalysisResult are not Codable; `Joint` has no raw value. Selection and stage 3 are pure and deterministic. `SubjectChoice` has `.point`. `PlaybackModel.load` with a missing file gives `.unavailable` while results stay.
@@ -33,7 +33,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 ## Tasks
 ### Phase 0 measure
 - T0.1 `squat-cli --timing` (cv-engineer): per-stage lines (open, decode+convert, Vision, link/score, analyze, total, frames/s, peak footprint MB), JSON `timing` object; optional stage-timing callback in PosePipeline (don't change PipelineDiagnostics Equatable); output byte-identical without the flag. Tests: CLITimingTests.
-- T0.2 long-clip baseline: BLOCKED on the user's 2/3.5/5-minute clips. Do not start. Gates T2.2-T2.4.
+- T0.2 long-clip baseline: DONE with stand-ins (IMG_7327 as is, +68 s, twice: 2:22 / 3:30 / 4:45, built by `tools/longclip/MakeStandIns.swift`) instead of the user's clips; Mac numbers only. See `docs/long-clip-perf-plan.md`.
 
 ### Phase 1 errors
 - T1.1 Import free-space check (ui-engineer): inject StorageChecking into VideoImporter; `VideoImportError.insufficientSpace`; map `CocoaError.fileWriteOutOfSpace`; `AnalysisFailure.notEnoughSpace` + FailureMapping + Copy. No `<uuid>` dir left behind; boundary passes.
@@ -46,7 +46,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 
 ### Phase 2 performance
 - T2.1 Throttle recorder free-space check (ui-engineer): `Services/ThrottledStorageChecker.swift` (injected clock, 2 s, separate fresh read); fresh reads in startCountdown and requestWriter; tests: 40 ticks over 10 s -> at most 6 reads; canStart always fresh; low space caught within interval + one tick.
-- T2.2 / T2.3 / T2.4: BLOCKED on T0.2 measurements. Do not start.
+- T2.2 / T2.3 / T2.4: REPLACED by `docs/long-clip-perf-plan.md` (P1 decode/Vision overlap, P2a/P2b scout-and-focus, P3 measurement), on `feature/long-clip-perf`. D10 holds: resolution and the 30 fps cap are unchanged; the scout's every-3rd-frame stride applies only outside the full-rate focus ranges around the reps. Phone times for the stand-ins are still to be measured (`docs/m6-device-checklist.md`, "Long clips").
 - T2.5 Framing-guide timers D8 (cv-engineer): first pin today's end-to-end lags on step-function streams as tests, then change to raiseAfter 0.4 / readyAfter 0.5 and update the pinned lags.
 
 ### Phase 3 history (D2-D6, D12, D13)
