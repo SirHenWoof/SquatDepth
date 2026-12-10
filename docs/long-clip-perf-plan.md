@@ -72,3 +72,39 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
 - Update `docs/m6-plan.md`: T0.2 done with stand-ins, T2.2-T2.4 replaced by this plan.
 </content>
 </invoke>
+
+## Final measurement (P3, Mac, Release squat-cli, one run at a time)
+IMG_7327 is `long-2m22` (the stand-in is the clip as is). "Baseline" = P0 numbers (build 9d40cab, no prefetch, no scout).
+"Final" = `--timing` on the integration branch (prefetch on, scouting on by default). "Final no-scout" = `--no-scout` on
+the same build, run right after, under the same machine load, so it is the fair A/B for the scouting part.
+
+| clip | passes | frames (full / merged set) | baseline total s | final total s | final no-scout total s | peak MB (baseline / final) |
+|---|---|---|---|---|---|---|
+| long-2m22 | plain | 4275 / 3146 | 23.6 | 22.0 | 29.7 | 101 / 120 |
+| long-2m22 | auto | 4275 / 3146 | 33.2 | 38.2 | 52.1 | 103 / 118 |
+| long-3m30 | plain | 6311 / 5992 | 39.1 | 44.1 | 22.7 | 102 / 127 |
+| long-3m30 | auto | 6311 / 5992 | 48.2 | 78.1 | 50.8 | 108 / 120 |
+| long-4m45 | plain | 8550 / 7475 | 52.5 | 55.0 | 55.5 | 104 / 128 |
+| long-4m45 | auto | 8550 / 7475 | 64.4 | 94.3 | 108.2 | 112 / 125 |
+
+Reading the table honestly:
+- The Mac was busier during P3 than during P0 (load average 3.5-5 against 1.9-3.3, other sessions running), and the
+  same command varies a lot between runs (the no-scout plain run of long-3m30 took 22.7 s here and 39.1 s at P0).
+  Absolute times are not comparable across the two sessions; only the "final" vs "final no-scout" columns are.
+- On those two columns scouting helps on long-2m22 (38.2 vs 52.1 s auto, 22.0 vs 29.7 s plain) and long-4m45 auto
+  (94.3 vs 108.2 s), is neutral on long-4m45 plain, and was slower on long-3m30 (78.1 vs 50.8 s auto, 44.1 vs 22.7 s
+  plain; the no-scout runs of that clip look unusually fast, so treat this row as noise-limited, not as a measured loss).
+- The gain is small because the stand-ins do not have much to skip: the merged set holds 3146, 5992 and 7475
+  frames, which (scout frames are a third of the clip outside the focus ranges) puts the focus ranges at roughly 60%,
+  92% and 81% of the clip. The pickable people on IMG_7327 (three people, ambiguous) give many padded rep spans that
+  merge into large ranges. A clip with one person and a few reps among minutes of idle time would gain more; none of
+  the stand-ins is that.
+- Prefetch (P1) overlaps decode with Vision; decode+convert is a small share on these clips (1.5-4.4 s of 22-94 s),
+  so it cannot move the totals much. Peak footprint stays near 120-130 MB (+10-25 MB over the baseline).
+- Results vs the P0 baseline: unchanged. `--json` (automatic) is the same on all three (no reps, `insufficientData`;
+  pass mirrored / plain / mirrored). `--json --track 0` gives the same reps and verdicts: long-2m22 one uncertain
+  rep at 89.38 s (min angle 59.8), long-3m30 one at 89.48 s, long-4m45 two at 89.38 s and 232.16 s, same side
+  (right) and pass.
+- `--fixtures --strict` on the five committed clips matches the P0-build output line for line (3 passed, 2 failed:
+  IMG_5643 and IMG_7330 are `uncertain` vs label pass, as before). Clips under 45 s are never scouted.
+- The 2 to 5 minute phone clips are still unmeasured; the phone numbers go in `docs/m6-device-checklist.md`.

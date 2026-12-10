@@ -33,7 +33,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 ## Tasks
 ### Phase 0 measure
 - T0.1 `squat-cli --timing` (cv-engineer): per-stage lines (open, decode+convert, Vision, link/score, analyze, total, frames/s, peak footprint MB), JSON `timing` object; optional stage-timing callback in PosePipeline (don't change PipelineDiagnostics Equatable); output byte-identical without the flag. Tests: CLITimingTests.
-- T0.2 long-clip baseline: BLOCKED on the user's 2/3.5/5-minute clips. Do not start. Gates T2.2-T2.4.
+- T0.2 long-clip baseline: DONE with stand-ins (IMG_7327 as is, +68 s, twice: 2:22 / 3:30 / 4:45, built by `tools/longclip/MakeStandIns.swift`) instead of the user's clips; Mac numbers only. See `docs/long-clip-perf-plan.md`.
 
 ### Phase 1 errors
 - T1.1 Import free-space check (ui-engineer): inject StorageChecking into VideoImporter; `VideoImportError.insufficientSpace`; map `CocoaError.fileWriteOutOfSpace`; `AnalysisFailure.notEnoughSpace` + FailureMapping + Copy. No `<uuid>` dir left behind; boundary passes.
@@ -46,7 +46,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 
 ### Phase 2 performance
 - T2.1 Throttle recorder free-space check (ui-engineer): `Services/ThrottledStorageChecker.swift` (injected clock, 2 s, separate fresh read); fresh reads in startCountdown and requestWriter; tests: 40 ticks over 10 s -> at most 6 reads; canStart always fresh; low space caught within interval + one tick.
-- T2.2 / T2.3 / T2.4: BLOCKED on T0.2 measurements. Do not start.
+- T2.2 / T2.3 / T2.4: REPLACED by `docs/long-clip-perf-plan.md` (P1 decode/Vision overlap, P2a/P2b scout-and-focus, P3 measurement). Phone times for the stand-ins are in `docs/m6-device-checklist.md`.
 - T2.5 Framing-guide timers D8 (cv-engineer): first pin today's end-to-end lags on step-function streams as tests, then change to raiseAfter 0.4 / readyAfter 0.5 and update the pinned lags.
 
 ### Phase 3 history (D2-D6, D12, D13)

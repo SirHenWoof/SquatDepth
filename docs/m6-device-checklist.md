@@ -128,3 +128,25 @@ Clips where trim to squats cut something (two sets with a long gap, or a long le
   reads display times; a "Show in video" for a rep outside the saved video (an entry re-measured with different
   windows) is shown disabled and reads as dimmed. Largest Dynamic Type stacks the controls
   vertically with the scope button visible; Reduce Motion.
+
+## Long clips: prefetch and scout-and-focus
+The three Mac stand-ins (`long-2m22.mov` = IMG_7327, `long-3m30.mov`, `long-4m45.mov`; build them with
+`swift tools/longclip/MakeStandIns.swift <IMG_7327> <out-dir>`, then AirDrop them to the phone and import from
+Files or Photos). The Mac numbers are in `docs/long-clip-perf-plan.md`; clips of 45 s or more are scouted (plain pass
+on every 3rd frame, then both passes at full rate around the reps), shorter ones are not.
+- Phone time for each stand-in: stopwatch from picking the file to the results, noting the device and iOS version.
+  Compare with the Mac (about 22-95 s depending on clip and passes). Note whether the progress bar reaches the end.
+- Thermals and memory on the 4:45 clip: device warm-up (touch temperature, any "iPhone needs to cool down"), Xcode
+  memory gauge peak (the Mac peak is about 125 MB), no jetsam kill, and a second back-to-back run is not much slower.
+- Progress smoothness across the two stages: the bar runs scout then focus as one bar. It never jumps backwards,
+  has no long stall at the hand-over (bridge frames), and ends at 100% before "Analyzing...".
+- Cancel mid-scout (first third of the bar) and mid-focus (last third): the cancel is prompt, the screen returns to
+  the cancelled state, "Analyze again" works, nothing is left in the app tmp folder after reset.
+- Background and return mid-scout and mid-focus: the run pauses and resumes (PauseGate) or ends as interrupted.
+- Picker on a scouted clip: IMG_7327 is ambiguous, so the person picker opens. Cards (including those drawn from
+  scout frames) are readable and centred, "See full frame" lines up with the outlines, picking a person re-runs on
+  the stored candidates and gives the same rep as `squat-cli --track 0` (bottom about 89.4 s, uncertain).
+- Results match the Mac: same chosen person and pass (mirrored on the 2:22 and 4:45 clips), same reps and verdicts.
+- History: the entry from a scouted clip opens, re-measures and shows the same rep; Share diagnostics replays with
+  `squat-cli --replay`.
+
