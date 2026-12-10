@@ -391,45 +391,24 @@ public enum DebugWriter {
         _ items: [Item], _ samples: [SampleItem], videoURL: URL, directory: URL, processor: VideoProcessor
     ) async throws {
         // A frame may be both a key frame and a sample: it is rendered once per wanted file.
-        // Matched by TIME, not index: a scouted long clip's frames (P2b) are a merged subset of the decoded frames
-        // (scout frames outside the focus, every frame inside), so analysed frame i is not decoded frame i. The
-        // kept-frame choice depends only on timestamps, so every analysed time is a decoded time; for an unscouted
-        // clip time and index agree, exactly as before.
-        let keyTimes = items.map { (time: $0.frame.time, item: $0) }.sorted { $0.time < $1.time }
-        let sampleTimes = samples.map { (time: $0.time, item: $0) }.sorted { $0.time < $1.time }
-        let last = max(keyTimes.last?.time ?? 0, sampleTimes.last?.time ?? 0)
-        let tolerance = renderTimeTolerance
+        let keyByIndex = Dictionary(uniqueKeysWithValues: items.map { ($0.keyFrame.frameIndex, $0) })
+        let sampleByIndex = Dictionary(uniqueKeysWithValues: samples.map { ($0.frameIndex, $0) })
+        let last = max(keyByIndex.keys.max() ?? 0, sampleByIndex.keys.max() ?? 0)
         do {
             // The handler returns no keypoints (Vision is not re-run); it renders wanted frames and
-            // stops the pass after the last one.
+            // stops the pass after the last one. Frame index i here is the same i as in the first pass:
+            // the kept-frame choice depends only on timestamps.
             _ = try await processor.process(url: videoURL) { frame in
-                for k in Self.matches(keyTimes, at: frame.time, tolerance: tolerance) {
-                    try render(k.item, pixelBuffer: frame.pixelBuffer, to: directory.appendingPathComponent(k.item.fileName))
+                if let item = keyByIndex[frame.index] {
+                    try render(item, pixelBuffer: frame.pixelBuffer, to: directory.appendingPathComponent(item.fileName))
                 }
-                for s in Self.matches(sampleTimes, at: frame.time, tolerance: tolerance) {
-                    try renderSample(s.item, pixelBuffer: frame.pixelBuffer, to: directory.appendingPathComponent(s.item.fileName))
+                if let sample = sampleByIndex[frame.index] {
+                    try renderSample(sample, pixelBuffer: frame.pixelBuffer, to: directory.appendingPathComponent(sample.fileName))
                 }
-                if frame.time >= last - tolerance { throw StopPass() }
+                if frame.index >= last { throw StopPass() }
                 return [:]
             }
         } catch is StopPass {}
-    }
-
-    /// A decoded frame renders an item whose analysed time is within this (seconds); far below a frame interval.
-    static let renderTimeTolerance: TimeInterval = 1e-4
-
-    /// The entries of ascending `wanted` whose time is within `tolerance` of `time`.
-    private static func matches<T>(
-        _ wanted: [(time: TimeInterval, item: T)], at time: TimeInterval, tolerance: TimeInterval
-    ) -> ArraySlice<(time: TimeInterval, item: T)> {
-        var lo = 0, hi = wanted.count  // first index with wanted[i].time >= time - tolerance
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if wanted[mid].time < time - tolerance { lo = mid + 1 } else { hi = mid }
-        }
-        var end = lo
-        while end < wanted.count, wanted[end].time <= time + tolerance { end += 1 }
-        return wanted[lo..<end]
     }
 
     /// Exact generated sample names: `sample_NNN_fNNNN.png`.

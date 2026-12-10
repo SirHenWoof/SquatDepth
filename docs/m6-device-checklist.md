@@ -3,7 +3,7 @@
 Everything in the main sections is merged on `feature/polish-m6` and covered by package tests, but has NOT run on a
 device. Check on an iPhone before merging `feature/polish-m6` to main. Long-clip performance work (T2.2-T2.4) was
 replaced by `docs/long-clip-perf-plan.md` (on `feature/long-clip-perf`, measured on the Mac with stand-in clips);
-its phone checks are the last section, "Long clips: prefetch and scout-and-focus". Recording items from M5 stay in
+its phone checks are the last section, "Long clips: prefetch". Recording items from M5 stay in
 `docs/m5-device-checklist.md`.
 
 ## Imports: staging and space
@@ -130,43 +130,25 @@ Clips where trim to squats cut something (two sets with a long gap, or a long le
   windows) is shown disabled and reads as dimmed. Largest Dynamic Type stacks the controls
   vertically with the scope button visible; Reduce Motion.
 
-## Long clips: prefetch and scout-and-focus
+## Long clips: prefetch
 On `feature/long-clip-perf` (`docs/long-clip-perf-plan.md`); measured on the Mac only. Setup: build the stand-ins on
 the Mac with `swift tools/longclip/MakeStandIns.swift <IMG_7327.MOV> Fixtures/videos/long` (`long-2m22.mov` = IMG_7327
 as is, `long-3m30.mov` = plus its first 68 s, `long-4m45.mov` = twice; about 420 / 620 / 840 MB, HEVC passthrough),
-then AirDrop them to the phone (they land in Photos; also save one to Files to cover both import paths). The app
-always runs both passes with scouting on, so compare with the Mac "auto" rows of the plan's final table (final build
-on the Mac: about 21 s, 44 s and 54 s for the 2:22, 3:30 and 4:45 clips). Clips of 45 s or more are scouted (plain
-pass on every 3rd frame, then both passes at full rate around the reps); shorter ones, including every committed
-fixture, take the old full-rate path.
+then AirDrop them to the phone (they land in Photos; also save one to Files to cover both import paths). The app runs
+both passes on every frame, decoding up to 2 frames ahead of Vision; compare with the Mac "auto" `--no-scout` column
+of the plan's final table (about 28.5 s, 42 s and 57 s for the 2:22, 3:30 and 4:45 clips).
 - Phone time for each stand-in: stopwatch from tapping the clip to the person picker, run each clip twice, and note
-  the device, iOS version, battery level, Low Power Mode (off) and whether it was the first run after launch. Also
-  note roughly when the bar passes 40% (the scout/focus hand-over).
+  the device, iOS version, battery level, Low Power Mode (off) and whether it was the first run after launch.
 - Thermals and memory on the 4:45 clip: Xcode memory gauge (or Instruments, VM Tracker) through the whole run: flat,
-  not growing with clip time, the 4:45 peak within about 10 MB of the 2:22 one (Mac, both passes: 118 and 125 MB
-  process-wide); no jetsam kill; touch temperature, any "iPhone needs to cool down", and `ProcessInfo.thermalState`
-  before and after when the debugger is attached; a second back-to-back run is not much slower (thermal throttling).
-- Progress across the two stages: one bar, the scout first (about the first 40%), then a short full-rate bridge stage,
-  then the focus. It never moves backwards and reaches 100% only when detection ends, then "Analyzing...". Expected
-  unevenness, not a stall: the bar's split assumes the focus is a quarter of the clip, but on the stand-ins it is
-  about 60-90%, so after the hand-over the bar moves about 2-3x slower per percent than before it; on a clip with one
-  short set it can jump forward at the hand-over instead. Note any pause of more than a few seconds with no movement
-  (the plan and the merge run between stages).
-- Cancel mid-scout (bar below about 35%) and mid-focus (above about 50%): the cancel is prompt, the cancelled screen
-  appears, "Analyze again" re-runs the whole clip (scout included) and gives the same result, and nothing is left in
-  the app tmp folder after reset.
-- Background and return mid-scout and mid-focus (D1): the run pauses (`PauseGate` is awaited before every Vision call
-  in every stage, bridges included) and resumes on return, or ends as interrupted with "Analyze again".
-- Picker on a scouted clip: the stand-ins are ambiguous, so the picker opens (on the Mac, long-2m22 has three pickable
-  people, cards at about 56 s, 89.5 s and 137 s). A card may come from a scout frame (one in three outside the focus);
-  each card's picture shows the moment of its outline, close-ups are centred with the head intact, and "See full
-  frame" lines up with the outlines. Picking the lifter (the person who squats at about 1:29) re-runs on the stored
-  candidates and gives the Mac's `squat-cli --track 0` reps: 2:22 one uncertain rep at about 89.4 s (mirrored pass),
-  3:30 one at about 89.5 s (plain pass), 4:45 two at about 89.4 s and 232.2 s (mirrored pass). Change person to
-  another card and back gives the same reps again.
-- Overlay on a scouted clip: inside the analyzed part the skeleton is drawn at full rate (the analysis windows lie
-  inside the focus by construction), with no stutter at the window edges; "Show full video" shows only "Not analyzed"
-  outside the windows.
-- History: the entry from a scouted clip opens, re-measures from the stored merged set and shows the same reps; with
-  Keep videos on, its trimmed video plays in sync. Share diagnostics, then `squat-cli --replay` on the Mac gives the
-  same report as the app.
+  not growing with clip time (Mac, both passes: 110-118 MB process-wide); no jetsam kill; touch temperature, any
+  "iPhone needs to cool down", and `ProcessInfo.thermalState` before and after when the debugger is attached; a second
+  back-to-back run is not much slower (thermal throttling).
+- Progress: the bar moves steadily, never backwards, reaches 100% when detection ends, then "Analyzing...".
+- Cancel mid-run: the cancel is prompt, the cancelled screen appears, "Analyze again" gives the same result, and
+  nothing is left in the app tmp folder after reset.
+- Background and return mid-run (D1): the run pauses (`PauseGate` is awaited before every Vision call; the decode
+  thread stops at most 2 frames ahead) and resumes on return, or ends as interrupted with "Analyze again".
+- Picker on a long clip: the stand-ins are ambiguous, so the picker opens (on the Mac, long-2m22 has three pickable
+  people). Picking the lifter (the person who squats at about 1:29) gives the Mac's `squat-cli --track 0` reps: 2:22
+  one uncertain rep at about 89.4 s (mirrored pass), 3:30 one at about 89.5 s (plain pass), 4:45 two at about 89.4 s
+  and 232.2 s (mirrored pass).

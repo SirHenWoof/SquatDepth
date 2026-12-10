@@ -24,7 +24,7 @@ extension CLI {
         }
     }
 
-    static func runFixtures(directory: String?, strict: Bool, json: Bool, passes: PassesMode, scout: Bool) async -> Int32 {
+    static func runFixtures(directory: String?, strict: Bool, json: Bool, passes: PassesMode) async -> Int32 {
         let fixtures = directory.map { URL(fileURLWithPath: $0) } ?? locateFixtures()
         guard let fixtures else {
             printError("could not find a Fixtures directory (run from the repo or pass its path)")
@@ -63,8 +63,7 @@ extension CLI {
                 label: label, videosDirectory: videosDir, manifest: manifest, strict: strict
             ) { url in
                 // Same as `PosePipeline.analyze(videoAt:)`, keeping the chosen pass for the table.
-                let set = try await PosePipeline.detectCandidates(
-                    videoAt: url, candidateSource: passes.plainOnlySource, scoutConfig: scoutConfig(scout))
+                let set = try await PosePipeline.detectCandidates(videoAt: url, candidateSource: passes.plainOnlySource)
                 passBox.set(set.pass)
                 return PosePipeline.report(from: set, choice: .automatic, analyzer: SquatAnalyzer()).analysis
             }

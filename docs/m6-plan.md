@@ -24,7 +24,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 - `AnalysisFailure` (CaseIterable, no payloads): fileMissing, unreadable, noVideoTrack, couldNotImport, unexpected. `VideoImporter.importVideo` maps every I/O error to `copyFailed`; Vision errors fall to `.unexpected`; Photos failures always show `couldNotImport`.
 - Only the recorder gets scenePhase (`RootView.onChange(of: scenePhase)` -> `recorder.scenePhaseChanged`). `AnalysisViewModel` has no scene hook. `CancelledView` only offers reset.
 - `VideoFileTransferable` copies the system file inside the closure (2x peak). `loadTransferable(type:)` async exposes no progress.
-- Stage 1 is sequential (decode -> convert -> Vision, awaited per frame). Only `PipelineDiagnostics.processingTime`. (As planned; since the long-clip plan, `VideoProcessor` decodes up to 2 frames ahead of Vision and clips of 45 s or more are scouted: `docs/long-clip-perf-plan.md`.)
+- Stage 1 is sequential (decode -> convert -> Vision, awaited per frame). Only `PipelineDiagnostics.processingTime`. (As planned; since the long-clip plan, `VideoProcessor` decodes up to 2 frames ahead of Vision: `docs/long-clip-perf-plan.md`.)
 - `RecordingModel.evaluateLimits` calls `storage.freeBytes()` every 0.25 s tick on the main actor.
 - `FramingConfiguration`: conditionWindow 1.0, raiseAfter 0.7, clearAfter 1.2, readyAfter 1.0, minDisplay 1.5, thighWindow 3.0.
 - CandidateSet/PersonDetection/Keypoint/Joint/SubjectSelection/SquatAnalyzer.Configuration/AnalysisResult are not Codable; `Joint` has no raw value. Selection and stage 3 are pure and deterministic. `SubjectChoice` has `.point`. `PlaybackModel.load` with a missing file gives `.unavailable` while results stay.
@@ -46,7 +46,7 @@ Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` 
 
 ### Phase 2 performance
 - T2.1 Throttle recorder free-space check (ui-engineer): `Services/ThrottledStorageChecker.swift` (injected clock, 2 s, separate fresh read); fresh reads in startCountdown and requestWriter; tests: 40 ticks over 10 s -> at most 6 reads; canStart always fresh; low space caught within interval + one tick.
-- T2.2 / T2.3 / T2.4: REPLACED by `docs/long-clip-perf-plan.md` (P1 decode/Vision overlap, P2a/P2b scout-and-focus, P3 measurement), on `feature/long-clip-perf`. D10 holds: resolution and the 30 fps cap are unchanged; the scout's every-3rd-frame stride applies only outside the full-rate focus ranges around the reps. Phone times for the stand-ins are still to be measured (`docs/m6-device-checklist.md`, "Long clips").
+- T2.2 / T2.3 / T2.4: REPLACED by `docs/long-clip-perf-plan.md` (P1 decode/Vision overlap, P3 measurement; P2a/P2b scout-and-focus were built and removed), on `feature/long-clip-perf`. D10 holds: resolution and the 30 fps cap are unchanged and every frame is analyzed. Phone times for the stand-ins are still to be measured (`docs/m6-device-checklist.md`, "Long clips").
 - T2.5 Framing-guide timers D8 (cv-engineer): first pin today's end-to-end lags on step-function streams as tests, then change to raiseAfter 0.4 / readyAfter 0.5 and update the pinned lags.
 
 ### Phase 3 history (D2-D6, D12, D13)

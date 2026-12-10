@@ -1,8 +1,9 @@
 # Long-clip performance plan (M6 T0.2, T2.2-T2.4)
 
-Status: P0-P3 done on `feature/long-clip-perf` (not on main). Mac only: the bar holds on the fixtures and stand-ins,
-and the app's path (both passes) is 8-34% faster on the stand-ins (see "Final measurement" at the end). Phone times
-are pending (`docs/m6-device-checklist.md`, "Long clips").
+Status: P0, P1 and P3 are on `feature/long-clip-perf` (not on main). P2a/P2b (scout-and-focus) were built, measured
+and then REMOVED at the user's request (see "Decision: scouting removed" at the end). What remains is P1's prefetch:
+results byte-identical, the app's path (both passes) 11-12% faster on the stand-ins on the Mac. Phone times are pending
+(`docs/m6-device-checklist.md`, "Long clips").
 
 ## Context
 Analysis runs Vision on every frame (up to ~30 fps) of the whole clip, and since the mirror pass it runs two Vision
@@ -39,7 +40,7 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
   object reuse). Keep the BGRA contract unless Vision accepts the source format with identical keypoints.
 - Bar: `--json` byte-identical (except `processingTime`) on all fixtures and IMG_7327; report before/after timing.
 
-### P2a. Scout-and-focus planning, pure (cv-engineer; tests first). Wave 1, parallel.
+### P2a. Scout-and-focus planning, pure (cv-engineer; tests first). Wave 1, parallel. (REMOVED, see "Decision: scouting removed")
 - `ScoutPlan` in SquatPipeline (pure, no Vision): given a scout candidate set (plain pass at a stride, default every
   3rd decoded frame), the clip duration and config, return the focus ranges: run selection and pass-1 analysis on the
   scout set, take each pickable track's kept reps, pad each by `trimPadding` (5 s) plus a `focusMargin` (1 s), merge
@@ -49,7 +50,7 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
   order, no duplicate times; pass choice scored on the focus frames only.
 - Tests: synthetic scout sets (one set, two sets, none, near the clip edges, short clip), merge order and dedupe.
 
-### P2b. Scout-and-focus integration (cv-engineer). Wave 2, after P1 and P2a.
+### P2b. Scout-and-focus integration (cv-engineer). Wave 2, after P1 and P2a. (REMOVED, see "Decision: scouting removed")
 - `VideoProcessor` decodes a time range (`AVAssetReader.timeRange`) and a stride; the pipeline runs the plain scout
   over the whole clip, then both passes at full rate on the focus ranges, then the existing analysis on the merged
   set. One progress bar over both stages (scout weighted by its frame share). Cancellation, `PauseGate`, the picker
@@ -69,13 +70,16 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
     same frame: checked on IMG_7327); the focus runs only the mirrored pass there.
 - `squat-cli --no-scout` runs today's path for A/B.
 
-### P3. Measure and document (cv-engineer, with the tester). Wave 3.
+### P3. Measure and document (cv-engineer, with the tester). Wave 3. (Its scouting items are moot since the removal.)
 - Final timing table vs the P0 baseline; CLAUDE.md (pipeline, commands, scouting rule and its constants); device
   checklist: phone time for the three stand-ins (AirDrop them), thermals and memory on the 4:45 one, progress
   smoothness across the two stages, cancel mid-scout and mid-focus, picker on a scouted clip.
 - Update `docs/m6-plan.md`: T0.2 done with stand-ins, T2.2-T2.4 replaced by this plan.
 
 ## Final measurement (P3)
+Historical: "final" below is the removed scouting build (e13fb4f); the app now runs the "final `--no-scout`" column
+(prefetch only).
+
 Mac, Release `squat-cli`, one run at a time, `--timing` with `--passes plain` and `--passes auto`. For each clip and
 passes setting three builds ran back to back, so they share the machine's conditions: the P0 build (9d40cab: no
 prefetch, no scout), the final build (e13fb4f, the integration head: prefetch, scouting on by default) and the final
@@ -96,11 +100,11 @@ binary measured during P0, for reference only: same-session numbers are the comp
 | long-4m45 | plain | 8550 / 7475 | 52.5 | 41.9 | 29.7 | 30.4 | 0.71 | 0.98 | 105 / 113 / 131 |
 | long-4m45 | auto | 8550 / 7475 | 64.4 | 64.4 | 53.5 | 56.7 | 0.83 | 0.94 | 112 / 118 / 125 |
 
-The app runs the auto rows (both passes, scouting on). "merged" is the frame count `--timing` and the Diagnostics
+The app ran the auto rows (both passes) with scouting on; since the removal it runs the auto `--no-scout` column. "merged" is the frame count `--timing` and the Diagnostics
 line report on a scouted run (frames/s is merged frames / total, so it understates the work). IMG_7327 is the
 original file; `long-2m22` is its passthrough copy, and the two give identical frames, times and results.
 
-What each part buys:
+What each part bought (scouting bullets describe the removed build):
 - Overall (final vs the P0 build): 8% (long-3m30 auto) to 44% (long-2m22 plain) faster; on the auto rows the app
   uses, 34% / 8% / 17% faster on the 2:22 / 3:30 / 4:45 clips.
 - Prefetch (P1; no-scout vs the P0 build): plain 20-33% faster, auto 11-12%. Decoding no longer adds to the total:
@@ -120,10 +124,11 @@ What each part buys:
   about 92%. Estimate, not measured: a clip whose focus covers 20% (one lifter, one or two sets in a few minutes)
   would need about a third of the auto Vision calls (`N/3 + 0.2 N x 2/3` plain + `0.2 N` mirrored against `2 N`);
   the user's real clips will show where they fall.
-- Memory: peak footprint (process-wide) 118-131 MB with everything on, against 100-112 MB for the P0 build; it grows
+- Memory: peak footprint (process-wide) now 110-118 MB with prefetch only (118-131 MB with the removed scouting on), against 100-112 MB for the P0 build; it grows
   slightly with clip length (+7-11 MB from 2:22 to 4:45, the candidate sets), not with frames in flight.
 
-Results against the bar (all unchanged):
+Results against the bar (all unchanged; measured on the scouting build, and the prefetch-only build is byte-identical to
+the P0 baseline):
 - `--json` (automatic) on the four clips: identical to the P0 baseline (for IMG_7327, the P0 build run in this
   session) except `diagnostics.frameCount` (the merged set): no reps, `insufficientData`, pass mirrored (2:22,
   IMG_7327, 4:45) / plain (3:30).
@@ -138,3 +143,13 @@ Results against the bar (all unchanged):
   (`MirrorPassFixtureTests`). The 10 tests that read only the checkout's own `Fixtures/videos` skip in a git worktree;
   they pass when the fixture clips are linked there.
 - Phone: not measured yet; the checks are in `docs/m6-device-checklist.md` ("Long clips").
+
+## Decision: scouting removed
+After P3 the user chose to simplify: the scout-and-focus code (P2a `ScoutPlan`/`ScoutMerge`, P2b range/stride decode,
+`ScoutBridge`, focus reuse, `--no-scout`; about 1,000 lines of code plus tests) is reverted; the merges stay in git
+history (0efaf80, e13fb4f) if a later clip set makes it worth bringing back. Reason: on the stand-ins the focus covered
+60-92% of the clip because several people squat, so scouting saved -4% to +26% on top of prefetch, for that much
+complexity. What the app runs now is the "final `--no-scout`" column above: 28.5 / 42.2 / 56.7 s on the 2:22 / 3:30 /
+4:45 clips against 32.2 / 47.5 / 64.4 s for the P0 build, peak 110-118 MB. Results are byte-identical to the P0
+baseline (prefetch only changes timing). Revisit with the user's real long clips: a single lifter with one short set
+is where scouting would pay off (estimated at about a third of the Vision calls).

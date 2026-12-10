@@ -161,10 +161,6 @@ public typealias CandidateSource = @Sendable (VideoFrame) async throws -> [[Squa
 /// Receives the pass decision once per `detectCandidates` run that ran both passes (never for plain-only runs).
 public typealias PassDecisionHandler = @Sendable (PassDecision) -> Void
 
-/// P2b: receives the scout plan outcome once per `detectCandidates` run (`.noScout` for clips that are
-/// not scouted, including `scoutConfig == nil`).
-public typealias ScoutOutcomeHandler = @Sendable (ScoutPlan.Outcome) -> Void
-
 /// End-to-end: video file -> VideoProcessor + VisionPoseProvider -> SquatAnalyzer.
 public enum PosePipeline {
     /// Convenience over `report(videoAt:...)` that returns only the analysis.
@@ -198,14 +194,12 @@ public enum PosePipeline {
         candidateSource: CandidateSource? = nil,
         mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
-        pauseGate: PauseGate? = nil,
-        scoutConfig: ScoutPlan.Config? = ScoutPlan.Config()
+        pauseGate: PauseGate? = nil
     ) async throws -> PipelineReport {
         let started = ContinuousClock.now
         let set = try await detectCandidates(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate,
-            analyzer: analyzer, scoutConfig: scoutConfig)
+            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate)
         guard let stageTiming else { return report(from: set, choice: .automatic, analyzer: analyzer, started: started) }
         // Same steps as `report(from:choice:analyzer:started:)`, split so link/score and analyze are timed apart.
         let selecting = ContinuousClock.now
@@ -220,22 +214,18 @@ public enum PosePipeline {
     /// Like `report`, but also keeps the per-frame `AnalysisTrace`, the chosen pose frames and the
     /// `SubjectSelection` so a debug writer can inspect them. `debug.report.analysis` equals what
     /// `report` returns (one shared analyzer implementation). Never holds video frames.
-    /// Scouts like `detectCandidates` (same `scoutConfig` rule), so a long clip's debug bundle describes the same
-    /// merged set as its report.
     public static func debugReport(
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
         analyzer: SquatAnalyzer = SquatAnalyzer(),
         progress: AsyncStream<Double>.Continuation? = nil,
         candidateSource: CandidateSource? = nil,
-        mirroredSource: CandidateSource? = nil,
-        scoutConfig: ScoutPlan.Config? = ScoutPlan.Config()
+        mirroredSource: CandidateSource? = nil
     ) async throws -> DebugReport {
         let started = ContinuousClock.now
         let (set, decision) = try await detectPasses(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            mirroredSource: mirroredSource, stageTiming: nil, pauseGate: nil, analyzer: analyzer,
-            scoutConfig: scoutConfig, scoutOutcome: nil)
+            mirroredSource: mirroredSource, stageTiming: nil, pauseGate: nil)
         let (selection, frames) = resolve(set, choice: .automatic)
         let (analysis, trace) = analyze(frames: frames, set: set, analyzer: analyzer)
         let diag = diagnostics(
@@ -281,32 +271,6 @@ public enum PosePipeline {
     /// exactly what it did before the mirror pass. `passDecision` is called once, only when both passes ran.
     /// Stage timing: `vision` covers both passes; the pass choice (linking and scoring both passes) runs after
     /// the stage-1 timings are taken, so it is in no stage, only in the caller's total.
-    ///
-    /// Scout and focus (P2b, docs/long-clip-perf-plan.md). With a non-nil `scoutConfig` (the default), a clip that
-    /// `ScoutPlan.shouldScout` accepts (its video track at least `scoutMinDuration` long, and an `analyzer` that trims
-    /// to squats) is scouted:
-    ///  1. scout: the plain pass alone on every `ScoutPlan.scoutStride`-th kept frame of the whole clip;
-    ///  2. bridges: the plain pass at full rate on `ScoutBridge.ranges` (where the stride may have split a focus
-    ///     person's track; without them a split renumbers tracks and can cut a lifter in two), merged into the scout
-    ///     set;
-    ///  3. `ScoutPlan.plan` on that set (with `analyzer`);
-    ///  4. focus: the configured passes at full rate on each focus range only (one range decode each, its frame-rate
-    ///     cap seeded from the scout so the focus frames are exactly the whole-clip decode's frames there);
-    ///  5. `ScoutMerge.merge`: scout frames outside the focus plus full-rate frames inside, the pass scored on the
-    ///     focus frames only with `PassChooser.margin` converted from clip frames to focus frames (x clip frames /
-    ///     focus frames: outside the focus only plain ran, so the passes count as equal there); that decision goes
-    ///     to `passDecision`, its `margin` the converted one, and its chosen pass's `lifter` renumbered to the
-    ///     returned set's track ids (the other pass's `lifter` is an id among that pass's focus-frame tracks).
-    /// A frame the scout or a bridge already ran plain on is not run plain again (stages 2 and 4 reuse its people and
-    /// run only the mirrored pass; Vision gives the same people for the same frame). A `.wholeClip` plan (the scout
-    /// found no rep to focus on) runs the full-rate decode over the whole clip (with that reuse) and returns today's
-    /// set; the scout was extra work. A nil `scoutConfig`, or a clip that is not scouted, takes
-    /// today's path unchanged (plus one cheap track-duration read when `scoutConfig` is non-nil). `scoutOutcome` is
-    /// called once per run, before the full-rate stage: the plan, or `.noScout`.
-    /// Progress of a scouted run: one stream over both stages (see `ScoutProgress`), non-decreasing, 1.0 only at the
-    /// very end, always finished. Cancellation and `pauseGate` apply in both stages (the gate before every source call).
-    /// Stage timing of a scouted run: `open` = until the scout's first frame, `vision` = both stages, `decodeConvert` =
-    /// the rest of the decoding wall time; the plan, the merge and the pass choice are in no stage.
     public static func detectCandidates(
         videoAt url: URL,
         processor: VideoProcessor = VideoProcessor(),
@@ -315,15 +279,11 @@ public enum PosePipeline {
         mirroredSource: CandidateSource? = nil,
         stageTiming: StageTimingHandler? = nil,
         pauseGate: PauseGate? = nil,
-        passDecision: PassDecisionHandler? = nil,
-        analyzer: SquatAnalyzer = SquatAnalyzer(),
-        scoutConfig: ScoutPlan.Config? = ScoutPlan.Config(),
-        scoutOutcome: ScoutOutcomeHandler? = nil
+        passDecision: PassDecisionHandler? = nil
     ) async throws -> CandidateSet {
         let (set, decision) = try await detectPasses(
             videoAt: url, processor: processor, progress: progress, candidateSource: candidateSource,
-            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate, analyzer: analyzer,
-            scoutConfig: scoutConfig, scoutOutcome: scoutOutcome)
+            mirroredSource: mirroredSource, stageTiming: stageTiming, pauseGate: pauseGate)
         if let decision { passDecision?(decision) }
         return set
     }
@@ -331,78 +291,6 @@ public enum PosePipeline {
     /// People of one frame from each pass that ran (`mirrored` nil = the plain pass only).
     private typealias FramePeople = (plain: [[SquatCore.Joint: Keypoint]], mirrored: [[SquatCore.Joint: Keypoint]]?)
     private typealias PassSource = @Sendable (VideoFrame) async throws -> FramePeople
-
-    /// The per-frame sources of one run, `PauseGate` already applied.
-    private struct RunSources: Sendable {
-        /// Today's source: both passes, or the plain pass only when only `candidateSource` is injected.
-        var full: PassSource
-        /// The plain pass alone (the scout); `mirrored` is always nil.
-        var plain: PassSource
-        /// Whether `full` runs the mirrored pass.
-        var runsMirror: Bool
-        /// The mirrored pass alone (nil when `full` does not run it), for frames whose plain people are known.
-        var mirroredOnly: CandidateSource?
-    }
-
-    private static func makeSources(
-        candidateSource: CandidateSource?, mirroredSource: CandidateSource?, pauseGate: PauseGate?
-    ) -> RunSources {
-        let base: PassSource
-        let plainPass: CandidateSource
-        let mirroredPass: CandidateSource?
-        switch (candidateSource, mirroredSource) {
-        case let (plain?, mirrored?):
-            base = { frame in (try await plain(frame), try await mirrored(frame)) }
-            plainPass = plain
-            mirroredPass = mirrored
-        case let (plain?, nil):
-            base = { frame in (try await plain(frame), nil) }
-            plainPass = plain
-            mirroredPass = nil
-        case let (nil, mirrored?):
-            let provider = VisionPoseProvider()
-            base = { frame in (try await provider.detectCandidates(in: frame), try await mirrored(frame)) }
-            plainPass = { frame in try await provider.detectCandidates(in: frame) }
-            mirroredPass = mirrored
-        case (nil, nil):
-            let provider = VisionPoseProvider()  // stateless for candidates; one per video anyway
-            base = { frame in
-                let pair = try await provider.detectCandidatePair(in: frame)
-                return (pair.plain, pair.mirrored)
-            }
-            // The same requests and orientations as the pair's halves (`detectCandidatePair` doc); checked
-            // identical to the pair's output on IMG_7327 frames.
-            plainPass = { frame in try await provider.detectCandidates(in: frame) }
-            mirroredPass = { frame in try await provider.detectMirroredCandidates(in: frame) }
-        }
-        let runsMirror = candidateSource == nil || mirroredSource != nil
-        let scout: PassSource = { frame in (try await plainPass(frame), nil) }
-        // D1: wait at the gate before each Vision call (never mid-request; both passes of a frame run after one
-        // wait). No gate = the source unchanged. The wait sits inside the timed `source` call only when gated;
-        // a paused stretch would then count as Vision time, but timing (CLI) and pausing (app) are never used
-        // together. While paused, the processor's decode thread stops after `processor.lookahead` frames (P1).
-        guard let pauseGate else {
-            return RunSources(full: base, plain: scout, runsMirror: runsMirror, mirroredOnly: mirroredPass)
-        }
-        var gatedMirrored: CandidateSource?
-        if let mirroredPass {
-            gatedMirrored = { frame in
-                try await pauseGate.waitUntilOpen()
-                return try await mirroredPass(frame)
-            }
-        }
-        return RunSources(
-            full: { frame in
-                try await pauseGate.waitUntilOpen()
-                return try await base(frame)
-            },
-            plain: { frame in
-                try await pauseGate.waitUntilOpen()
-                return try await scout(frame)
-            },
-            runsMirror: runsMirror,
-            mirroredOnly: gatedMirrored)
-    }
 
     /// `detectCandidates` plus the pass decision (nil when only the plain pass ran).
     private static func detectPasses(
@@ -412,277 +300,56 @@ public enum PosePipeline {
         candidateSource: CandidateSource?,
         mirroredSource: CandidateSource?,
         stageTiming: StageTimingHandler?,
-        pauseGate: PauseGate?,
-        analyzer: SquatAnalyzer,
-        scoutConfig: ScoutPlan.Config?,
-        scoutOutcome: ScoutOutcomeHandler?
+        pauseGate: PauseGate?
     ) async throws -> (set: CandidateSet, decision: PassDecision?) {
         let opening = ContinuousClock.now
-        let sources = makeSources(candidateSource: candidateSource, mirroredSource: mirroredSource, pauseGate: pauseGate)
+        let base: PassSource
+        switch (candidateSource, mirroredSource) {
+        case let (plain?, mirrored?):
+            base = { frame in (try await plain(frame), try await mirrored(frame)) }
+        case let (plain?, nil):
+            base = { frame in (try await plain(frame), nil) }
+        case let (nil, mirrored?):
+            let provider = VisionPoseProvider()
+            base = { frame in (try await provider.detectCandidates(in: frame), try await mirrored(frame)) }
+        case (nil, nil):
+            let provider = VisionPoseProvider()  // stateless for candidates; one per video anyway
+            base = { frame in
+                let pair = try await provider.detectCandidatePair(in: frame)
+                return (pair.plain, pair.mirrored)
+            }
+        }
+        let runsMirror = candidateSource == nil || mirroredSource != nil
+        // D1: wait at the gate before each Vision call (never mid-request; both passes of a frame run after one
+        // wait). No gate = the source unchanged. The wait sits inside the timed `source` call only when gated;
+        // a paused stretch would then count as Vision time, but timing (CLI) and pausing (app) are never used
+        // together. While paused, the processor's decode thread stops after `processor.lookahead` frames (P1).
+        let source: PassSource
+        if let pauseGate {
+            source = { frame in
+                try await pauseGate.waitUntilOpen()
+                return try await base(frame)
+            }
+        } else {
+            source = base
+        }
+        let accumulator = CandidateAccumulator()
         // Clock reads only when timing is requested, so the untimed path is unchanged.
         let clock = stageTiming.map { _ in StageClock() }
-        if let scoutConfig, let duration = await VideoProcessor.videoTrackDuration(of: url),
-           ScoutPlan.shouldScout(clipDuration: duration, analyzer: analyzer, config: scoutConfig) {
-            return try await scoutAndFocus(
-                url: url, processor: processor, clipDuration: duration, progress: progress, sources: sources,
-                clock: clock, stageTiming: stageTiming, opening: opening, analyzer: analyzer, config: scoutConfig,
-                scoutOutcome: scoutOutcome)
-        }
-        scoutOutcome?(.noScout)
-        // Today's path: every kept frame, the configured passes, the processor's own progress stream.
-        let store = CandidateAccumulator()
-        let processed = try await processor.process(
-            url: url, progress: progress, handler: frameHandler(sources.full, into: store, clock: clock))
-        try Task.checkCancellation()
-        let (plain, mirrored) = candidateSets(processed, store, runsMirror: sources.runsMirror)
-        if let stageTiming, let clock { reportStageOne(stageTiming, clock: clock, opening: opening) }
-        guard let mirrored else { return (plain, nil) }
-        let chosen = PassChooser.chooseWithDecision(plain: plain, mirrored: mirrored)
-        return (chosen.set, chosen.decision)
-    }
-
-    /// The scouted path of `detectPasses` (see `detectCandidates`). `clipDuration` = the video track's duration.
-    private static func scoutAndFocus(
-        url: URL,
-        processor: VideoProcessor,
-        clipDuration: TimeInterval,
-        progress: AsyncStream<Double>.Continuation?,
-        sources: RunSources,
-        clock: StageClock?,
-        stageTiming: StageTimingHandler?,
-        opening: ContinuousClock.Instant,
-        analyzer: SquatAnalyzer,
-        config: ScoutPlan.Config,
-        scoutOutcome: ScoutOutcomeHandler?
-    ) async throws -> (set: CandidateSet, decision: PassDecision?) {
-        let bar = StagedProgress(progress)
-        var succeeded = false
-        defer { bar.finish(success: succeeded) }  // always finished; 1.0 only on success
-        let passes = sources.runsMirror ? 2 : 1
-        let scoutWeight = ScoutProgress.scoutWeight(stride: ScoutPlan.scoutStride, passes: passes)
-
-        // 1. Scout: plain only, every `scoutStride`-th kept frame. It also records every frame the cap keeps, i.e.
-        // exactly the frames a whole-clip decode keeps (the stride applies after the cap).
-        let scoutStore = CandidateAccumulator()
-        let scouted = try await processor.decode(
-            url: url, plan: .init(stride: ScoutPlan.scoutStride, recordsCapKept: true),
-            progress: { bar.report(scoutWeight * $0) },
-            handler: frameHandler(sources.plain, into: scoutStore, clock: clock))
-        try Task.checkCancellation()
-        let rawScout = candidateSets(scouted.result, scoutStore, runsMirror: false).plain
-        let kept = scouted.capKeptTimes
-
-        // 2. Bridges (`ScoutBridge`): full-rate plain frames wherever the scout's sampling may have ended a track
-        // that the whole-clip decode keeps alive, so track identities (and the plan) match a whole-clip run.
-        let bridging = ContinuousClock.now
-        let bridges = ScoutBridge.ranges(scout: rawScout)
-        clock?.addOutside(bridging.duration(to: .now))
-        let bridgeCounts = bridges.map { Self.count(in: kept, $0) }
-        let bridgeTotal = bridgeCounts.reduce(0, +)
-        let bridgeEnd = ScoutProgress.bridgeEnd(
-            bridgeFrames: bridgeTotal, clipFrames: kept.count, passes: passes, scoutWeight: scoutWeight)
-        bar.report(scoutWeight)
-        let bridgeParts = try await decodeRanges(
-            bridges, counts: bridgeCounts, kept: kept, origin: rawScout.originalStartTime, url: url,
-            processor: processor, source: reusing(rawScout, source: sources.plain, mirroredOnly: nil),
-            runsMirror: false, clock: clock,
-            progress: { bar.report(scoutWeight + (bridgeEnd - scoutWeight) * $0) })
-        let scout = bridges.isEmpty ? rawScout : ScoutMerge.merge(
-            scout: rawScout, ranges: bridges, focusPlain: Self.joined(bridgeParts.plain, like: rawScout),
-            focusMirrored: nil).set
-
-        // 3. Plan. The clip end is the later of the track duration and the last kept frame, so a range clamped to
-        // the end still covers the last frame.
-        let planning = ContinuousClock.now
-        let outcome = ScoutPlan.plan(
-            scout: scout, clipDuration: max(clipDuration, kept.last ?? 0), analyzer: analyzer, config: config)
-        clock?.addOutside(planning.duration(to: .now))
-        scoutOutcome?(outcome)
-        try Task.checkCancellation()
-
-        // 4. Full rate on the focus ranges, or on the whole clip. Frames the scout or a bridge already ran plain on
-        // run only the mirrored pass (Vision is deterministic per frame: same pixels, same request).
-        let focusSource = reusing(scout, source: sources.full, mirroredOnly: sources.runsMirror ? sources.mirroredOnly : nil)
-        guard case let .focus(ranges) = outcome else {
-            let start = max(bridgeEnd, ScoutProgress.focusStart(
-                scoutFrames: scout.times.count, focusFrames: kept.count, passes: passes, scoutWeight: scoutWeight))
-            bar.report(start)
-            let store = CandidateAccumulator()
-            let full = try await processor.decode(
-                url: url, plan: .init(), progress: { bar.report(start + (1 - start) * $0) },
-                handler: frameHandler(focusSource, into: store, clock: clock))
-            try Task.checkCancellation()
-            let (plain, mirrored) = candidateSets(full.result, store, runsMirror: sources.runsMirror)
-            if let stageTiming, let clock { reportStageOne(stageTiming, clock: clock, opening: opening) }
-            succeeded = true
-            guard let mirrored else { return (plain, nil) }
-            let chosen = PassChooser.chooseWithDecision(plain: plain, mirrored: mirrored)
-            return (chosen.set, chosen.decision)
-        }
-
-        let counts = ranges.map { Self.count(in: kept, $0) }
-        let total = counts.reduce(0, +)
-        let start = max(bridgeEnd, ScoutProgress.focusStart(
-            scoutFrames: scout.times.count, focusFrames: total, passes: passes, scoutWeight: scoutWeight))
-        bar.report(start)
-        let parts = try await decodeRanges(
-            ranges, counts: counts, kept: kept, origin: scout.originalStartTime, url: url,
-            processor: processor, source: focusSource, runsMirror: sources.runsMirror, clock: clock,
-            progress: { bar.report(start + (1 - start) * $0) })
-        if let stageTiming, let clock { reportStageOne(stageTiming, clock: clock, opening: opening) }
-
-        // 5. Merge. The pass is scored on the focus frames only (both passes ran only there), but the margin is a
-        // fraction of the CLIP's frames (`PassChooser.margin`), so it is converted to focus frames: outside the
-        // focus only plain ran and the passes count as equal there, so a focus lead x is a clip lead x * F / N.
-        let margin = PassChooser.margin * Double(max(kept.count, 1)) / Double(max(total, 1))
-        let focusPlain = Self.joined(parts.plain, like: scout)
-        let focusMirrored = sources.runsMirror ? Self.joined(parts.mirrored, like: scout) : nil
-        let merged = ScoutMerge.merge(
-            scout: scout, ranges: ranges, focusPlain: focusPlain, focusMirrored: focusMirrored,
-            margin: max(PassChooser.margin, margin))
-        let decision = merged.decision.map { d in
-            Self.renumberingChosenLifter(
-                d, focusSubset: ScoutMerge.focusSubset(of: d.chosen == .mirrored ? focusMirrored ?? focusPlain : focusPlain,
-                                                       ranges: ranges),
-                merged: merged)
-        }
-        succeeded = true
-        return (merged.set, decision)
-    }
-
-    /// `decision` with the chosen pass's `lifter` renumbered from the focus frames' tracks (what the decision linked)
-    /// to the merged set's tracks (what everything downstream links), so it names a track of the returned set, as
-    /// on today's path. The match is the merged track holding the most of the lifter's detections on the focus
-    /// frames (merged index `focusIndices[k]` is focus frame k; ties to the lower id); nil when none does. The other
-    /// pass's `lifter` keeps its focus-frame id (that pass's tracks are not in the returned set, as today).
-    private static func renumberingChosenLifter(
-        _ decision: PassDecision, focusSubset: CandidateSet, merged: ScoutMergeResult
-    ) -> PassDecision {
-        let chosenLifter = decision.chosen == .mirrored ? decision.mirrored.lifter : decision.plain.lifter
-        guard let id = chosenLifter,
-              let lifter = SubjectTracking.link(focusSubset).first(where: { $0.id == id }) else { return decision }
-        var owners: [Int: [(PersonDetection, TrackID)]] = [:]  // merged frame -> its detections with their track
-        for track in SubjectTracking.link(merged.set) {
-            for (frame, detection) in track.detections { owners[frame, default: []].append((detection, track.id)) }
-        }
-        var votes: [TrackID: Int] = [:]
-        for (k, detection) in lifter.detections where merged.focusIndices.indices.contains(k) {
-            if let owner = owners[merged.focusIndices[k]]?.first(where: { $0.0 == detection })?.1 { votes[owner, default: 0] += 1 }
-        }
-        let renumbered = votes.max { a, b in a.value != b.value ? a.value < b.value : a.key > b.key }?.key
-        var out = decision
-        if decision.chosen == .mirrored { out.mirrored.lifter = renumbered } else { out.plain.lifter = renumbered }
-        return out
-    }
-
-    /// Decodes `ranges` at full rate in order (ranges with no kept frame are skipped), each with the frame-rate cap
-    /// seeded from `kept` so its frames are exactly the whole-clip decode's frames there. `progress` gets 0...1 over
-    /// the ranges' kept frames. Returns each pass's per-range sets (mirrored empty when it did not run).
-    private static func decodeRanges(
-        _ ranges: [ClosedRange<TimeInterval>], counts: [Int], kept: [TimeInterval], origin: TimeInterval,
-        url: URL, processor: VideoProcessor, source: @escaping PassSource, runsMirror: Bool, clock: StageClock?,
-        progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> (plain: [CandidateSet], mirrored: [CandidateSet]) {
-        let total = Double(max(counts.reduce(0, +), 1))
-        var plainParts: [CandidateSet] = []
-        var mirroredParts: [CandidateSet] = []
-        var done = 0
-        for (range, count) in zip(ranges, counts) where count > 0 {
-            // The cap's state at the range in a whole-clip decode: its last kept frame before the range.
-            let seed = Self.last(in: kept, before: range.lowerBound - VideoProcessor.rangeTolerance)
-            let before = Double(done), share = Double(count)
-            let store = CandidateAccumulator()
-            let part = try await processor.decode(
-                url: url, plan: .init(range: range, timeOrigin: origin, capSeed: seed),
-                progress: { progress((before + $0 * share) / total) },
-                handler: frameHandler(source, into: store, clock: clock))
-            try Task.checkCancellation()
-            let sets = candidateSets(part.result, store, runsMirror: runsMirror)
-            plainParts.append(sets.plain)
-            if let m = sets.mirrored { mirroredParts.append(m) }
-            done += count
-        }
-        return (plainParts, mirroredParts)
-    }
-
-    /// `source`, except on a frame whose time is in `known` (ascending times): its plain people are taken from
-    /// `known`, and only `mirroredOnly` runs (no Vision call at all when it is nil). Times match exactly (both
-    /// decodes compute PTS - origin the same way); `rangeTolerance` only absorbs float noise.
-    private static func reusing(
-        _ known: CandidateSet, source: @escaping PassSource, mirroredOnly: CandidateSource?
-    ) -> PassSource {
-        let times = known.times
-        let people = known.candidates.map { $0.map(\.joints) }
-        return { frame in
-            var lo = 0, hi = times.count  // first index with times[i] >= frame.time - tolerance
-            let t = frame.time
-            while lo < hi {
-                let mid = (lo + hi) / 2
-                if times[mid] < t - VideoProcessor.rangeTolerance { lo = mid + 1 } else { hi = mid }
-            }
-            guard lo < times.count, lo < people.count, abs(times[lo] - t) <= VideoProcessor.rangeTolerance else {
-                return try await source(frame)
-            }
-            guard let mirroredOnly else { return (people[lo], nil) }
-            try Task.checkCancellation()
-            return (people[lo], try await mirroredOnly(frame))
-        }
-    }
-
-    /// Range parts (ascending, disjoint) concatenated into one set with `like`'s aspect and origin.
-    private static func joined(_ parts: [CandidateSet], like scout: CandidateSet) -> CandidateSet {
-        CandidateSet(
-            times: parts.flatMap(\.times), candidates: parts.flatMap(\.candidates),
-            imageAspectRatio: scout.imageAspectRatio, originalStartTime: scout.originalStartTime)
-    }
-
-    /// How many of ascending `times` lie in `range` (closed, as `ScoutMerge` tests ranges).
-    private static func count(in times: [TimeInterval], _ range: ClosedRange<TimeInterval>) -> Int {
-        func firstIndex(_ pred: (TimeInterval) -> Bool) -> Int {  // first index where pred holds (pred monotonic)
-            var lo = 0, hi = times.count
-            while lo < hi {
-                let mid = (lo + hi) / 2
-                if pred(times[mid]) { hi = mid } else { lo = mid + 1 }
-            }
-            return lo
-        }
-        return firstIndex { $0 > range.upperBound } - firstIndex { $0 >= range.lowerBound }
-    }
-
-    /// The largest element of ascending `times` that is < `bound`, nil when none.
-    private static func last(in times: [TimeInterval], before bound: TimeInterval) -> TimeInterval? {
-        var lo = 0, hi = times.count  // first index with times[i] >= bound
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if times[mid] < bound { lo = mid + 1 } else { hi = mid }
-        }
-        return lo > 0 ? times[lo - 1] : nil
-    }
-
-    /// The frame handler of one decode stage: runs `source`, stores the people under the frame's index, returns no
-    /// keypoints. Times the source call when `clock` is given.
-    private static func frameHandler(
-        _ source: @escaping PassSource, into store: CandidateAccumulator, clock: StageClock?
-    ) -> VideoProcessor.FrameHandler {
-        { frame in
+        let processed = try await processor.process(url: url, progress: progress) { frame in
             guard let clock else {
-                store.store(try await source(frame), at: frame.index)
+                accumulator.store(try await source(frame), at: frame.index)
                 return [:]
             }
             clock.markFirstFrame()
             let visionStart = ContinuousClock.now
             let people = try await source(frame)
             clock.addVision(visionStart.duration(to: .now))
-            store.store(people, at: frame.index)
+            accumulator.store(people, at: frame.index)
             return [:]
         }
-    }
-
-    /// One decode stage's candidate sets (`mirrored` nil when that pass did not run).
-    private static func candidateSets(
-        _ processed: VideoProcessingResult, _ store: CandidateAccumulator, runsMirror: Bool
-    ) -> (plain: CandidateSet, mirrored: CandidateSet?) {
-        let (plainByFrame, mirroredByFrame) = store.snapshot()
+        try Task.checkCancellation()
+        let (plainByFrame, mirroredByFrame) = accumulator.snapshot()
         let count = processed.poseFrames.count
         let times = processed.poseFrames.map(\.time)
         func set(_ byFrame: [Int: [[SquatCore.Joint: Keypoint]]]) -> CandidateSet {
@@ -692,95 +359,30 @@ public enum PosePipeline {
                 imageAspectRatio: processed.imageAspectRatio,
                 originalStartTime: processed.originalStartTime)
         }
-        return (set(plainByFrame), runsMirror ? set(mirroredByFrame) : nil)
-    }
-
-    /// Reports `open`, `decodeConvert` and `vision` for stage 1 (all decode stages of the run).
-    private static func reportStageOne(
-        _ stageTiming: StageTimingHandler, clock: StageClock, opening: ContinuousClock.Instant
-    ) {
-        let wall = seconds(since: opening)
-        let (firstFrame, vision, outside) = clock.snapshot()
-        // No frame at all: the whole stage was setup.
-        let open = firstFrame.map { seconds(from: opening, to: $0) } ?? wall
-        stageTiming(.open, open)
-        stageTiming(.decodeConvert, max(0, wall - open - vision - outside))
-        stageTiming(.vision, vision)
-    }
-
-    /// How a scouted run's single progress bar is split (P2b). Weights count the frames Vision sees, a frame of
-    /// both passes counting twice. The scout is shown first, over `[0, scoutWeight]`, where `scoutWeight` assumes
-    /// (before the scout knows anything) that the focus covers `assumedFocusShare` of the clip. Once the plan is
-    /// known the full-rate stage starts at `focusStart`: the larger of `scoutWeight` and the scout's actual frame
-    /// share (a step forward when the focus is small, never back), and fills the rest in proportion to its frames.
-    enum ScoutProgress {
-        static let assumedFocusShare = 0.25
-
-        static func scoutWeight(stride: Int, passes: Int) -> Double {
-            let scout = 1 / Double(max(1, stride))
-            return scout / (scout + assumedFocusShare * Double(max(1, passes)))
+        let plain = set(plainByFrame)
+        let mirrored = runsMirror ? set(mirroredByFrame) : nil
+        if let stageTiming, let clock {
+            let wall = seconds(since: opening)
+            let (firstFrame, vision) = clock.snapshot()
+            // No frame at all: the whole stage was setup.
+            let open = firstFrame.map { seconds(from: opening, to: $0) } ?? wall
+            stageTiming(.open, open)
+            stageTiming(.decodeConvert, max(0, wall - open - vision))
+            stageTiming(.vision, vision)
         }
-
-        /// Where the bridge decode (plain, `bridgeFrames` frames) ends on the bar: its share of the work after the
-        /// scout, with the focus still assumed at `assumedFocusShare` of the clip's frames.
-        static func bridgeEnd(bridgeFrames: Int, clipFrames: Int, passes: Int, scoutWeight: Double) -> Double {
-            let b = Double(bridgeFrames), f = assumedFocusShare * Double(clipFrames * max(1, passes))
-            return b > 0 ? scoutWeight + (1 - scoutWeight) * b / (b + f) : scoutWeight
-        }
-
-        static func focusStart(scoutFrames: Int, focusFrames: Int, passes: Int, scoutWeight: Double) -> Double {
-            let s = Double(scoutFrames), f = Double(focusFrames * max(1, passes))
-            return max(scoutWeight, s + f > 0 ? s / (s + f) : 1)
-        }
+        guard let mirrored else { return (plain, nil) }
+        let chosen = PassChooser.chooseWithDecision(plain: plain, mirrored: mirrored)
+        return (chosen.set, chosen.decision)
     }
 
     /// Per-run timing state for `detectCandidates` (the handler is `@Sendable`; frames arrive one at a time).
-    /// A scouted run shares one clock over both stages: the first frame is the scout's, Vision sums both.
     private final class StageClock: Sendable {
-        private struct State {
-            var firstFrame: ContinuousClock.Instant?
-            var vision: Duration = .zero
-            var outside: Duration = .zero
-        }
+        private struct State { var firstFrame: ContinuousClock.Instant?; var vision: Duration = .zero }
         private let state = Mutex(State())
         func markFirstFrame() { state.withLock { if $0.firstFrame == nil { $0.firstFrame = .now } } }
         func addVision(_ d: Duration) { state.withLock { $0.vision += d } }
-        /// Time inside the stage-1 wall time that is neither decode nor Vision (the scout plan).
-        func addOutside(_ d: Duration) { state.withLock { $0.outside += d } }
-        func snapshot() -> (ContinuousClock.Instant?, TimeInterval, TimeInterval) {
-            state.withLock { ($0.firstFrame, PosePipeline.seconds($0.vision), PosePipeline.seconds($0.outside)) }
-        }
-    }
-
-    /// One progress stream over the scout and focus stages: values are clamped to 0...0.999, only increases are
-    /// sent, and `finish()` sends the single 1.0 and finishes the stream (idempotent).
-    private final class StagedProgress: Sendable {
-        private struct State { var last = 0.0; var finished = false }
-        private let continuation: AsyncStream<Double>.Continuation?
-        private let state = Mutex(State())
-        init(_ continuation: AsyncStream<Double>.Continuation?) { self.continuation = continuation }
-
-        func report(_ value: Double) {
-            guard let continuation else { return }
-            let v = min(max(value.isNaN ? 0 : value, 0), 0.999)
-            let send = state.withLock { s -> Bool in
-                guard !s.finished, v > s.last else { return false }
-                s.last = v
-                return true
-            }
-            if send { continuation.yield(v) }
-        }
-
-        /// Sends 1.0 (when `success`) and finishes the stream; later calls do nothing.
-        func finish(success: Bool) {
-            guard let continuation else { return }
-            let first = state.withLock { s -> Bool in
-                defer { s.finished = true }
-                return !s.finished
-            }
-            guard first else { return }
-            if success { continuation.yield(1.0) }
-            continuation.finish()
+        func snapshot() -> (ContinuousClock.Instant?, TimeInterval) {
+            state.withLock { ($0.firstFrame, PosePipeline.seconds($0.vision)) }
         }
     }
 
