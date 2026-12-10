@@ -323,7 +323,7 @@ public enum PosePipeline {
         // D1: wait at the gate before each Vision call (never mid-request; both passes of a frame run after one
         // wait). No gate = the source unchanged. The wait sits inside the timed `source` call only when gated;
         // a paused stretch would then count as Vision time, but timing (CLI) and pausing (app) are never used
-        // together.
+        // together. While paused, the processor's decode thread stops after `processor.lookahead` frames (P1).
         let source: PassSource
         if let pauseGate {
             source = { frame in

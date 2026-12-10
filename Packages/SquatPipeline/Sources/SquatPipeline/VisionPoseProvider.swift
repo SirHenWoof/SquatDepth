@@ -202,8 +202,9 @@ public final class VisionPoseProvider: PoseProvider, @unchecked Sendable {
 
     /// The two passes of `detectCandidatePair` run on two threads at once. Measured on an M5 Pro Mac over
     /// 300 frames of IMG_5643 / IMG_5296: concurrent 6.6 / 7.0 ms per frame vs sequential 7.8 / 8.3 (plain
-    /// alone 3.9 / 4.3). Frames reach the pipeline one at a time, so nothing else overlaps the two
-    /// requests. Not measured on an iPhone (shared Neural Engine/GPU may serialize them; re-check there).
+    /// alone 3.9 / 4.3). Frames reach the pipeline one at a time, so no other Vision request overlaps the
+    /// two (since P1 only the next frames' decode and conversion run alongside, on VideoProcessor's decode
+    /// thread). Not measured on an iPhone (shared Neural Engine/GPU may serialize them; re-check there).
     static let pairRunsConcurrently = true
 
     /// Runs both passes. Each pass has its own handler and request (VNRequest is not thread-safe), so the
