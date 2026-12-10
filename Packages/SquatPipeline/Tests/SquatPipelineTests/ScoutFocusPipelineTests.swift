@@ -137,19 +137,35 @@ struct VideoProcessorScoutDecodeTests {
     }
 
     @Test func rangeDecodesOnlyThatSpanOnTheWholeClipTimeline() async throws {
-        // A clip whose source PTS start at 10 s: times are still relative to its first frame.
+        // A clip whose first sample is at source PTS 10 s. TestVideoWriter starts its session at 0, so the reader
+        // emits VideoProcessor's documented leading black frame at PTS 0 (leading-frame policy, as in
+        // VideoProcessorTests / PosePipelineSubjectTests): the clip's originalStartTime is 0 and its normalized
+        // times equal the source PTS.
         let url = try await TestVideoWriter.constantFPS(fps: 30, frameCount: 150, startTime: 10)
         defer { try? FileManager.default.removeItem(at: url) }
         let whole = try await VideoProcessor().process(url: url, stride: 3) { _ in [:] }
-        #expect(abs(whole.originalStartTime - 10) < 1e-6)
+        #expect(abs(whole.originalStartTime) < 1e-6, "leading black frame at PTS 0, got \(whole.originalStartTime)")
+
+        // The range is on the normalized timeline of the given origin: 11.0...12.0 = source 11-12 s.
         let seen = Recorder<VideoFrame>()
         let r = try await VideoProcessor().process(
-            url: url, range: 1.0...2.0, timeOrigin: whole.originalStartTime) { f in seen.append(f); return [:] }
-        #expect(r.poseFrames.count == 31, "1.0...2.0 at 30 fps is 31 frames, got \(r.poseFrames.count)")
-        #expect(r.poseFrames.first.map { abs($0.time - 1.0) < 1e-3 } == true)
-        #expect(r.poseFrames.last.map { abs($0.time - 2.0) < 1e-3 } == true)
+            url: url, range: 11.0...12.0, timeOrigin: whole.originalStartTime) { f in seen.append(f); return [:] }
+        #expect(r.poseFrames.count == 31, "11.0...12.0 at 30 fps is 31 frames, got \(r.poseFrames.count)")
+        #expect(r.poseFrames.first.map { abs($0.time - 11.0) < 1e-3 } == true)
+        #expect(r.poseFrames.last.map { abs($0.time - 12.0) < 1e-3 } == true)
         #expect(seen.all.map(\.index) == Array(0..<31))
-        #expect(abs(r.originalStartTime - 10) < 1e-6, "originalStartTime is the given origin, got \(r.originalStartTime)")
+        #expect(abs(r.originalStartTime - whole.originalStartTime) < 1e-6, "originalStartTime is the given origin")
+
+        // A nonzero origin (the first real frame, source 10 s) shifts the range and the times: 1.0...2.0 is the
+        // same source span, reported as 1.0...2.0 s after that origin.
+        let shifted = Recorder<VideoFrame>()
+        let s = try await VideoProcessor().process(
+            url: url, range: 1.0...2.0, timeOrigin: 10) { f in shifted.append(f); return [:] }
+        #expect(s.poseFrames.count == 31, "1.0...2.0 at 30 fps is 31 frames, got \(s.poseFrames.count)")
+        #expect(s.poseFrames.first.map { abs($0.time - 1.0) < 1e-3 } == true)
+        #expect(s.poseFrames.last.map { abs($0.time - 2.0) < 1e-3 } == true)
+        #expect(shifted.all.map(\.index) == Array(0..<31))
+        #expect(abs(s.originalStartTime - 10) < 1e-6, "originalStartTime is the given origin, got \(s.originalStartTime)")
     }
 
     @Test func rangeFramesAreTheSameFramesAsTheFullDecode() async throws {
@@ -160,6 +176,33 @@ struct VideoProcessorScoutDecodeTests {
         let expected = full.poseFrames.map(\.time).filter { $0 >= 1.5 - 1e-3 && $0 <= 2.5 + 1e-3 }
         #expect(part.poseFrames.count == expected.count, "\(part.poseFrames.count) vs \(expected.count)")
         #expect(zip(part.poseFrames.map(\.time), expected).allSatisfy { abs($0 - $1) < 1e-4 })
+    }
+
+    /// Engineer-added (P2b): above the frame-rate cap (60 fps source, 30 cap) a range decode would restart the cap
+    /// at its first frame and could keep the other phase; seeded from the scout's cap-kept times (as the pipeline
+    /// does), it keeps exactly the whole-clip decode's frames. The scout's cap-kept times are the full decode's.
+    @Test func seededRangeAboveTheCapKeepsTheWholeDecodesFrames() async throws {
+        let url = try await TestVideoWriter.constantFPS(fps: 60, frameCount: 240)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let full = try await VideoProcessor().process(url: url) { _ in [:] }
+        let fullTimes = full.poseFrames.map(\.time)
+        let scout = try await VideoProcessor().decode(
+            url: url, plan: .init(stride: 3, recordsCapKept: true), progress: nil) { _ in [:] }
+        #expect(scout.capKeptTimes.count == fullTimes.count)
+        #expect(zip(scout.capKeptTimes, fullTimes).allSatisfy { abs($0 - $1) < 1e-9 }, "cap-kept = full decode")
+        #expect(zip(scout.result.poseFrames.map(\.time), stride(from: 0, to: fullTimes.count, by: 3).map { fullTimes[$0] })
+            .allSatisfy { abs($0 - $1) < 1e-9 }, "scout = every 3rd full-decode frame")
+        // Ranges starting on a source frame the full decode drops (odd 60 fps frames) and on one it keeps.
+        for range in [(61.0 / 60)...(2.0), (1.5)...(3.0 - 1.0 / 60)] {
+            let seed = scout.capKeptTimes.last { $0 < range.lowerBound - VideoProcessor.rangeTolerance }
+            let part = try await VideoProcessor().decode(
+                url: url, plan: .init(range: range, timeOrigin: full.originalStartTime, capSeed: seed),
+                progress: nil) { _ in [:] }
+            let got = part.result.poseFrames.map(\.time)
+            let expected = fullTimes.filter { $0 >= range.lowerBound - 1e-6 && $0 <= range.upperBound + 1e-6 }
+            #expect(got.count == expected.count && zip(got, expected).allSatisfy { abs($0 - $1) < 1e-9 },
+                    "range \(range): \(got.prefix(3)) vs \(expected.prefix(3))")
+        }
     }
 }
 

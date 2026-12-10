@@ -200,6 +200,22 @@ public final class VisionPoseProvider: PoseProvider, @unchecked Sendable {
         }
     }
 
+    /// The mirrored half of `detectCandidatePair` alone (same request, orientation, unmirroring and floor), for a
+    /// frame whose plain people are already known (P2b: the focus stage reuses the scout's plain detections).
+    public func detectMirroredCandidates(in frame: VideoFrame) async throws -> [[SquatCore.Joint: Keypoint]] {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let people = try Self.people(in: frame.pixelBuffer, orientation: .upMirrored)
+                    cont.resume(returning: people.map { VisionJointMapping.joints(from: MirrorMapping.unmirror($0)) })
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     /// The two passes of `detectCandidatePair` run on two threads at once. Measured on an M5 Pro Mac over
     /// 300 frames of IMG_5643 / IMG_5296: concurrent 6.6 / 7.0 ms per frame vs sequential 7.8 / 8.3 (plain
     /// alone 3.9 / 4.3). Frames reach the pipeline one at a time, so no other Vision request overlaps the

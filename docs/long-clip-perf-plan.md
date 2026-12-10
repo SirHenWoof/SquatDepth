@@ -52,6 +52,18 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
   (cards may come from scout frames), history (merged set stored as is; no `PipelineVersion` bump unless the stored
   format changes) and `.squatdiag` replay keep working.
 - Bar: the binding bar above on fixtures and stand-ins; report timing before/after per stand-in, plain and auto.
+- As built, three additions were needed to meet the bar (found on long-3m30 / long-4m45):
+  - Bridges (`ScoutBridge`): at stride 3 the scout split the lifter's track where he is only seen on scattered
+    frames (IMG_7327 6.7-8.9 s: full-rate gaps up to 0.97 s, scout gaps 1.2 s, over `maxGapSeconds`), which
+    renumbered tracks (`--track 0` lost the rep) and cut him into two pickable people. After the scout, the plain
+    pass runs at full rate between each focus person's track piece and any piece within 3 s of it, and 1.2 s
+    around each of their piece edges; the plan and the merge use that bridged scout set.
+  - Pass margin in clip units: `PassChooser.margin` is a fraction of the clip's frames, so the focus-frame decision
+    uses `margin x clip frames / focus frames` (on long-3m30 the focus-only lead of 0.14 otherwise flipped the
+    clip to mirrored; the whole-clip lead is 0.007).
+  - Reuse: a frame the scout or a bridge ran plain on is not run plain again (Vision gives identical people for the
+    same frame: checked on IMG_7327); the focus runs only the mirrored pass there.
+- `squat-cli --no-scout` runs today's path for A/B.
 
 ### P3. Measure and document (cv-engineer, with the tester). Wave 3.
 - Final timing table vs the P0 baseline; CLAUDE.md (pipeline, commands, scouting rule and its constants); device
