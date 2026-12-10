@@ -85,6 +85,14 @@ public struct VideoProcessor: Sendable {
     /// i.e. the floor is 25 fps there. Values <= 0 (or NaN) are clamped to 1 fps.
     public var maxFrameRate: Double
 
+    /// Frames decoded ahead of the handler (P1 producer/consumer). 0 = fully synchronous pull.
+    /// STUB (tests first): not yet honoured.
+    public var lookahead: Int = 2
+
+    /// Test hook: called with the frame index right after each kept frame is decoded and converted,
+    /// before it is delivered to the handler.
+    var decodeObserver: (@Sendable (Int) -> Void)?
+
     public init(maxLongestSide: Int = 1280, maxFrameRate: Double = 30) {
         self.maxLongestSide = max(maxLongestSide, 16)
         self.maxFrameRate = maxFrameRate > 0 ? maxFrameRate : 1  // NaN compares false -> 1
@@ -254,6 +262,7 @@ public struct VideoProcessor: Sendable {
             originalStart = start
             lastKeptPTS = step.pts
             let time = step.pts - start
+            decodeObserver?(index)
             let keypoints = try await handler(VideoFrame(pixelBuffer: buffer, time: time, index: index))
             poseFrames.append(PoseFrame(time: time, keypoints: keypoints))
             index += 1
