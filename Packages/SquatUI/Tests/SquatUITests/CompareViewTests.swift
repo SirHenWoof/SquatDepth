@@ -226,6 +226,16 @@ struct CompareTransportBarTests {
             #expect(size.width <= 360 && size.height >= 3 * 44, "\(type): \(size)")
         }
     }
+
+    /// The one-line button row needs about 350 pt with the iPhone's switch and text (more at larger text), and a
+    /// 320 pt phone leaves 296. The Mac's checkbox is smaller, so here a narrower space stands in for the phone.
+    @Test func theOverlayToggleGetsItsOwnLineWhenTheButtonRowDoesNotFit() throws {
+        let view = bar(a: [marker(1, 2.5)], b: [marker(1, 3)])
+        let wide = try rendered(view, width: 360)
+        let narrow = try rendered(view, width: 200)
+        #expect(narrow.width <= 200, "\(narrow)")
+        #expect(narrow.height >= wide.height + 44, "\(narrow) against \(wide)")
+    }
 }
 
 // MARK: Table

@@ -117,7 +117,8 @@ struct CompareTransportBar: View {
         .disabled(!isEnabled)
     }
 
-    /// One control per line with its words at the accessibility text sizes, as in `PlaybackControls`.
+    /// One control per line with its words at the accessibility text sizes, as in `PlaybackControls`. Below those,
+    /// one row, or the overlay toggle on its own line when the row does not fit (narrow phone, larger text).
     @ViewBuilder private var buttons: some View {
         if PlaybackControls.usesVerticalLayout(dynamicTypeSize) {
             VStack(alignment: .leading, spacing: 12) {
@@ -128,15 +129,25 @@ struct CompareTransportBar: View {
             }
             .labelStyle(.titleAndIcon)
         } else {
-            HStack(spacing: 8) {
-                stepButton(.previous)
-                playPauseButton
-                stepButton(.next)
-                Spacer(minLength: 12)
-                overlayToggle.fixedSize()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    transportButtons
+                    Spacer(minLength: 12)
+                    overlayToggle.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) { transportButtons }
+                    overlayToggle
+                }
             }
             .labelStyle(.iconOnly)
         }
+    }
+
+    @ViewBuilder private var transportButtons: some View {
+        stepButton(.previous)
+        playPauseButton
+        stepButton(.next)
     }
 
     private var scrubber: some View {

@@ -280,19 +280,45 @@ struct CompareAccessibilityHardeningTests {
         }
     }
 
-    private static let sizes: [(CGSize, DynamicTypeSize)] = [
+    /// Whole screens. macOS does not scale text, so here a type size only switches the layout; real text sizes are
+    /// on the device checklist.
+    private static let screens: [(CGSize, DynamicTypeSize)] = [
         (CGSize(width: 320, height: 568), .large),
+        (CGSize(width: 320, height: 568), .xxxLarge),
         (CGSize(width: 320, height: 568), .accessibility5),
         (CGSize(width: 430, height: 932), .accessibility5),
     ]
 
+    /// Natural widths, measured where no fixed frame can hide a part that is too wide: each column on its own (the
+    /// screen holds it to `columnWidth`), then the whole content.
     private func expectFits(_ rig: ScreenRig, _ what: String) throws {
-        for (size, type) in Self.sizes {
+        for (screen, type) in Self.screens {
+            let size = CompareView.contentSize(screen: screen)
+            let layout = rig.view.layout(containerSize: size, isAccessibilitySize: type.isAccessibilitySize)
+            for side in CompareSide.allCases {
+                let column = try renderedSize(
+                    rig.view.column(side, paneHeight: layout.paneHeight), width: layout.columnWidth, type: type)
+                #expect(
+                    column.width <= Int(layout.columnWidth),
+                    "\(what), \(side) at \(type) is \(column.width) wide in a \(layout.columnWidth) column")
+            }
             let content = rig.view.content(containerSize: size, isAccessibilitySize: type.isAccessibilitySize)
             let image = try renderedSize(content, width: size.width, type: type)
-            #expect(image.width <= Int(size.width), "\(what) at \(type) is wider than \(size.width)")
+            #expect(
+                image.width <= Int(size.width), "\(what) at \(type) is \(image.width) wide in \(size.width)")
             #expect(image.height > 100, "\(what) at \(type) shows nothing")
         }
+    }
+
+    /// Proves `expectFits` can fail: in a space narrower than three 44 pt buttons the content reports its overflow,
+    /// not the space it was given.
+    @Test func theContentsWidthReportsWhatDoesNotFit() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.finishBoth()
+        rig.appear()
+        let narrow = CGSize(width: 100, height: 568)
+        #expect(try renderedSize(rig.view.content(containerSize: narrow, isAccessibilitySize: false), width: 100).width > 100)
     }
 
     @Test func emptySlotsFitNarrowPhonesAtTheLargestText() throws {

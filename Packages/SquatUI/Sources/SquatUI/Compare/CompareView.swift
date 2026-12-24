@@ -230,14 +230,20 @@ struct CompareView: View {
         }
     }
 
+    /// What `content` gets of a screen: the margins come off the width.
+    static func contentSize(screen: CGSize) -> CGSize {
+        CGSize(width: max(screen.width - 2 * margin, 0), height: screen.height)
+    }
+
     private var screen: some View {
         GeometryReader { proxy in
-            let size = CGSize(width: max(proxy.size.width - 2 * Self.margin, 0), height: proxy.size.height)
+            let size = Self.contentSize(screen: proxy.size)
             ScrollViewReader { scroll in
                 ScrollView {
                     content(
                         containerSize: size, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
                         onJump: { showVideos(scroll) })
+                    .frame(width: size.width, alignment: .leading)
                     .padding(Self.margin)
                 }
             }
@@ -252,7 +258,8 @@ struct CompareView: View {
         }
     }
 
-    /// Everything the body scrolls (no `ScrollView` inside), so tests can render it.
+    /// Everything the body scrolls (no `ScrollView` inside), so tests can render it. As wide as its widest part:
+    /// a fixed width here would hide a part that does not fit, so `screen` sets it.
     func content(
         containerSize: CGSize, isAccessibilitySize: Bool, onJump: @escaping () -> Void = {}
     ) -> some View {
@@ -272,7 +279,6 @@ struct CompareView: View {
                 table(stacked: layout.stacksTable, onJump: onJump)
             }
         }
-        .frame(width: containerSize.width, alignment: .leading)
     }
 
     private struct Column: Identifiable {
@@ -285,7 +291,8 @@ struct CompareView: View {
         CompareSide.allCases.map { Column(id: ObjectIdentifier(model.viewModel($0)), side: $0) }
     }
 
-    @ViewBuilder private func column(_ side: CompareSide, paneHeight: CGFloat) -> some View {
+    /// One side at its natural width; `content` holds it to `CompareLayout.columnWidth`.
+    @ViewBuilder func column(_ side: CompareSide, paneHeight: CGFloat) -> some View {
         if let slot = slotView(side) {
             slot
         } else {
