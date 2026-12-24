@@ -113,6 +113,16 @@ struct PersonPickerView: View {
         _fullFrameFor = State(initialValue: initialFullFrameFor)
     }
 
+    /// The picker of a model in `.choosingPerson`; nil in every other phase.
+    init?(choosingIn model: AnalysisViewModel, frameImages: any FrameImageProviding) {
+        guard case .choosingPerson(let session, let returnTo) = model.phase else { return nil }
+        self.init(
+            presentation: PersonPickerPresentation(session: session, returnsToResults: returnTo != nil),
+            selection: session.selection, contentAspect: session.candidates.imageAspectRatio,
+            videoURL: session.videoURL, isRechoosing: model.isRechoosing, frameImages: frameImages,
+            onChoose: { model.choosePerson($0) }, onNoneOfThese: { model.dismissChoice() })
+    }
+
     // MARK: Pinned seams
 
     /// Outline / badge colours, one per pickable person (bright, so they read on typical gym footage). Each outline

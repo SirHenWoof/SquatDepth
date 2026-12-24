@@ -9,10 +9,10 @@ extension Copy {
     public static let compareButtonHint = "Analyzes two videos and plays them side by side."
     public static let compareTitle = "Compare"
     public static let compareClose = "Close comparison"
-    /// Asked only while an analysis is still running.
+    /// Asked only while a video is still loading (a Photos export, the copy) or being analyzed.
     public static let compareCloseConfirmTitle = "Close this comparison?"
     public static let compareCloseConfirmMessage =
-        "A video is still being analyzed, and closing stops it. Finished results stay in History."
+        "A video is still loading or being analyzed, and closing stops it. Finished results stay in History."
     public static let compareKeepGoing = "Keep going"
     public static let compareSwap = "Swap videos"
     public static let compareReplace = "Replace video"

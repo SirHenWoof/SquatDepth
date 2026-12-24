@@ -19,11 +19,11 @@ struct ImportView: View {
     /// E6: the compare cover. "Compare two videos" shows only when `compare?.isAvailable == true`.
     var compare: ComparePresenter? = nil
 
-    // STUBS (E6 tests). Contract: Tests/SquatUITests/CompareScreenTests.swift.
-    var showsCompareButton: Bool { false }
-    var compareLabel: String { "" }
-    var compareHint: String { "" }
-    func openCompare() {}
+    var showsCompareButton: Bool { compare?.isAvailable == true }
+    var compareLabel: String { Copy.compareButton }
+    var compareHint: String { Copy.compareButtonHint }
+    /// Opens the compare cover, which lives in RootView like the recorder's.
+    func openCompare() { compare?.open() }
 
     var showsHistoryButton: Bool { history != nil }
     var historyLabel: String { Copy.historyTitle }
@@ -94,7 +94,7 @@ struct ImportView: View {
         }
     }
 
-    /// Scrolls so all three buttons stay reachable at the largest Dynamic Type sizes; at normal sizes the content
+    /// Scrolls so all buttons stay reachable at the largest Dynamic Type sizes; at normal sizes the content
     /// fills the height (minHeight) so the Spacers still centre it.
     private var content: some View {
         GeometryReader { proxy in
@@ -165,6 +165,16 @@ struct ImportView: View {
                     photoLoad.clearFailure()
                     if (error as? CocoaError)?.code != .userCancelled { importError = .couldNotImport }
                 }
+            }
+
+            if showsCompareButton {
+                Button(action: openCompare) {
+                    Label(compareLabel, systemImage: "rectangle.split.2x1").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityLabel(compareLabel)
+                .accessibilityHint(compareHint)
             }
 
             if showsHistoryButton {

@@ -59,14 +59,14 @@ public struct RootView: View {
     private let historySettings: UserDefaultsHistorySettings
     /// T4.2: the "Share diagnostics" confirmation is showing.
     @State private var isConfirmingDiagnostics = false
-    /// E6 STUB: the compare cover; `makeCompare` is not wired yet.
-    @State private var compareState = ComparePresenter(factory: nil)
+    /// The compare cover. @State-held for the same reason as the recorder.
+    @State private var compareState: ComparePresenter
     /// Loads the person picker's still frames (P9).
     let frameImages: any FrameImageProviding
 
     /// Production wiring: live analyzer, file-system importer and (iOS) the live camera recorder.
-    /// - Parameter isBusy: Mirrors "importing, processing, a Photos export or the recorder" so the app shell can keep
-    ///   the screen awake.
+    /// - Parameter isBusy: Mirrors "importing, processing, a Photos export, the recorder or a busy comparison" so the
+    ///   app shell can keep the screen awake.
     public init(isBusy: Binding<Bool> = .constant(false)) {
         let importer = VideoImporter()
         #if os(iOS)
@@ -79,17 +79,20 @@ public struct RootView: View {
         // One HistoryStore actor shared by auto-save and the history list, so their file operations serialize.
         let historyStore = (try? HistoryStore.defaultRoot()).map { HistoryStore(root: $0) }
         let settings = UserDefaultsHistorySettings()
+        let recorder = historyStore.map { HistoryStoreRecorder(store: $0) }
         self.init(
             viewModel: AnalysisViewModel(
                 analyzer: LiveVideoAnalyzer(pauseGate: pauseGate), importer: importer,
-                history: historyStore.map { HistoryStoreRecorder(store: $0) }, historySettings: settings,
-                pauseGate: pauseGate,
+                history: recorder, historySettings: settings, pauseGate: pauseGate,
                 diagnostics: DiagnosticsExport.live(workspaceDirectory: importer.workspaceDirectory)),
             store: importer, isBusy: isBusy, frameImages: LiveFrameImageProvider(), makeRecorder: makeRecorder,
-            history: historyStore.map { HistoryListModel.live(store: $0) }, historySettings: settings)
+            history: historyStore.map { HistoryListModel.live(store: $0) }, historySettings: settings,
+            makeCompare: ComparePresenter.liveFactory(
+                importer: importer, history: recorder, historySettings: settings, pauseGate: pauseGate))
     }
 
     /// Injection seam for tests and previews. `makeRecorder` builds the recorder (C13); nil hides "Record a set".
+    /// `makeCompare` builds the comparison; nil hides "Compare two videos".
     init(
         viewModel: AnalysisViewModel, store: any VideoStore, isBusy: Binding<Bool> = .constant(false),
         frameImages: any FrameImageProviding = LiveFrameImageProvider(),
@@ -104,6 +107,7 @@ public struct RootView: View {
         _recorderState = State(initialValue: RecorderPresenter(factory: makeRecorder, onRecorded: { url in
             staged.handlePick(url, isStaged: true)
         }))
+        _compareState = State(initialValue: ComparePresenter(factory: makeCompare))
         self.frameImages = frameImages
         _model = State(initialValue: viewModel)
         self.store = store
@@ -129,20 +133,25 @@ public struct RootView: View {
     /// The recorder cover; its `onRecorded` runs the staged `handlePick(url, isStaged: true)` path.
     var recorder: RecorderPresenter { recorderState }
 
-    // MARK: E6 seams (CompareScreenTests); stubs.
+    // MARK: Compare seams (CompareScreenTests)
 
     var compare: ComparePresenter { compareState }
+
     /// The `.onChange(of: scenePhase)` body.
-    func scenePhaseChanged(_ scenePhase: ScenePhase) {}
+    func scenePhaseChanged(_ scenePhase: ScenePhase) {
+        recorder.scenePhaseChanged(scenePhase)
+        model.scenePhaseChanged(scenePhase)
+        compare.scenePhaseChanged(scenePhase)
+    }
 
     /// Where `VolumeStorageChecker` measures free space: an EXISTING directory on the workspace's volume (tmp), never
     /// the imports folder, which may not exist yet.
     static var recordingStorageDirectory: URL { FileManager.default.temporaryDirectory }
 
     /// busy = importing/processing OR a Photos export in flight OR the open recorder is busy OR the open
-    /// comparison is busy (E6 stub: `compareBusy` is ignored).
+    /// comparison is busy.
     static func busy(phase: Phase, isLoadingPhoto: Bool, recorderBusy: Bool, compareBusy: Bool = false) -> Bool {
-        phase.isBusy || isLoadingPhoto || recorderBusy
+        phase.isBusy || isLoadingPhoto || recorderBusy || compareBusy
     }
 
     /// ImportView's `onPick` (and the recorder's hand-over): remembers a staged copy, then imports it.
@@ -170,9 +179,11 @@ public struct RootView: View {
             .onChange(of: recorder.isBusy) { _, _ in
                 updateBusy(phase: model.phase)
             }
+            .onChange(of: compare.isBusy) { _, _ in
+                updateBusy(phase: model.phase)
+            }
             .onChange(of: scenePhase) { _, newPhase in
-                recorder.scenePhaseChanged(newPhase)
-                model.scenePhaseChanged(newPhase)
+                scenePhaseChanged(newPhase)
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $recorderState.isPresented) {
@@ -185,22 +196,24 @@ public struct RootView: View {
                     }
                 }
             }
+            .fullScreenCover(isPresented: $compareState.isPresented) {
+                if let comparison = compare.model {
+                    CompareView(
+                        model: comparison, store: store, frameImages: frameImages, onClose: { compare.dismiss() })
+                }
+            }
             #endif
     }
 
     /// P9: the picker shown in `.choosingPerson` (nil in every other phase). Contract: PersonPickerViewTests.
     var personPicker: PersonPickerView? {
-        guard case .choosingPerson(let session, let returnTo) = model.phase else { return nil }
-        return PersonPickerView(
-            presentation: PersonPickerPresentation(session: session, returnsToResults: returnTo != nil),
-            selection: session.selection, contentAspect: session.candidates.imageAspectRatio,
-            videoURL: session.videoURL, isRechoosing: model.isRechoosing, frameImages: frameImages,
-            onChoose: { model.choosePerson($0) }, onNoneOfThese: { model.dismissChoice() })
+        PersonPickerView(choosingIn: model, frameImages: frameImages)
     }
 
     /// Backgrounding mid-analysis is not handled (the recorder handles its own scene changes).
     private func updateBusy(phase: Phase) {
-        isBusy = Self.busy(phase: phase, isLoadingPhoto: isLoadingPhoto, recorderBusy: recorder.isBusy)
+        isBusy = Self.busy(
+            phase: phase, isLoadingPhoto: isLoadingPhoto, recorderBusy: recorder.isBusy, compareBusy: compare.isBusy)
     }
 
     @ViewBuilder private var screen: some View {
@@ -211,7 +224,7 @@ public struct RootView: View {
             }, onLoadingChange: { loading in
                 isLoadingPhoto = loading
                 updateBusy(phase: model.phase)
-            }, recorder: recorder, history: historyList, historySettings: historySettings)
+            }, recorder: recorder, history: historyList, historySettings: historySettings, compare: compare)
         case .importing:
             ProcessingView(progress: nil, onCancel: model.cancel)
         case .processing(let progress):

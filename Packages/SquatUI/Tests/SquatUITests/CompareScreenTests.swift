@@ -400,6 +400,47 @@ struct CompareViewScreenTests {
         #expect(rig.analyzer.callCount == 2, "a pick never analyzes again")
     }
 
+    /// Swiping the picker away is not a choice: back to the results it was opened from.
+    @Test func closingThePickerGoesBackToTheResults() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.finishBoth(a: ScreenRig.ambiguousChosen, b: nil)
+        rig.appear()
+        rig.view.changePerson(.a)
+        try #require(rig.model.slotState(.a) == .choosingPerson)
+        rig.view.pickerClosed(.a)
+        #expect(rig.model.slotState(.a) == .ready)
+        #expect(rig.view.transport?.isEnabled == true)
+        rig.view.pickerClosed(.a)
+        #expect(rig.model.slotState(.a) == .ready)
+    }
+
+    @Test func closingThePickerOfASideWithoutResultsKeepsAskingWho() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.startBoth()
+        rig.complete(call: 0, ScreenRig.ambiguous)
+        try await rig.waitFor(.a, .choosingPerson)
+        rig.view.pickerClosed(.a)
+        #expect(rig.model.slotState(.a) == .choosingPerson)
+        #expect(rig.view.picker(.a) != nil)
+    }
+
+    @Test func closingThePickerAfterAChoiceKeepsTheChoice() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.finishBoth(a: ScreenRig.ambiguousChosen, b: nil)
+        rig.appear()
+        rig.view.changePerson(.a)
+        let picker = try #require(rig.view.picker(.a))
+        let person = try #require(picker.selection.pickableTracks().last)
+        picker.onChoose(person)
+        rig.view.pickerClosed(.a)
+        try await rig.waitFor(.a, .ready)
+        guard case .results(let session) = rig.vm(.a).phase else { return }
+        #expect(session.choice == .track(person))
+    }
+
     // MARK: Replace, swap, close, scene
 
     @Test func replaceEmptiesOneSideOnly() async throws {
