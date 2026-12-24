@@ -14,29 +14,46 @@ final class ComparePresenter {
 
     private(set) var model: CompareModel?
 
+    @ObservationIgnored private let factory: Factory?
+
     init(factory: Factory?) {
-        // Stub (task E4).
+        self.factory = factory
     }
 
-    var isAvailable: Bool { false }
+    var isAvailable: Bool { factory != nil }
+
+    /// The cover binding. Setting false dismisses (closes the model); setting true opens.
     var isPresented: Bool {
-        get { false }
-        set {}
+        get { model != nil }
+        set { if newValue { open() } else { dismiss() } }
     }
-    var isBusy: Bool { false }
 
-    func open() {}
-    func dismiss() {}
-    func scenePhaseChanged(_ scenePhase: ScenePhase) {}
+    var isBusy: Bool { model?.isBusy ?? false }
+
+    func open() {
+        guard model == nil, let factory else { return }
+        model = factory()
+    }
+
+    func dismiss() {
+        model?.close()
+        model = nil
+    }
+
+    func scenePhaseChanged(_ scenePhase: ScenePhase) {
+        model?.scenePhaseChanged(scenePhase)
+    }
 
     static func liveFactory(
         importer: any VideoImporting, history: (any HistoryRecording)?, historySettings: any HistorySettings,
         pauseGate: PauseGate, diagnostics: DiagnosticsExport? = nil
     ) -> Factory {
-        // Stub (task E4): no shared queue, pause gate or history yet.
         {
-            CompareModel(serial: SerialVideoAnalyzer(LiveVideoAnalyzer()), store: importer) {
-                AnalysisViewModel(analyzer: $0, importer: importer)
+            let serial = SerialVideoAnalyzer(LiveVideoAnalyzer(pauseGate: pauseGate))
+            return CompareModel(serial: serial, store: importer) { analyzer in
+                AnalysisViewModel(
+                    analyzer: analyzer, importer: importer, history: history, historySettings: historySettings,
+                    pauseGate: pauseGate, diagnostics: diagnostics)
             }
         }
     }

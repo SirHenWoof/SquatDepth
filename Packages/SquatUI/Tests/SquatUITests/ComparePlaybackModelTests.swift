@@ -477,4 +477,149 @@ struct ComparePlaybackModelTests {
         try #require(await waitForPlaybackValue(rig.b, "new duration", read: { $0.duration }, until: { $0 == 12 }))
         #expect(rig.compare.timeline.duration == 14)
     }
+
+    // MARK: Cases found while implementing
+
+    /// The screen activates on `.results`, when the overlays are still being built.
+    @Test func activatingWhileASideLoadsAppliesTheStandardAlignmentOnceItIsReady() async throws {
+        let rig = try await Rig(activate: false)
+        defer { rig.clean() }
+        rig.probeB.gate(call: 1)
+        rig.b.load(session: Fixtures.session(url: rig.fileB))
+        rig.compare.activate()
+        #expect(!rig.compare.canControl)
+        rig.probeB.open(call: 1)
+        await rig.b.waitForPendingBuild()
+        #expect(rig.compare.canControl)
+        #expect(rig.compare.alignment == .reps(a: 1, b: 1))
+        #expect(close(rig.playerA.lastSeek, 0) && close(rig.playerB.lastSeek, 0))
+    }
+
+    @Test func activatingAgainKeepsTheAlignmentAndTheMoment() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.setAlignment(.reps(a: 2, b: 2))
+        rig.compare.seek(to: 5)
+        rig.compare.activate()
+        #expect(rig.compare.alignment == .reps(a: 2, b: 2) && rig.compare.time == 5)
+    }
+
+    @Test func aSideWithANewVideoStartsAfresh() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.setAlignment(.reps(a: 2, b: 2))
+        rig.compare.nudge(frames: 2)
+        rig.compare.seek(to: 5)
+        rig.b.tearDown()
+        #expect(!rig.compare.canControl)
+        rig.b.load(session: Fixtures.session(url: rig.fileB))
+        await rig.b.waitForPendingBuild()
+        #expect(rig.compare.alignment == .reps(a: 1, b: 1) && rig.compare.nudgeFrames == 0)
+        #expect(rig.compare.time == 0 && close(rig.playerA.lastSeek, 0))
+    }
+
+    /// With B leading, a nudge moves A's start on the shared clock: A must still stay on its frame.
+    @Test func nudgeKeepsAOnItsFrameWhenBLeads() async throws {
+        let rig = try await Rig(markersA: [marker(1, 1)], markersB: [marker(1, 3)])
+        defer { rig.clean() }
+        rig.compare.seek(to: 4)
+        try #require(close(rig.playerA.lastSeek, 2) && close(rig.playerB.lastSeek, 4))
+        rig.compare.nudge(frames: 3)
+        #expect(close(rig.playerA.lastSeek, 2))
+        #expect(close(rig.playerB.lastSeek, 4 + 3 * ComparePlaybackModel.frameDuration))
+        rig.compare.nudge(frames: -3)
+        #expect(close(rig.compare.time, 4) && close(rig.playerB.lastSeek, 4))
+    }
+
+    @Test func aNudgeWhilePlayingPlaysOnInSync() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.seek(to: 5)
+        rig.compare.play()
+        rig.advance(to: 101.1)
+        rig.compare.nudge(frames: 3)
+        #expect(rig.compare.isPlaying && close(rig.compare.time, 6))
+        #expect(close(rig.playerA.lastSeek, 6) && close(rig.playerB.lastSeek, 4.1))
+        #expect(close(rig.playerA.hostStarts.last, 101.2) && close(rig.playerB.hostStarts.last, 101.2))
+    }
+
+    @Test func pausingBringsASideThatDriftedBack() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.seek(to: 5)
+        rig.compare.play()
+        let (seeksA, seeksB) = (rig.playerA.seeks.count, rig.playerB.seeks.count)
+        rig.clock.now = 101.1
+        rig.playerA.now = CMTime(seconds: 6.005, preferredTimescale: 1000)
+        rig.playerB.now = CMTime(seconds: 4.2, preferredTimescale: 1000)
+        rig.compare.pause()
+        #expect(rig.playerA.seeks.count == seeksA, "A is on the right frame: no visible jump")
+        #expect(rig.playerB.seeks.count == seeksB + 1 && close(rig.playerB.lastSeek, 4))
+    }
+
+    @Test func seekingToTheEndWhilePlayingStopsThere() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.play()
+        rig.compare.seek(to: 10)
+        #expect(!rig.compare.isPlaying && rig.compare.time == 10)
+        #expect(close(rig.playerA.lastSeek, 10) && close(rig.playerB.lastSeek, 6))
+    }
+
+    /// Nothing plays the longer side's part, so no tick would ever end it.
+    @Test func withTheLongerSideUnavailableTheShorterOneStillEnds() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.playerA.reportItemFailed()
+        #expect(rig.compare.timeline.duration == 6)
+        #expect(rig.compare.hold(.a) == nil)
+        rig.compare.play()
+        rig.clock.now = 106.05
+        rig.playerB.now = CMTime(seconds: 6, preferredTimescale: 600)
+        rig.playerB.finishPlaying()
+        #expect(!rig.compare.isPlaying && rig.compare.time == 6)
+    }
+
+    /// The app was suspended: the host clock ran on, the players did not.
+    @Test func aLateSystemPauseUsesThePlayersMoment() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.play()
+        rig.clock.now = 900
+        rig.playerA.now = CMTime(seconds: 3, preferredTimescale: 600)
+        rig.playerA.reportPlaybackState(isPlaying: false)
+        #expect(!rig.compare.isPlaying && !rig.b.isPlaying)
+        #expect(close(rig.compare.time, 3) && close(rig.playerB.lastSeek, 1))
+    }
+
+    @Test func aSideNeverStartsAlone() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.playerB.reportPlaybackState(isPlaying: true)
+        #expect(!rig.compare.isPlaying && !rig.b.isPlaying)
+    }
+
+    @Test func missingRepsAreIgnored() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.seek(to: 5)
+        rig.compare.play()
+        rig.compare.setAlignment(.reps(a: 9, b: 1))
+        rig.compare.jump(a: nil, b: nil)
+        rig.compare.jump(a: 9, b: nil)
+        #expect(rig.compare.isPlaying && rig.compare.alignment == .reps(a: 1, b: 1))
+        #expect(rig.playerA.hostStarts.count == 1)
+    }
+
+    /// The screen can drop the old transport after the new one has taken the sides over.
+    @Test func deactivatingAnOldTransportAgainLeavesTheNewOneConnected() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.deactivate()
+        let next = ComparePlaybackModel(a: rig.b, b: rig.a)
+        next.activate()
+        rig.compare.deactivate()
+        #expect(rig.a.onTimeUpdate != nil && rig.b.onStateChange != nil)
+        next.deactivate()
+    }
 }

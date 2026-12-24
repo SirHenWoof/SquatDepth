@@ -447,6 +447,96 @@ struct CompareModelTests {
         rig.model.scenePhaseChanged(.active)
         #expect(rig.vm(.a).pauseGate.isOpen && rig.vm(.b).pauseGate.isOpen)
     }
+
+    // MARK: Cases found while implementing
+
+    /// Cancelled runs can report the end of their wait after the newest run has queued (they end on other threads).
+    @Test func cancellingAndStartingAgainAtOnceStillShowsWaiting() async throws {
+        let rig = try Rig()
+        defer { rig.clean() }
+        try await rig.startBoth()
+        for round in 0..<60 {
+            for _ in 0..<10 {
+                rig.vm(.b).cancel()
+                rig.vm(.b).retry()
+            }
+            // Long enough for every cancelled run to have reported.
+            try await Task.sleep(for: .milliseconds(5))
+            try await rig.waitFor(.b, .waiting)
+            try #require(rig.model.slotState(.b) == .waiting, "round \(round)")
+        }
+        rig.complete(call: 0)
+        try await rig.waitForCalls(2)
+        try await rig.waitFor(.b, .analyzing(0))
+        #expect(rig.analyzer.callCount == 2)
+    }
+
+    /// "Change person" pauses only its own player: the other side must not play on behind the picker.
+    @Test func changingThePersonOnOneSidePausesBothAndKeepsTheAlignment() async throws {
+        let rig = try Rig()
+        defer { rig.clean() }
+        try await rig.startBoth()
+        rig.analyzer.complete(PersonScenes.session(PersonScenes.chosenCandidates, url: rig.analyzer.urls[0]), call: 0)
+        try await rig.waitForCalls(2)
+        rig.complete(call: 1)
+        try await rig.wait("both sides") { rig.model.canCompare }
+        let playback = rig.model.playback
+        playback.activate()
+        try await rig.wait("the transport") { playback.canControl }
+        playback.setAlignment(.reps(a: 2, b: 1))
+        playback.play()
+        try #require(playback.isPlaying)
+
+        try #require(rig.vm(.a).canChangePerson)
+        rig.vm(.a).changePerson()
+        rig.model.phaseDidChange(.a)
+        #expect(rig.model.slotState(.a) == .choosingPerson && !rig.model.canCompare)
+        #expect(!playback.isPlaying && !rig.vm(.b).playback.isPlaying)
+
+        guard case .choosingPerson(let session, _) = rig.vm(.a).phase else { return }
+        rig.vm(.a).choosePerson(try #require(session.selection.pickableTracks().last))
+        await rig.vm(.a).waitForInFlightWork()
+        rig.model.phaseDidChange(.a)
+        await rig.vm(.a).playback.waitForPendingBuild()
+        playback.activate()  // the screen does so whenever both sides have results
+        #expect(rig.model.canCompare && playback.canControl)
+        #expect(playback.alignment == .reps(a: 2, b: 1))
+    }
+
+    @Test func pickingAnotherVideoOverResultsStopsPlayback() async throws {
+        let rig = try Rig()
+        defer { rig.clean() }
+        try await rig.finishBoth()
+        rig.model.playback.activate()
+        rig.model.playback.play()
+        rig.model.pick(.a, url: try rig.userFile("c.mov"), isStaged: false)
+        #expect(!rig.model.playback.isPlaying && !rig.vm(.b).playback.isPlaying)
+        #expect(!rig.model.playback.canControl)
+    }
+
+    @Test func swapKeepsAnActiveTransportConnected() async throws {
+        let rig = try Rig()
+        defer { rig.clean() }
+        try await rig.finishBoth()
+        rig.model.swapSides()
+        #expect(!rig.model.playback.canControl, "never activated")
+        rig.model.playback.activate()
+        rig.model.swapSides()
+        #expect(rig.model.playback.canControl)
+    }
+
+    @Test func backgroundingPausesTheTransport() async throws {
+        let rig = try Rig()
+        defer { rig.clean() }
+        try await rig.finishBoth()
+        rig.model.playback.activate()
+        rig.model.playback.play()
+        rig.model.scenePhaseChanged(.inactive)
+        #expect(rig.model.playback.isPlaying)
+        rig.model.scenePhaseChanged(.background)
+        #expect(!rig.model.playback.isPlaying)
+        rig.model.scenePhaseChanged(.active)
+    }
 }
 
 @MainActor
