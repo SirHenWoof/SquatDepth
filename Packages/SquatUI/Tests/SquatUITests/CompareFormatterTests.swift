@@ -222,6 +222,18 @@ struct CompareMetricsFormatterTests {
         #expect(duration.contains("0.0") && !duration.contains("-"), "\(duration)")
     }
 
+    /// The cells read 92 and 93, 2.4 and 2.5: a raw difference would round to 0 and contradict them.
+    @Test func differencesAgreeWithTheNumbersShownInTheCells() throws {
+        let rows = CompareMetricsFormatter.rows(
+            a: CompareFixtures.session([Fixtures.rep(angle: 92.4, duration: 2.44)]),
+            b: CompareFixtures.session([Fixtures.rep(angle: 92.6, duration: 2.46)]), pairs: [(a: 1, b: 1)])
+        let row = try #require(rows.first)
+        #expect(row.a?.angleText == Copy.kneeAngle(92) && row.b?.angleText == Copy.kneeAngle(93))
+        #expect(row.a?.durationText == Copy.duration("2.4") && row.b?.durationText == Copy.duration("2.5"))
+        #expect(row.angleDifference == "+1\u{00B0}")
+        #expect(row.durationDifference == "+0.1 s")
+    }
+
     @Test(arguments: [Double?.none, Double.nan, Double.infinity])
     func aMissingAngleGivesNoAngleDifference(angle: Double?) throws {
         let good = CompareFixtures.session([Fixtures.rep(angle: 92, duration: 2.0)])
@@ -275,6 +287,14 @@ struct CompareSummaryFormatterTests {
         #expect(p.a.depthMetText.lowercased().contains("depth met"), "\(p.a.depthMetText)")
         #expect(p.a.depthMetText.contains("2"), "\(p.a.depthMetText)")
         #expect(p.b.depthMetText.contains("0"), "\(p.b.depthMetText)")
+    }
+
+    /// "Depth met: 2" of 3 reps would read as one miss when the third could not be measured.
+    @Test func uncertainRepsAreNamedInTheHeader() {
+        let unsure = CompareFixtures.session([Fixtures.rep(.pass), Fixtures.rep(.uncertain)])
+        let p = present(unsure, plain)
+        #expect(p.a.depthMetText.lowercased().contains("1 couldn't tell"), "\(p.a.depthMetText)")
+        #expect(!p.b.depthMetText.lowercased().contains("couldn't tell"), "\(p.b.depthMetText)")
     }
 
     @Test func nothingToSayLeavesOnlyTheHipCreaseNote() {
