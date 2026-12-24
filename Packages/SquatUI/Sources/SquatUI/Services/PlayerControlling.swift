@@ -51,6 +51,11 @@ protocol PlayerControlling: AnyObject {
     /// registration survives `tearDown()` / `load(url:)`; a failure of an item that has since been replaced or
     /// released is not reported. Optional: the default never calls it.
     func setItemFailureHandler(_ handler: @escaping @MainActor () -> Void)
+    /// Mutes or unmutes this player; kept across item replacement. Optional: the default ignores it.
+    func setMuted(_ muted: Bool)
+    /// Like `play()`, but the item's time starts advancing at `hostTime` (host clock). Optional: the default is
+    /// `play()`.
+    func play(atHostTime hostTime: CMTime)
 }
 
 extension PlayerControlling {
@@ -63,6 +68,8 @@ extension PlayerControlling {
     func itemDuration() async -> TimeInterval? { nil }
     func setPlaybackStateHandler(_ handler: @escaping @MainActor (_ isPlaying: Bool) -> Void) {}
     func setItemFailureHandler(_ handler: @escaping @MainActor () -> Void) {}
+    func setMuted(_ muted: Bool) {}
+    func play(atHostTime hostTime: CMTime) { play() }
 }
 
 /// Placeholder player for the public `AnalysisViewModel` initializer on platforms without on-device playback
@@ -102,6 +109,11 @@ final class NoOpPlayer: PlayerControlling {
 ///   on the main actor; later "playing" reports for that failed item are suppressed (the `AVPlayer` stays at
 ///   `.waitingToPlayAtSpecifiedRate`). A failure still hopping to the main actor from an item that has since
 ///   been replaced or released is dropped (generation token, as for the status KVO).
+/// - Synchronized start (`play(atHostTime:)`, compare): `AVPlayer.setRate(_:time:atHostTime:)`, which raises
+///   unless `automaticallyWaitsToMinimizeStalling` is false and the player is ready. So the flag is false only
+///   from that call until the next `pause()`, `play()`, load or `tearDown()` (single-video playback always has the
+///   default, true), and a start asked for before the player and its item are ready waits for them. A host time
+///   already in the past starts at once, moved on by the delay, so two players given the same host time agree.
 @MainActor
 final class AVPlayerAdapter: PlayerControlling {
     /// The underlying player, for the view layer's `AVPlayerLayer` only. Control it through this adapter.
@@ -140,9 +152,14 @@ final class AVPlayerAdapter: PlayerControlling {
     /// The in-flight trimmed composition build, if any (cancelled when superseded; the generation check is
     /// what guarantees a stale result is dropped).
     private var buildTask: Task<Void, Never>?
-    /// While a trimmed build is pending: the display time the new item starts at and whether it should play
-    /// (set by `seek` / `play` / `pause` during the build). nil when no build is pending.
-    private var pending: (time: CMTime, play: Bool)?
+    /// While a trimmed build is pending: the display time the new item starts at, whether it should play and, for
+    /// a synchronized start, at which host time (set by `seek` / `play` / `play(atHostTime:)` / `pause` during the
+    /// build). nil when no build is pending.
+    private var pending: (time: CMTime, play: Bool, hostTime: CMTime?)?
+    /// The host time of a synchronized start waiting for the player and its item to be ready (nil = none).
+    private var waitingHostTime: CMTime?
+    /// KVO of the player's and the item's `status` while `waitingHostTime` is set.
+    private var readinessObservations: [NSKeyValueObservation] = []
 
     init() {
         player = AVPlayer()
@@ -178,11 +195,12 @@ final class AVPlayerAdapter: PlayerControlling {
         loadGeneration += 1
         let generation = loadGeneration
         player.pause()
+        endSynchronizedPlay()
         endObservation = nil
         reachedEnd = false
         releaseItemStatusObservation()
         buildTask?.cancel()
-        pending = (time.isNumeric ? time : .zero, false)
+        pending = (time.isNumeric ? time : .zero, false, nil)
         buildTask = Task { @MainActor [weak self] in
             let composition: AVMutableComposition
             do {
@@ -198,9 +216,10 @@ final class AVPlayerAdapter: PlayerControlling {
                 self.buildDidFail()
                 return
             }
-            let start = self.pending ?? (time, false)
+            let start = self.pending ?? (time, false, nil)
             self.install(AVPlayerItem(asset: composition), startingAt: start.time)
-            if start.play { self.player.play() }
+            guard start.play else { return }
+            if let hostTime = start.hostTime { self.startSynchronized(at: hostTime) } else { self.player.play() }
         }
     }
 
@@ -211,6 +230,7 @@ final class AVPlayerAdapter: PlayerControlling {
         buildTask = nil
         pending = nil
         player.pause()
+        endSynchronizedPlay()
         endObservation = nil
         reachedEnd = false
         releaseItemStatusObservation()
@@ -236,6 +256,7 @@ final class AVPlayerAdapter: PlayerControlling {
         buildTask = nil
         pending = nil
         player.pause()
+        endSynchronizedPlay()
         endObservation = nil
         reachedEnd = false
         timeObserver = nil  // removes the periodic observer; the handler is kept for the next load
@@ -247,18 +268,68 @@ final class AVPlayerAdapter: PlayerControlling {
     }
 
     func play() {
-        if pending != nil { pending?.play = true; return }
+        if pending != nil { pending?.play = true; pending?.hostTime = nil; return }
         guard player.currentItem != nil else { return }
-        if reachedEnd {
-            reachedEnd = false
-            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-        }
+        // After play(atHostTime:): a start scheduled for later already has rate 1, so play() alone would not
+        // bring it forward.
+        if !player.automaticallyWaitsToMinimizeStalling { player.pause() }
+        endSynchronizedPlay()
+        rewindIfEnded()
         player.play()
+    }
+
+    func play(atHostTime hostTime: CMTime) {
+        if pending != nil { pending?.play = true; pending?.hostTime = hostTime; return }
+        guard player.currentItem != nil, !currentItemFailed else { return }
+        rewindIfEnded()
+        startSynchronized(at: hostTime)
     }
 
     func pause() {
         if pending != nil { pending?.play = false }
         player.pause()
+        endSynchronizedPlay()
+    }
+
+    func setMuted(_ muted: Bool) { player.isMuted = muted }
+
+    private func rewindIfEnded() {
+        guard reachedEnd else { return }
+        reachedEnd = false
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// Starts the current item at `hostTime`, now or as soon as the player and the item are ready (see the type's
+    /// documentation). A seek still in flight keeps its target.
+    private func startSynchronized(at hostTime: CMTime) {
+        player.automaticallyWaitsToMinimizeStalling = false  // before setRate, which raises otherwise
+        waitingHostTime = hostTime
+        startWaitingPlayIfReady()
+        guard waitingHostTime != nil, let item = player.currentItem else { return }
+        player.pause()  // an earlier plain play() would otherwise start as soon as the item is ready
+        let statusChanged: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in self?.startWaitingPlayIfReady() }
+        }
+        readinessObservations = [
+            player.observe(\.status) { _, _ in statusChanged() },
+            item.observe(\.status) { _, _ in statusChanged() },
+        ]
+        startWaitingPlayIfReady()  // in case the status changed before the observation began
+    }
+
+    private func startWaitingPlayIfReady() {
+        guard let hostTime = waitingHostTime, player.status == .readyToPlay,
+              player.currentItem?.status == .readyToPlay else { return }
+        waitingHostTime = nil
+        readinessObservations = []
+        player.setRate(1, time: .invalid, atHostTime: hostTime)
+    }
+
+    /// Forgets a synchronized start still waiting and restores the default stalling behaviour.
+    private func endSynchronizedPlay() {
+        waitingHostTime = nil
+        readinessObservations = []
+        player.automaticallyWaitsToMinimizeStalling = true
     }
 
     func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
@@ -367,6 +438,7 @@ final class AVPlayerAdapter: PlayerControlling {
     private func itemDidFail(generation: Int) {
         guard generation == itemGeneration, !currentItemFailed else { return }
         currentItemFailed = true
+        endSynchronizedPlay()
         if lastReportedPlaying != false {
             lastReportedPlaying = false
             stateHandler?(false)

@@ -26,6 +26,9 @@ final class FakePlayer: PlayerControlling {
         case tearDown
         case play
         case pause
+        case setMuted(Bool)
+        /// `play(atHostTime:)` with the host time's raw fields.
+        case playAtHostTime(value: Int64, timescale: Int32)
         /// Raw CMTime fields so equality is exact (CMTime's own == compares times, 1/2 == 2/4).
         case seek(value: Int64, timescale: Int32, beforeValue: Int64, afterValue: Int64)
 
@@ -36,6 +39,8 @@ final class FakePlayer: PlayerControlling {
             case .tearDown: "tearDown"
             case .play: "play"
             case .pause: "pause"
+            case .setMuted(let muted): "setMuted(\(muted))"
+            case let .playAtHostTime(v, s): "playAtHostTime(\(v)/\(s))"
             case let .seek(v, s, b, a): "seek(\(v)/\(s), before \(b), after \(a))"
             }
         }
@@ -69,6 +74,8 @@ final class FakePlayer: PlayerControlling {
         case .tearDown: "tearDown"
         case .play: "play"
         case .pause: "pause"
+        case .setMuted: "setMuted"
+        case .playAtHostTime: "playAtHostTime"
         case .seek: "seek"
         }
     }
@@ -79,8 +86,18 @@ final class FakePlayer: PlayerControlling {
         now = time
     }
     func tearDown() { record(.tearDown) }
-    func play() { record(.play) }
-    func pause() { record(.pause) }
+    /// When true, `play()`, `play(atHostTime:)` and `pause()` report the new status through the playback state
+    /// handler BEFORE returning, as `AVPlayerAdapter`'s KVO does on the main thread.
+    var echoesSynchronously = false
+    private func echo(_ isPlaying: Bool) { if echoesSynchronously { playbackStateHandler?(isPlaying) } }
+
+    func play() { record(.play); echo(true) }
+    func pause() { record(.pause); echo(false) }
+    func setMuted(_ muted: Bool) { record(.setMuted(muted)) }
+    func play(atHostTime hostTime: CMTime) {
+        record(.playAtHostTime(value: hostTime.value, timescale: hostTime.timescale))
+        echo(true)
+    }
     func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
         // A non-zero tolerance with a non-unit timescale still shows up as a non-zero value here.
         record(.seek(value: time.value, timescale: time.timescale, beforeValue: toleranceBefore.value, afterValue: toleranceAfter.value))
