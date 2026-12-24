@@ -16,8 +16,17 @@ enum CompareSlotState: Sendable, Equatable {
     case cancelled(canRetry: Bool)
     case interrupted(canRetry: Bool)
 
-    /// Stub (tests first). `isWaiting` is ignored outside `.processing`.
+    /// `isWaiting` is ignored outside `.processing`, `canRetry` outside `.cancelled` and `.interrupted`.
     static func make(phase: Phase, isWaiting: Bool, canRetry: Bool) -> CompareSlotState {
-        .empty
+        switch phase {
+        case .idle: .empty
+        case .importing: .preparing
+        case .processing(let progress): isWaiting ? .waiting : .analyzing(progress)
+        case .choosingPerson: .choosingPerson
+        case .results: .ready
+        case .failed(let failure): .failed(failure)
+        case .cancelled: .cancelled(canRetry: canRetry)
+        case .interrupted: .interrupted(canRetry: canRetry)
+        }
     }
 }
