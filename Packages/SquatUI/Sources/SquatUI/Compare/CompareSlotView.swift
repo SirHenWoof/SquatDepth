@@ -35,7 +35,7 @@ struct CompareSlotView: View {
         var pickerFailure: String?
     }
 
-    private static let largestText = DynamicTypeSize.accessibility2
+    static let largestText = DynamicTypeSize.accessibility2
 
     let name: String
     let state: CompareSlotState
@@ -197,6 +197,7 @@ struct CompareSlotView: View {
         .accessibilityElement(children: .contain)
         .onChange(of: accessibilityLabel) { _, label in
             // The two videos progress on their own, so a change is announced with the video's name.
+            // Never "Ready": this view is gone by then, so `CompareView` announces that.
             AccessibilityNotification.Announcement(label).post()
         }
         .onChange(of: shown.pickerFailure) { _, failure in
@@ -268,8 +269,9 @@ struct CompareSlotView: View {
         }
     }
 
+    /// A button title that wraps in a half-width column. Also used under the videos (`CompareView`).
     /// Nonisolated: the Photos picker builds its label in a `@Sendable` closure.
-    nonisolated private static func buttonLabel(_ title: String) -> some View {
+    nonisolated static func buttonLabel(_ title: String) -> some View {
         Text(title)
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: CompareLayout.minimumTarget)
