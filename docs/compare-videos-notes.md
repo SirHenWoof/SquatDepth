@@ -12,3 +12,15 @@ Things I would have asked you about, what I did instead, and how to change it.
 
 ## Waiting for you
 1. **Merging to main.** I won't do this without your go-ahead. The work stays on `feature/compare-videos`.
+2. **Trying it on your iPhone.** It has only been tested on the Mac. The list is in `docs/compare-device-checklist.md`.
+   Start with these: do the two videos stay in step, does dragging the slider while playing keep playing, and how hot
+   does the phone get with two long clips.
+
+## Small things left as they are
+Each would be a quick change if it bothers you.
+1. **Swapping the two videos** goes back to lining up rep 1 with rep 1, even if you had picked other reps.
+2. **A video waiting for you to choose the lifter** has no "Replace video" button. Choose someone (or "None of these")
+   first, or close the comparison.
+3. **"Couldn't tell" reps** still list knee angle and duration when they were measured, but no depth comparison.
+4. **Music from another app** may stop when the comparison plays, even though both videos are muted. Needs checking on
+   the phone.
