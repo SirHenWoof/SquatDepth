@@ -161,6 +161,18 @@ final class PlaybackModel {
     var canSeek: Bool { isReady }
 
     @ObservationIgnored let player: any PlayerControlling
+
+    // MARK: Compare hooks (C14). Callbacks are kept across `tearDown()`.
+
+    /// Periodic ticks only, after `currentTime` is updated.
+    @ObservationIgnored var onTimeUpdate: (@MainActor () -> Void)?
+    /// The item played to its end.
+    var onPlayedToEnd: (@MainActor () -> Void)?
+    /// The player started or stopped without this model asking.
+    var onSystemPlaybackChange: (@MainActor (Bool) -> Void)?
+    /// Every change of `state`.
+    var onStateChange: (@MainActor () -> Void)?
+
     @ObservationIgnored private let buildTimeline: @Sendable (AnalysisSession) -> OverlayBuildResult
 
     /// Identifies the build whose result may still be applied. Bumped by every load, `replaceSession`, teardown and
@@ -517,6 +529,10 @@ final class PlaybackModel {
         player.play()
         isPlaying = true
     }
+
+    func setMuted(_ muted: Bool) {}  // stub (E3)
+
+    func play(atHostTime hostTime: CMTime) {}  // stub (E3)
 
     func pause() {
         guard isReady else { return }

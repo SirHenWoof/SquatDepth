@@ -51,6 +51,11 @@ protocol PlayerControlling: AnyObject {
     /// registration survives `tearDown()` / `load(url:)`; a failure of an item that has since been replaced or
     /// released is not reported. Optional: the default never calls it.
     func setItemFailureHandler(_ handler: @escaping @MainActor () -> Void)
+    /// Mutes or unmutes this player; kept across item replacement. Optional: the default ignores it.
+    func setMuted(_ muted: Bool)
+    /// Like `play()`, but the item's time starts advancing at `hostTime` (host clock). Optional: the default is
+    /// `play()`.
+    func play(atHostTime hostTime: CMTime)
 }
 
 extension PlayerControlling {
@@ -63,6 +68,8 @@ extension PlayerControlling {
     func itemDuration() async -> TimeInterval? { nil }
     func setPlaybackStateHandler(_ handler: @escaping @MainActor (_ isPlaying: Bool) -> Void) {}
     func setItemFailureHandler(_ handler: @escaping @MainActor () -> Void) {}
+    func setMuted(_ muted: Bool) {}
+    func play(atHostTime hostTime: CMTime) {}  // stub (E3)
 }
 
 /// Placeholder player for the public `AnalysisViewModel` initializer on platforms without on-device playback
