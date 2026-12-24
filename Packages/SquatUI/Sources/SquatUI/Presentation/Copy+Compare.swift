@@ -23,6 +23,18 @@ extension Copy {
     public static let compareReady = "Ready"
     public static let compareEmpty = "No video chosen"
 
+    /// Status of a side that needs a person chosen.
+    public static let compareNeedsPerson = "Choose who to analyze."
+
+    // Alignment control and table (E5)
+    /// The alignment choice that lines up one rep of each video.
+    public static let compareAlignReps = "Chosen reps"
+    public static let compareRepPickerA = "Video A rep"
+    public static let compareRepPickerB = "Video B rep"
+    public static let compareRowHint = "Moves both videos to these reps."
+    public static let compareKneeAngle = "Knee angle"
+    public static let compareDuration = "Duration"
+
     // Playback
     /// The shared clock is before this side's first frame.
     public static let compareHoldingFirst = "Holding first frame"
