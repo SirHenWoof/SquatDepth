@@ -385,6 +385,35 @@ struct CompareAdapterTests {
         adapter.tearDown()
     }
 
+    /// (Engineer addition) `AVPlayer.play()` alone does not bring a scheduled start forward: the rate is already 1.
+    @Test func aPlainPlayReplacesAStartScheduledForLater() async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = try await loaded(url)
+        adapter.play(atHostTime: soon(30))
+        adapter.play()
+        #expect(await eventually { adapter.currentTime().seconds > 0.2 }, "starts now, not at the old host time")
+        adapter.tearDown()
+    }
+
+    /// (Engineer addition) The compare transport seeks both sides and starts them at once: a seek still in flight
+    /// keeps its target, whether or not the item is ready yet.
+    @Test(arguments: [true, false])
+    func aSynchronizedPlayRightAfterASeekStartsAtTheSeekTarget(waitsForReady: Bool) async throws {
+        let url = try await clip()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let adapter = AVPlayerAdapter()
+        adapter.load(url: url)
+        if waitsForReady { try #require(await eventually { adapter.player.currentItem?.status == .readyToPlay }) }
+        adapter.seek(to: seconds(0.5), toleranceBefore: .zero, toleranceAfter: .zero)
+        adapter.play(atHostTime: soon(2))
+        try #require(await eventually(.seconds(1)) { adapter.player.rate == 1 })
+        #expect(await eventually(.seconds(1)) { abs(adapter.currentTime().seconds - 0.5) < 0.02 },
+                "holds the seek target until the host time; got \(adapter.currentTime().seconds)")
+        #expect(await eventually { adapter.currentTime().seconds > 0.6 }, "then plays on from it")
+        adapter.tearDown()
+    }
+
     @Test func itemReplacementRestoresTheWaitingFlag() async throws {
         let url = try await clip()
         defer { try? FileManager.default.removeItem(at: url) }

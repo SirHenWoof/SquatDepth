@@ -102,6 +102,12 @@ import Observation
 ///   the saved-video flag (`canShowFullVideo == false`, `displayMarkers` empty).
 /// - `canSeek` is true only in `.ready` (with or without a timeline); `isRebuildingOverlay` only in `.rebuilding`,
 ///   which ends when the build lands (any result), on `tearDown()` and on an item failure.
+/// - Compare hooks (C14; nil and unused for a single video): `setMuted(_:)` forwards in every state;
+///   `play(atHostTime:)` is `play()` starting at a host time, with the same guard. `onTimeUpdate` fires for every
+///   periodic tick and nothing else; `onPlayedToEnd` when the item plays to its end; `onSystemPlaybackChange` when
+///   `isPlaying` followed a status report the model did not cause (never for the echo of its own calls; it may
+///   also fire false just before `onPlayedToEnd`, since the player pauses itself there); `onStateChange` for every
+///   change of `state`. Each is called after the model is up to date, and is kept across `tearDown()`.
 /// - `waitForPendingBuild()`: test seam; suspends until every build this model started has finished and its
 ///   result has been applied or discarded.
 @MainActor @Observable
@@ -118,7 +124,10 @@ final class PlaybackModel {
         case unavailable
     }
 
-    private(set) var state: State = .idle
+    /// Assigned last wherever it changes, so `onStateChange` always sees an up-to-date model.
+    private(set) var state: State = .idle {
+        didSet { if state != oldValue { onStateChange?() } }
+    }
     private(set) var isPlaying = false
     private(set) var isOverlayEnabled = false
     /// Last known playhead (see the contract above). Not for the overlay: use `overlayTime()`.
@@ -167,11 +176,13 @@ final class PlaybackModel {
     /// Periodic ticks only, after `currentTime` is updated.
     @ObservationIgnored var onTimeUpdate: (@MainActor () -> Void)?
     /// The item played to its end.
-    var onPlayedToEnd: (@MainActor () -> Void)?
+    @ObservationIgnored var onPlayedToEnd: (@MainActor () -> Void)?
     /// The player started or stopped without this model asking.
-    var onSystemPlaybackChange: (@MainActor (Bool) -> Void)?
+    @ObservationIgnored var onSystemPlaybackChange: (@MainActor (Bool) -> Void)?
     /// Every change of `state`.
-    var onStateChange: (@MainActor () -> Void)?
+    @ObservationIgnored var onStateChange: (@MainActor () -> Void)?
+    /// One of the model's own player calls is running: a status reported meanwhile is its echo.
+    @ObservationIgnored private var isCommandingPlayer = false
 
     @ObservationIgnored private let buildTimeline: @Sendable (AnalysisSession) -> OverlayBuildResult
 
@@ -202,9 +213,12 @@ final class PlaybackModel {
             guard let self else { return }
             self.isPlaying = false
             self.updateCurrentTime(self.player.currentTime())
+            self.onPlayedToEnd?()
         }
         player.setPeriodicTimeHandler(interval: Self.timeReadoutInterval) { [weak self] time in
-            self?.updateCurrentTime(time)
+            guard let self else { return }
+            self.updateCurrentTime(time)
+            self.onTimeUpdate?()
         }
         player.setPlaybackStateHandler { [weak self] isPlaying in
             self?.playerReported(isPlaying: isPlaying)
@@ -221,11 +235,19 @@ final class PlaybackModel {
             return
         case .loading, .rebuilding, .ready:
             supersedeBuilds()
-            player.pause()
-            state = .unavailable
+            command { player.pause() }
             isPlaying = false
             isOverlayEnabled = false
+            state = .unavailable
         }
+    }
+
+    /// Runs one of the model's own play / pause calls. The adapter reports the new status before the call returns,
+    /// i.e. before `isPlaying` is updated, so that report must not count as a system change.
+    private func command(_ call: () -> Void) {
+        isCommandingPlayer = true
+        call()
+        isCommandingPlayer = false
     }
 
     /// Mirrors the player's own status change (see the contract). Never calls the player.
@@ -238,6 +260,7 @@ final class PlaybackModel {
             isPlaying = false
             updateCurrentTime(player.currentTime())
         }
+        if !isCommandingPlayer { onSystemPlaybackChange?(playing) }
     }
 
     /// The player time the overlay should draw for, read once per display frame by the overlay's
@@ -388,7 +411,6 @@ final class PlaybackModel {
         } else {
             player.load(url: url, segments: map.segments.map(\.sourceRange), startingAt: .zero)
         }
-        state = .loading
         lastFrameTime = Self.lastFrameTime(for: session)
 
         let load = loadGeneration
@@ -397,6 +419,7 @@ final class PlaybackModel {
             self.assetDuration = duration
         }
         startBuild(for: session)
+        state = .loading
     }
 
     /// Runs `buildTimeline(session)` off the main actor for the current `generation`; its result is applied only
@@ -453,16 +476,17 @@ final class PlaybackModel {
             // The full scope already shows the plain file; only the trimmed item depends on the map.
             if scope == .trimmed, let url = videoURL { reloadItem(url: url, atSource: source) }
         }
-        if state != .loading { state = .rebuilding }
         lastFrameTime = Self.lastFrameTime(for: session)
         startBuild(for: session)
+        if state != .loading { state = .rebuilding }
     }
 
     func tearDown() {
         supersedeBuilds()
-        player.pause()
-        player.tearDown()
-        state = .idle
+        command {
+            player.pause()
+            player.tearDown()
+        }
         isPlaying = false
         isOverlayEnabled = false
         currentTime = 0
@@ -472,6 +496,7 @@ final class PlaybackModel {
         isSavedVideo = false
         scope = .trimmed
         videoURL = nil
+        state = .idle
     }
 
     func waitForPendingBuild() async {
@@ -514,11 +539,11 @@ final class PlaybackModel {
             // Never a state change: not plain video, just a build that stopped early.
             return
         case .ready(let t) where t.frames.contains(where: \.hasDetection):
-            state = .ready(t)
             isOverlayEnabled = true
+            state = .ready(t)
         case .ready, .mismatch:
-            state = .ready(nil)
             isOverlayEnabled = false
+            state = .ready(nil)
         }
     }
 
@@ -526,17 +551,22 @@ final class PlaybackModel {
 
     func play() {
         guard isReady else { return }
-        player.play()
+        command { player.play() }
         isPlaying = true
     }
 
-    func setMuted(_ muted: Bool) {}  // stub (E3)
+    /// `play()` with the item's time starting to advance at `hostTime` (two videos on one clock).
+    func play(atHostTime hostTime: CMTime) {
+        guard isReady else { return }
+        command { player.play(atHostTime: hostTime) }
+        isPlaying = true
+    }
 
-    func play(atHostTime hostTime: CMTime) {}  // stub (E3)
+    func setMuted(_ muted: Bool) { player.setMuted(muted) }
 
     func pause() {
         guard isReady else { return }
-        player.pause()
+        command { player.pause() }
         isPlaying = false
         updateCurrentTime(player.currentTime())
     }
