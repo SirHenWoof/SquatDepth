@@ -114,6 +114,9 @@ final class NoOpPlayer: PlayerControlling {
 ///   from that call until the next `pause()`, `play()`, load or `tearDown()` (single-video playback always has the
 ///   default, true), and a start asked for before the player and its item are ready waits for them. A host time
 ///   already in the past starts at once, moved on by the delay, so two players given the same host time agree.
+/// - A pause followed at once by a synchronized start: `AVPlayer` reports that pause again just after the start
+///   ("paused", then "playing"). So during synchronized play a "paused" the adapter did not ask for is reported only
+///   if the player is still paused after `pauseConfirmationDelay`.
 @MainActor
 final class AVPlayerAdapter: PlayerControlling {
     /// The underlying player, for the view layer's `AVPlayerLayer` only. Control it through this adapter.
@@ -160,6 +163,11 @@ final class AVPlayerAdapter: PlayerControlling {
     private var waitingHostTime: CMTime?
     /// KVO of the player's and the item's `status` while `waitingHostTime` is set.
     private var readinessObservations: [NSKeyValueObservation] = []
+    /// From a synchronized start until the next `pause()`, `play()`, load or `tearDown()`.
+    private var isInSynchronizedPlay = false
+    /// The unasked-for "paused" of synchronized play waiting to be confirmed.
+    private var pauseConfirmation: Task<Void, Never>?
+    private static let pauseConfirmationDelay: Duration = .milliseconds(100)
 
     init() {
         player = AVPlayer()
@@ -194,8 +202,7 @@ final class AVPlayerAdapter: PlayerControlling {
         }
         loadGeneration += 1
         let generation = loadGeneration
-        player.pause()
-        endSynchronizedPlay()
+        stopPlayer()
         endObservation = nil
         reachedEnd = false
         releaseItemStatusObservation()
@@ -229,8 +236,7 @@ final class AVPlayerAdapter: PlayerControlling {
         buildTask?.cancel()
         buildTask = nil
         pending = nil
-        player.pause()
-        endSynchronizedPlay()
+        stopPlayer()
         endObservation = nil
         reachedEnd = false
         releaseItemStatusObservation()
@@ -255,8 +261,7 @@ final class AVPlayerAdapter: PlayerControlling {
         buildTask?.cancel()
         buildTask = nil
         pending = nil
-        player.pause()
-        endSynchronizedPlay()
+        stopPlayer()
         endObservation = nil
         reachedEnd = false
         timeObserver = nil  // removes the periodic observer; the handler is kept for the next load
@@ -272,8 +277,7 @@ final class AVPlayerAdapter: PlayerControlling {
         guard player.currentItem != nil else { return }
         // After play(atHostTime:): a start scheduled for later already has rate 1, so play() alone would not
         // bring it forward.
-        if !player.automaticallyWaitsToMinimizeStalling { player.pause() }
-        endSynchronizedPlay()
+        if !player.automaticallyWaitsToMinimizeStalling { stopPlayer() }
         rewindIfEnded()
         player.play()
     }
@@ -287,8 +291,7 @@ final class AVPlayerAdapter: PlayerControlling {
 
     func pause() {
         if pending != nil { pending?.play = false }
-        player.pause()
-        endSynchronizedPlay()
+        stopPlayer()
     }
 
     func setMuted(_ muted: Bool) { player.isMuted = muted }
@@ -322,6 +325,7 @@ final class AVPlayerAdapter: PlayerControlling {
               player.currentItem?.status == .readyToPlay else { return }
         waitingHostTime = nil
         readinessObservations = []
+        isInSynchronizedPlay = true
         player.setRate(1, time: .invalid, atHostTime: hostTime)
     }
 
@@ -329,7 +333,20 @@ final class AVPlayerAdapter: PlayerControlling {
     private func endSynchronizedPlay() {
         waitingHostTime = nil
         readinessObservations = []
+        isInSynchronizedPlay = false
         player.automaticallyWaitsToMinimizeStalling = true
+    }
+
+    /// Pauses because the caller asked for it: reported at once, whatever was playing.
+    private func stopPlayer() {
+        isInSynchronizedPlay = false
+        if let unreported = pauseConfirmation {
+            unreported.cancel()
+            pauseConfirmation = nil
+            if !Self.isPlaying(player.timeControlStatus) { lastReportedPlaying = false }
+        }
+        player.pause()
+        endSynchronizedPlay()
     }
 
     func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
@@ -410,8 +427,25 @@ final class AVPlayerAdapter: PlayerControlling {
     private func reportStatus(_ playing: Bool, generation: Int) {
         guard generation == statusGeneration, statusObservation != nil, playing != lastReportedPlaying else { return }
         if playing && currentItemFailed { return }  // a failed item never plays, whatever the player says
+        if !playing && isInSynchronizedPlay {
+            confirmPause(generation: generation)
+            return
+        }
         lastReportedPlaying = playing
         stateHandler?(playing)
+    }
+
+    /// Reports "paused" only if the player still is after a moment (see the type's documentation).
+    private func confirmPause(generation: Int) {
+        guard pauseConfirmation == nil else { return }
+        pauseConfirmation = Task { [weak self] in
+            try? await Task.sleep(for: Self.pauseConfirmationDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.pauseConfirmation = nil
+            guard !Self.isPlaying(self.player.timeControlStatus) else { return }
+            self.isInSynchronizedPlay = false
+            self.reportStatus(false, generation: generation)
+        }
     }
 
     /// Invalidates the current item's `status` KVO and drops any failure report still in flight for it.

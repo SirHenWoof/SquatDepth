@@ -625,6 +625,19 @@ struct CompareSyncTests {
         #expect(abs(offset - 0.5) < 0.15, "offset after a seek: \(offset)")
     }
 
+    /// An interruption pauses one player behind the app's back: neither side plays on alone.
+    @Test func aPlayerPausedByTheSystemStopsBoth() async throws {
+        let rig = try await PlayerRig()
+        defer { rig.clean() }
+        rig.playback.play()
+        try await rig.until("both moving") { rig.timeA > 0.3 }
+        rig.playerB.player.pause()
+        try await rig.until("both stopped") { !rig.playback.isPlaying && rig.playerA.player.rate == 0 }
+        try await rig.until("lined up again") { abs(rig.timeB - rig.timeA - 0.5) < 2 * frame }
+        rig.playback.play()
+        try await rig.until("moving again") { rig.playerA.player.rate == 1 && rig.playerB.player.rate == 1 }
+    }
+
     @Test func theShorterSideHoldsItsLastFrameWhileTheOtherPlaysOn() async throws {
         let rig = try await PlayerRig()
         defer { rig.clean() }
