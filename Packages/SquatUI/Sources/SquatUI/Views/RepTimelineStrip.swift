@@ -83,14 +83,14 @@ struct RepTimelineStrip: View {
     }
 
     /// `fraction * width`, nudged so the whole hit target stays inside the strip.
-    private static func markerX(fraction: Double, width: CGFloat) -> CGFloat {
+    static func markerX(fraction: Double, width: CGFloat) -> CGFloat {
         let half = markerSize / 2
         guard width > markerSize else { return width / 2 }
         return min(max(CGFloat(fraction) * width, half), width - half)
     }
 
     /// Reinforcing colour only; the symbol shape already differs per kind (same mapping as `RepRowView`).
-    private static func tint(forSymbol symbol: String) -> Color {
+    static func tint(forSymbol symbol: String) -> Color {
         switch symbol {
         case Copy.symbolPass: .green
         case Copy.symbolFail: .red
