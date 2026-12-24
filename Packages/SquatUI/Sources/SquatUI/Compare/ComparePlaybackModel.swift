@@ -14,6 +14,7 @@ import Observation
 ///   delayed by the side's `startTime` still ahead. A side that has ended is never played (the player would restart
 ///   it from zero).
 /// - A seek, alignment or nudge while playing stops both, moves them and starts them again together.
+/// - Ending a scrub resumes what was playing, except at the end: it stays there.
 /// - A new alignment or nudge keeps A on its frame and moves B.
 /// - A side paused by the system pauses both, except when that side is at its end (within 0.1 s).
 /// - `canControl` is false (and both pause) while a side is loading or rebuilding; with one side unavailable the
@@ -153,7 +154,8 @@ final class ComparePlaybackModel {
         let resume = resumeAfterScrub
         isScrubbing = false
         resumeAfterScrub = false
-        if resume { play() }
+        // Released at the end: stay there. Only the Play button starts over.
+        if resume, !playableSides.isEmpty { play() }
     }
 
     func step(_ d: OverlayTimeline.Direction) {

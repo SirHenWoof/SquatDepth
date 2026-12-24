@@ -213,6 +213,27 @@ struct ComparePlaybackModelTests {
         #expect(!rig.compare.isPlaying, "paused before the drag stays paused")
     }
 
+    /// As in the single-video player: only the Play button starts over from the end.
+    @Test func releasingTheScrubberAtTheEndStaysThere() async throws {
+        let rig = try await Rig()
+        defer { rig.clean() }
+        rig.compare.play()
+        let starts = (a: rig.playerA.hostStarts.count, b: rig.playerB.hostStarts.count)
+        rig.compare.beginScrubbing()
+        rig.compare.seek(to: 10)
+        rig.clock.now = 200
+        rig.compare.endScrubbing()
+        #expect(!rig.compare.isPlaying && !rig.a.isPlaying && !rig.b.isPlaying)
+        #expect(rig.compare.time == 10)
+        #expect(close(rig.playerA.lastSeek, 10) && close(rig.playerB.lastSeek, 6))
+        #expect(rig.playerA.hostStarts.count == starts.a && rig.playerB.hostStarts.count == starts.b)
+        #expect(rig.playerA.plainPlays == 0 && rig.playerB.plainPlays == 0)
+
+        rig.compare.play()
+        #expect(rig.compare.isPlaying && rig.compare.time == 0, "the Play button starts over")
+        #expect(close(rig.playerA.hostStarts.last, 200.1) && close(rig.playerB.hostStarts.last, 202.1))
+    }
+
     @Test func aSeekWhilePlayingIsNotUndoneByTheNextTick() async throws {
         let rig = try await Rig()
         defer { rig.clean() }
