@@ -53,6 +53,14 @@ struct CopyLintTests {
         if let items = try? fm.contentsOfDirectory(at: overlay, includingPropertiesForKeys: nil) {
             files += items.filter { $0.pathExtension == "swift" }
         }
+        // Compare two videos: everything under Compare/ (strings come from Copy). The folder may not exist.
+        let compare = sources.appendingPathComponent("Compare")
+        if let items = fm.enumerator(at: compare, includingPropertiesForKeys: nil) {
+            for case let item as URL in items where item.pathExtension == "swift"
+                && !files.contains(where: { $0.standardizedFileURL.path == item.standardizedFileURL.path }) {
+                files.append(item)
+            }
+        }
         return files
     }
 
