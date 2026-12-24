@@ -42,6 +42,10 @@ final class CompareModel {
     /// Either side is importing or processing.
     var isBusy: Bool { slotA.viewModel.phase.isBusy || slotB.viewModel.phase.isBusy }
 
+    /// STUB (E6 tests). A Photos export of this side is in flight; counts as busy and follows the slot on a swap.
+    var isLoadingPhoto: Bool { false }
+    func setLoadingPhoto(_ side: CompareSide, _ loading: Bool) {}
+
     func pick(_ side: CompareSide, url: URL, isStaged: Bool) {
         let slot = slot(side)
         slot.flushStagedFile()  // the tracker remembers one file only

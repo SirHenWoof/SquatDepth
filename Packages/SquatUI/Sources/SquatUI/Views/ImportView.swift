@@ -16,6 +16,14 @@ struct ImportView: View {
     var history: HistoryListModel? = nil
     /// T3.6: "Keep videos in history", shown in the history list.
     var historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
+    /// E6: the compare cover. "Compare two videos" shows only when `compare?.isAvailable == true`.
+    var compare: ComparePresenter? = nil
+
+    // STUBS (E6 tests). Contract: Tests/SquatUITests/CompareScreenTests.swift.
+    var showsCompareButton: Bool { false }
+    var compareLabel: String { "" }
+    var compareHint: String { "" }
+    func openCompare() {}
 
     var showsHistoryButton: Bool { history != nil }
     var historyLabel: String { Copy.historyTitle }
@@ -44,7 +52,8 @@ struct ImportView: View {
         onLoadingChange: @escaping (Bool) -> Void = { _ in },
         recorder: RecorderPresenter? = nil,
         history: HistoryListModel? = nil,
-        historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
+        historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings(),
+        compare: ComparePresenter? = nil
     ) {
         self.store = store
         self.onPick = onPick
@@ -52,6 +61,7 @@ struct ImportView: View {
         self.recorder = recorder
         self.history = history
         self.historySettings = historySettings
+        self.compare = compare
         _photoLoad = State(initialValue: PhotoLoadModel(
             store: store, onLoaded: { onPick($0, true) }, onLoadingChange: onLoadingChange))
     }

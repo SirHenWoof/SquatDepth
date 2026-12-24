@@ -59,6 +59,8 @@ public struct RootView: View {
     private let historySettings: UserDefaultsHistorySettings
     /// T4.2: the "Share diagnostics" confirmation is showing.
     @State private var isConfirmingDiagnostics = false
+    /// E6 STUB: the compare cover; `makeCompare` is not wired yet.
+    @State private var compareState = ComparePresenter(factory: nil)
     /// Loads the person picker's still frames (P9).
     let frameImages: any FrameImageProviding
 
@@ -92,7 +94,8 @@ public struct RootView: View {
         viewModel: AnalysisViewModel, store: any VideoStore, isBusy: Binding<Bool> = .constant(false),
         frameImages: any FrameImageProviding = LiveFrameImageProvider(),
         makeRecorder: RecorderPresenter.Factory? = nil,
-        history: HistoryListModel? = nil, historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
+        history: HistoryListModel? = nil, historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings(),
+        makeCompare: ComparePresenter.Factory? = nil
     ) {
         _historyList = State(initialValue: history)
         self.historySettings = historySettings
@@ -126,12 +129,19 @@ public struct RootView: View {
     /// The recorder cover; its `onRecorded` runs the staged `handlePick(url, isStaged: true)` path.
     var recorder: RecorderPresenter { recorderState }
 
+    // MARK: E6 seams (CompareScreenTests); stubs.
+
+    var compare: ComparePresenter { compareState }
+    /// The `.onChange(of: scenePhase)` body.
+    func scenePhaseChanged(_ scenePhase: ScenePhase) {}
+
     /// Where `VolumeStorageChecker` measures free space: an EXISTING directory on the workspace's volume (tmp), never
     /// the imports folder, which may not exist yet.
     static var recordingStorageDirectory: URL { FileManager.default.temporaryDirectory }
 
-    /// busy = importing/processing OR a Photos export in flight OR the open recorder is busy.
-    static func busy(phase: Phase, isLoadingPhoto: Bool, recorderBusy: Bool) -> Bool {
+    /// busy = importing/processing OR a Photos export in flight OR the open recorder is busy OR the open
+    /// comparison is busy (E6 stub: `compareBusy` is ignored).
+    static func busy(phase: Phase, isLoadingPhoto: Bool, recorderBusy: Bool, compareBusy: Bool = false) -> Bool {
         phase.isBusy || isLoadingPhoto || recorderBusy
     }
 
