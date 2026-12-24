@@ -13,6 +13,8 @@ import SwiftUI
 ///   sides and leaves no file behind; pending history writes still finish.
 /// - `swapSides` swaps whole slots (waiting follows its view model) and builds a new `playback` from the new A / B,
 ///   leaving the old one deactivated. The new one is active if the old one was.
+/// - The person picker (`pickerSide`) opens only through `openPicker`. Every way out of choosing (`phaseDidChange`,
+///   `replace`, `close`) forgets it, so a later video that needs a choice does not open it by itself.
 /// - After `close` nothing starts any more: a file that is still delivered is not imported, and is deleted if staged.
 @MainActor @Observable
 final class CompareModel {
@@ -59,6 +61,22 @@ final class CompareModel {
         slot(side).activity.isLoadingPhoto = loading && !isClosed
     }
 
+    /// The side whose person picker is on screen; nil once that side has nothing to choose any more.
+    var pickerSide: CompareSide? {
+        CompareSide.allCases.first { slot($0).activity.isPickerOpen && slot($0).isChoosing }
+    }
+
+    /// Opens the picker of a side that is choosing (no-op otherwise), and only that one.
+    func openPicker(_ side: CompareSide) {
+        guard slot(side).isChoosing else { return }
+        closePicker()
+        slot(side).activity.isPickerOpen = true
+    }
+
+    func closePicker() {
+        for slot in [slotA, slotB] { slot.activity.isPickerOpen = false }
+    }
+
     func pick(_ side: CompareSide, url: URL, isStaged: Bool) {
         guard !isClosed else {
             if isStaged { store.discard(url) }
@@ -72,6 +90,7 @@ final class CompareModel {
     func phaseDidChange(_ side: CompareSide) {
         let slot = slot(side)
         slot.staged.phaseDidChange(slot.viewModel.phase)
+        if !slot.isChoosing { slot.activity.isPickerOpen = false }
         // Opening the person picker pauses only that side.
         if !canCompare { playback.pause() }
     }
@@ -127,6 +146,10 @@ private struct Slot {
         if case .results = viewModel.phase { true } else { false }
     }
 
+    var isChoosing: Bool {
+        if case .choosingPerson = viewModel.phase { true } else { false }
+    }
+
     /// Forgets and deletes the staged file, whatever the phase.
     func flushStagedFile() { staged.phaseDidChange(.idle) }
 
@@ -135,6 +158,7 @@ private struct Slot {
         viewModel.cancel()
         viewModel.reset()
         flushStagedFile()
+        activity.isPickerOpen = false
     }
 }
 
@@ -146,4 +170,6 @@ private final class SlotActivity {
     var queuedRuns = 0
     var isWaiting: Bool { queuedRuns > 0 }
     var isLoadingPhoto = false
+    /// The user opened this side's person picker.
+    var isPickerOpen = false
 }

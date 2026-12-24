@@ -15,7 +15,9 @@ import SwiftUI
 /// - `requestClose()`: calls `onClose` at once unless `closeNeedsConfirmation` (`model.isBusy`), else asks.
 /// - The person picker opens as a sheet, only when asked for: the two videos finish on their own, and a sheet that
 ///   opened by itself could interrupt picking the other one. Closing it without a choice (`pickerClosed`) goes back
-///   to the results it was opened from; a side that has no results yet stays at "choose person".
+///   to the results it was opened from; a side that has no results yet stays at "choose person". Which picker is
+///   open lives in the model (`pickerSide`): SwiftUI need not write to the binding of a sheet that goes away because
+///   its side has left the picker.
 /// - What follows the playhead (holding text, transport) is wrapped in `Tracked`, so the ~10 Hz time updates do not
 ///   rebuild the table.
 struct CompareView: View {
@@ -24,8 +26,6 @@ struct CompareView: View {
     let frameImages: any FrameImageProviding
     var onClose: () -> Void
 
-    /// The slot whose person picker is open.
-    @State private var pickerSlot: ObjectIdentifier?
     @State private var confirmsClose = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -164,9 +164,8 @@ struct CompareView: View {
 
     /// A ready side: `viewModel.changePerson()`. A side already choosing: only shows its picker.
     func changePerson(_ side: CompareSide) {
-        let viewModel = model.viewModel(side)
-        viewModel.changePerson()
-        if case .choosingPerson = viewModel.phase { pickerSlot = ObjectIdentifier(viewModel) }
+        model.viewModel(side).changePerson()
+        model.openPicker(side)
     }
 
     /// The picker was closed without a choice. A choice still being worked out goes on.
@@ -227,7 +226,7 @@ struct CompareView: View {
             Text(Copy.compareCloseConfirmMessage)
         }
         .sheet(isPresented: isPickerPresented) {
-            if let side = pickerSide, let picker = picker(side) { pickerSheet(picker, side) }
+            if let side = model.pickerSide, let picker = picker(side) { pickerSheet(picker, side) }
         }
     }
 
@@ -311,22 +310,14 @@ struct CompareView: View {
 
     // MARK: Person picker
 
-    /// The side whose picker is open; nil once that side has left the picker.
-    private var pickerSide: CompareSide? {
-        CompareSide.allCases.first { side in
-            let viewModel = model.viewModel(side)
-            guard case .choosingPerson = viewModel.phase else { return false }
-            return ObjectIdentifier(viewModel) == pickerSlot
-        }
-    }
-
-    private var isPickerPresented: Binding<Bool> {
-        Binding(get: { pickerSide != nil }, set: { if !$0 { closePicker() } })
+    /// What the sheet is bound to.
+    var isPickerPresented: Binding<Bool> {
+        Binding(get: { model.pickerSide != nil }, set: { if !$0 { closePicker() } })
     }
 
     private func closePicker() {
-        if let side = pickerSide { pickerClosed(side) }
-        pickerSlot = nil
+        if let side = model.pickerSide { pickerClosed(side) }
+        model.closePicker()
     }
 
     private func pickerSheet(_ picker: PersonPickerView, _ side: CompareSide) -> some View {

@@ -37,9 +37,13 @@ the app.
 - The Photos and Files pickers open from either side inside the cover.
 - Choose person and Change person: the sheet names the video. Closing it (Cancel or swipe) returns to the results, or to
   "Choose who to analyze." when there are none yet. The sheet may look empty for a moment while it slides away.
+- Change person, choose someone (or "None of these"), Replace that side, then pick a clip with several people: the side
+  only says "Choose who to analyze."; the picker does not open by itself, also while the other side's Photos or Files
+  sheet is open.
 - A row tap scrolls back up to the videos. Close asks only while something is loading or analyzing.
 - Closing the cover shows the start screen without a flash. The recorder and the single-video flow work as before.
-- iPad, and the narrowest iPhone.
+- iPad, and the narrowest iPhone (also with Display Zoom on): nothing runs off the right edge, and "Show overlay" goes on
+  its own line when it does not fit beside the play and step buttons; the same at the largest standard text sizes.
 
 ## Backgrounding
 - Lock the phone or go home during the first analysis, while the second waits, and during playback: the analysis goes on

@@ -441,6 +441,72 @@ struct CompareViewScreenTests {
         #expect(session.choice == .track(person))
     }
 
+    /// How the picker of side A goes away without the sheet being dismissed by hand. SwiftUI need not write to the
+    /// sheet's binding then, so nothing here does either.
+    enum PickerExit: String, CaseIterable, Sendable { case choice, noneOfThese, replace }
+
+    /// The picker is on screen only while the user asked for it: a new video that needs a choice only says so.
+    @Test(arguments: PickerExit.allCases)
+    func aNewAmbiguousVideoNeverOpensThePickerByItself(exit: PickerExit) async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.finishBoth(a: ScreenRig.ambiguousChosen, b: nil)
+        rig.appear()
+        #expect(!rig.view.isPickerPresented.wrappedValue)
+        rig.view.changePerson(.a)
+        rig.view.phaseDidChange(.a)
+        try #require(rig.view.isPickerPresented.wrappedValue)
+        #expect(rig.model.pickerSide == .a)
+
+        let picker = try #require(rig.view.picker(.a))
+        switch exit {
+        case .choice:
+            picker.onChoose(try #require(picker.selection.pickableTracks().last))
+            #expect(rig.view.isPickerPresented.wrappedValue, "stays while the choice is worked out")
+            try await rig.waitFor(.a, .ready)
+        case .noneOfThese:
+            picker.onNoneOfThese()
+        case .replace:
+            break
+        }
+        if exit == .replace {
+            rig.view.replace(.a)
+        } else {
+            // The phase change alone must close it: empty the side without the screen's own `replace`.
+            rig.view.phaseDidChange(.a)
+            #expect(!rig.view.isPickerPresented.wrappedValue)
+            rig.vm(.a).reset()
+        }
+
+        rig.model.pick(.a, url: try rig.userFile("next.mov"), isStaged: false)
+        try await rig.waitForCalls(3)
+        rig.complete(call: 2, ScreenRig.ambiguous)
+        try await rig.waitFor(.a, .choosingPerson)
+        #expect(!rig.view.isPickerPresented.wrappedValue, "opened by itself after \(exit)")
+        rig.view.phaseDidChange(.a)
+        #expect(!rig.view.isPickerPresented.wrappedValue, "opened by itself after \(exit)")
+
+        rig.view.slotView(.a)?.onChoosePerson()
+        #expect(rig.view.isPickerPresented.wrappedValue, "asked for")
+        rig.view.isPickerPresented.wrappedValue = false
+        #expect(!rig.view.isPickerPresented.wrappedValue)
+        #expect(rig.model.slotState(.a) == .choosingPerson, "no results to go back to")
+    }
+
+    @Test func theOpenPickerFollowsItsSlotAndClosesWithTheScreen() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.finishBoth(a: ScreenRig.ambiguousChosen, b: nil)
+        rig.view.changePerson(.b)
+        #expect(!rig.view.isPickerPresented.wrappedValue, "one person: nothing to choose")
+        rig.view.changePerson(.a)
+        rig.view.swap()
+        for side in CompareSide.allCases { rig.view.phaseDidChange(side) }
+        #expect(rig.model.pickerSide == .b)
+        rig.model.close()
+        #expect(!rig.view.isPickerPresented.wrappedValue)
+    }
+
     // MARK: Replace, swap, close, scene
 
     @Test func replaceEmptiesOneSideOnly() async throws {
