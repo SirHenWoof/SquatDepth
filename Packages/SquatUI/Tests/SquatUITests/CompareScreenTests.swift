@@ -507,6 +507,95 @@ struct CompareViewScreenTests {
         #expect(!rig.view.isPickerPresented.wrappedValue)
     }
 
+    // MARK: Ready announcement
+
+    /// What VoiceOver hears between two moments of the screen (`.onChange(of: readySlots)` posts it).
+    private func announced(
+        _ rig: ScreenRig, since old: [CompareSide: ObjectIdentifier]
+    ) -> String? {
+        CompareView.readyAnnouncement(from: old, to: rig.view.readySlots)
+    }
+
+    private func readyText(_ name: String) -> String {
+        CompareAccessibilityFormatter.slot(videoName: name, status: Copy.compareReady)
+    }
+
+    /// The slot goes away in the update that makes its side ready, so it cannot say so itself.
+    @Test func eachSideIsAnnouncedOnceWhenItTurnsReady() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        let empty = rig.view.readySlots
+        #expect(empty.isEmpty)
+        #expect(announced(rig, since: empty) == nil, "nothing is ready yet")
+        try await rig.startBoth()
+        rig.analyzer.send(0.5, call: 0)
+        try await rig.waitFor(.a, .analyzing(0.5))
+        #expect(announced(rig, since: empty) == nil, "progress is not ready")
+
+        rig.complete(call: 0)
+        try await rig.waitFor(.a, .ready)
+        #expect(rig.view.slotView(.a) == nil)
+        #expect(announced(rig, since: empty) == readyText(Copy.compareVideoA))
+        let onlyA = rig.view.readySlots
+        #expect(announced(rig, since: onlyA) == nil, "no change, or the first look at a ready screen")
+
+        try await rig.waitForCalls(2)
+        rig.complete(call: 1)
+        try await rig.waitFor(.b, .ready)
+        #expect(announced(rig, since: onlyA) == readyText(Copy.compareVideoB), "A was announced before")
+        #expect(announced(rig, since: rig.view.readySlots) == nil)
+    }
+
+    @Test func aSwapAnnouncesNothingAsReady() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.startBoth()
+        rig.complete(call: 0)
+        try await rig.waitFor(.a, .ready)
+        let onlyA = rig.view.readySlots
+        rig.view.swap()
+        let onlyB = rig.view.readySlots
+        #expect(onlyA != onlyB, "the ready slot changed sides")
+        #expect(announced(rig, since: onlyA) == nil)
+
+        // The slot that was B finishes on side A, and is named by where it is now.
+        try await rig.waitForCalls(2)
+        rig.complete(call: 1)
+        try await rig.waitFor(.a, .ready)
+        #expect(announced(rig, since: onlyB) == readyText(Copy.compareVideoA))
+        #expect(announced(rig, since: onlyA) == readyText(Copy.compareVideoA), "ready and swapped in one update")
+
+        let both = rig.view.readySlots
+        rig.view.swap()
+        #expect(announced(rig, since: both) == nil)
+    }
+
+    @Test func aReplacedSideIsAnnouncedAgainOnlyWhenItsNextVideoIsReady() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        try await rig.finishBoth()
+        let both = rig.view.readySlots
+        rig.view.replace(.b)
+        let onlyA = rig.view.readySlots
+        #expect(announced(rig, since: both) == nil, "a side that stops being ready says so in its slot")
+        rig.model.pick(.b, url: try rig.userFile("c.mov"), isStaged: false)
+        try await rig.waitForCalls(3)
+        #expect(announced(rig, since: onlyA) == nil)
+        rig.complete(call: 2)
+        try await rig.waitFor(.b, .ready)
+        #expect(announced(rig, since: onlyA) == readyText(Copy.compareVideoB))
+    }
+
+    @Test func twoSidesReadyInOneUpdateShareOneAnnouncement() async throws {
+        let rig = try ScreenRig()
+        defer { rig.clean() }
+        let empty = rig.view.readySlots
+        try await rig.finishBoth()
+        // Two posts in a row would cut the first one off.
+        #expect(announced(rig, since: empty)
+            == [readyText(Copy.compareVideoA), readyText(Copy.compareVideoB)].joined(separator: ". "))
+    }
+
     // MARK: Replace, swap, close, scene
 
     @Test func replaceEmptiesOneSideOnly() async throws {

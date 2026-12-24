@@ -58,6 +58,8 @@ the app.
 ## Accessibility
 - VoiceOver: every slot, video, marker, button and row says Video A or Video B. Status changes and failures are announced
   with the name, and progress does not talk over everything else. Order: Video A, Video B, transport, alignment, table.
+- VoiceOver: a side that finishes says "Video A: Ready" once, also while the other one is still analyzing, and again
+  after Change person. A swap never says "Ready".
 - Voice Control: "Tap Replace video" offers both sides by number.
 - Largest text on a narrow phone: nothing cut off, the table goes one side under the other. The Mac tests render this
   screen but macOS does not enlarge the text, so only a phone shows it.

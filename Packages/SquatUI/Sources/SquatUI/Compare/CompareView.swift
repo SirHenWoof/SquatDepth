@@ -10,6 +10,8 @@ import SwiftUI
 /// - Transport, alignment control and table exist only while `model.canCompare`.
 /// - `phaseDidChange(side)` (the `.onChange` of each side's phase, and when the screen appears):
 ///   `model.phaseDidChange(side)`, then `model.playback.activate()` once `model.canCompare`.
+/// - A slot announces its own status changes, except the last one: it is gone in the update that makes its side
+///   ready. So the screen announces that one (`readyAnnouncement`), once per slot that turns ready.
 /// - `scenePhaseChanged(_:)`: pauses playback when the app leaves `.active`. It does not forward to the view models
 ///   (RootView does that through the presenter).
 /// - `requestClose()`: calls `onClose` at once unless `closeNeedsConfirmation` (`model.isBusy`), else asks.
@@ -78,7 +80,9 @@ struct CompareView: View {
         PersonPickerView(choosingIn: model.viewModel(side), frameImages: frameImages)
     }
 
-    private func name(_ side: CompareSide) -> String {
+    private func name(_ side: CompareSide) -> String { Self.name(side) }
+
+    private static func name(_ side: CompareSide) -> String {
         switch side {
         case .a: Copy.compareVideoA
         case .b: Copy.compareVideoB
@@ -190,6 +194,27 @@ struct CompareView: View {
         if model.canCompare { model.playback.activate() }
     }
 
+    /// The slots that are ready, by the side they are on.
+    var readySlots: [CompareSide: ObjectIdentifier] {
+        var slots: [CompareSide: ObjectIdentifier] = [:]
+        for side in CompareSide.allCases where model.slotState(side) == .ready {
+            slots[side] = ObjectIdentifier(model.viewModel(side))
+        }
+        return slots
+    }
+
+    /// What VoiceOver says when `readySlots` changes: the slots that were not ready before, named by the side they are
+    /// on now. nil when there is none: no change, a swap, or a side that stopped being ready.
+    static func readyAnnouncement(
+        from old: [CompareSide: ObjectIdentifier], to new: [CompareSide: ObjectIdentifier]
+    ) -> String? {
+        let texts = CompareSide.allCases.compactMap { side -> String? in
+            guard let slot = new[side], !old.values.contains(slot) else { return nil }
+            return CompareAccessibilityFormatter.slot(videoName: name(side), status: Copy.compareReady)
+        }
+        return texts.isEmpty ? nil : texts.joined(separator: ". ")
+    }
+
     func scenePhaseChanged(_ scenePhase: ScenePhase) {
         if scenePhase != .active { model.playback.pause() }
     }
@@ -218,6 +243,10 @@ struct CompareView: View {
         }
         .onChange(of: model.viewModel(.a).phase, initial: true) { phaseDidChange(.a) }
         .onChange(of: model.viewModel(.b).phase, initial: true) { phaseDidChange(.b) }
+        .onChange(of: readySlots) { old, new in
+            guard let text = Self.readyAnnouncement(from: old, to: new) else { return }
+            AccessibilityNotification.Announcement(text).post()
+        }
         .onChange(of: scenePhase) { _, phase in scenePhaseChanged(phase) }
         .alert(Copy.compareCloseConfirmTitle, isPresented: $confirmsClose) {
             Button(Copy.compareClose, role: .destructive, action: onClose)
