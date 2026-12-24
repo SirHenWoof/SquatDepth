@@ -1,10 +1,11 @@
 # Compare two videos side by side
 
-Branch `feature/compare-videos`. 30 engineer tasks (C01-C22 build, H1-H8 hardening) in 5 squads and 4 waves.
+Branch `feature/compare-videos`. Six engineer tasks (E1-E6) in 3 waves; C01-C22 are the parts inside them.
 
 ## User decisions (binding)
 - The user can put two videos side by side in the app, BOTH are analyzed, and they can be compared.
-- Work is run by a Sonnet boss that directs about 30 Opus 5.6 engineers.
+- A Sonnet boss directs Opus 5.6 engineers, only as many as are needed to work quickly and efficiently (the user
+  first asked for about 30, then changed it to this).
 
 ## Defaults chosen by the main agent (not by the user; keep them easy to change)
 - Entry: a "Compare two videos" button on the start screen opens a full-screen compare flow (like the recorder cover).
@@ -22,14 +23,26 @@ Branch `feature/compare-videos`. 30 engineer tasks (C01-C22 build, H1-H8 hardeni
 
 ## Architecture (all new code in `Packages/SquatUI/Sources/SquatUI/Compare/` unless a file is named)
 Views read only presentation types and closures. Everything on screen comes from `Copy`. Swift 6 strict concurrency.
-The tester of a squad fixes the exact signatures in compile-only stubs; the shapes below are the contract.
+The tester of a task fixes the exact signatures in compile-only stubs; the shapes below are the contract.
 
 ```
 enum CompareSide: Sendable, CaseIterable { case a, b }
 ```
 
-### Wave 1
-Squad ENGINE
+### Tasks and waves (fixed; each task is one engineer)
+| wave | task | parts |
+|---|---|---|
+| 1 | E1 engine | C01 C02 C03 C04 C06 |
+| 1 | E2 words and numbers | C07 C08 C09 C10 C11 |
+| 1 | E3 player and video pane | C05 C14 C17 |
+| 2 | E4 models | C12 C13 C15 |
+| 2 | E5 views | C16 C18 C19 C20 |
+| 3 | E6 screen, wiring, hardening, docs | C21 C22 and the hardening list |
+
+Tasks in one wave share no files and must not depend on each other. If E2 needs `CompareSide` or a rep pair type from
+E1, it takes plain values (names, marker or rep indices) instead.
+
+### Parts: engine
 - C01 `SerialVideoAnalyzer.swift`: `struct/final class SerialVideoAnalyzer: VideoAnalyzing` wrapping another analyzer.
   FIFO, at most one inner run at a time across all callers. Cancelling a WAITING caller throws `CancellationError`
   promptly, finishes its progress and never starts the inner run; cancelling the RUNNING one frees the slot only after
@@ -50,7 +63,7 @@ Squad ENGINE
 - C06 `CompareRepPairing.swift`: pure. Pairs reps in order after the alignment (rep a with rep b, then onwards and
   backwards); leftovers on either side are kept as unpaired rows, never dropped.
 
-Squad WORDS
+### Parts: words and numbers
 - C07 `Presentation/Copy.swift` (or `Copy+Compare.swift` if the copy-lint tests allow it): every compare string, plain
   language, singular/plural right, linted.
 - C08 `CompareMetricsFormatter.swift`: rows per rep pair from two `AnalysisSession`s: verdict (existing labels and
@@ -63,8 +76,7 @@ Squad WORDS
   (portrait with landscape too), minimum widths, stacked instead of side by side for the TABLE at accessibility text
   sizes (the videos stay side by side), 44 pt targets.
 
-### Wave 2
-Squad MODELS
+### Parts: models (C14 belongs to E3)
 - C12 `CompareModel.swift`: `@MainActor @Observable`. Owns two `AnalysisViewModel`s, staged copies per side
   (`StagedImportTracker`), `canCompare` (both `.results`), `isBusy`, waiting state per side, `scenePhaseChanged` to
   both, `replace(side)`, `swapSides()`, `close()` (cancels both, resets both, no file left behind, history writes still
@@ -77,7 +89,7 @@ Squad MODELS
 - C15 `ComparePresenter.swift`: open/close of the cover and its factory, modelled on `RecorderPresenter`; production
   wiring shares one `PauseGate`, one importer and one `SerialVideoAnalyzer` between the sides, and the app's history.
 
-Squad VIEWS (closures and presentation values only; no dependency on squad MODELS' types except `PlaybackModel`)
+### Parts: views (C17 belongs to E3; closures and presentation values only, no dependency on E4's types)
 - C16 `CompareSlotView.swift`: one side before results: Photos/Files buttons (`PhotoLoadModel`, `.current` encoding),
   waiting, percent, cancel, analyze again, failure with its one recovery action, choose person.
 - C17 `CompareVideoPane.swift`: one compact video with skeleton and depth line, reusing `PlayerSurface` and
@@ -87,16 +99,13 @@ Squad VIEWS (closures and presentation values only; no dependency on squad MODEL
 - C19 `CompareTableView.swift`: summary, notes and rep-pair rows; tapping a row jumps both videos to that pair.
 - C20 `CompareAlignmentControl.swift`: choose what lines up (starts, or rep x with rep y) and nudge B a frame at a time.
 
-### Wave 3
-Squad SCREEN
+### Parts: screen
 - C21 `CompareView.swift`: the whole screen: two slots, then panes, transport, alignment and table once both are ready;
   per-side replace, change person (existing `PersonPickerView`), swap, close with confirmation while an analysis runs.
 - C22 `Views/ImportView.swift`, `Views/RootView.swift`: the "Compare two videos" button, the cover, busy/idle-timer and
   scene-phase forwarding. The single-video flow is unchanged.
 
-### Wave 4
-Squad HARDENING: each engineer attacks one risk on the finished feature, adds tests that would catch it, and fixes what
-it finds with the smallest change. "Nothing wrong found" plus the new tests is a valid result; no invented work.
+### Hardening list (part of E6: tests that would catch each risk, and the smallest fix for what they find)
 - H1 Races: cancel, replace, close and swap at every phase on both sides; late results; double taps.
 - H2 Memory and lifetime: two sessions and two players released on close; no retain cycles; candidates not duplicated.
 - H3 VoiceOver, Voice Control, Differentiate Without Color, Reduce Motion.
