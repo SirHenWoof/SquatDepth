@@ -8,3 +8,17 @@ Fixtures/**/*.mp4
 Fixtures/**/*.m4v
 Fixtures/**/*.hevc
 Fixtures/debug/
+
+# Never commit footage, exported measurements, signing files or secrets
+*.mov
+*.MOV
+*.mp4
+*.m4v
+*.hevc
+*.heic
+*.squatdiag
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
