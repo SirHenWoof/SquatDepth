@@ -11,8 +11,8 @@ Things I would have asked you about, what I did instead, and how to change it.
 6. **History.** Each video is saved as its own normal entry. The comparison itself is not saved.
 
 ## Waiting for you
-1. **Merging to main.** I won't do this without your go-ahead. The work stays on `feature/compare-videos`.
-2. **Trying it on your iPhone.** It has only been tested on the Mac. The list is in `docs/compare-device-checklist.md`.
+1. **Merging to main.** Done on 2026-12-25, after you tried it on your iPhone and said it's good.
+2. **Trying it on your iPhone.** You tried it and it's good. The detailed list, not worked through yet, is in `docs/compare-device-checklist.md`.
    Start with these: do the two videos stay in step, does dragging the slider while playing keep playing, and how hot
    does the phone get with two long clips.
 
