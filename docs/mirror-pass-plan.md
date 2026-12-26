@@ -183,7 +183,7 @@ T1 and T2 run in parallel. T4 can start as soon as T2's type exists, in parallel
 - `Packages/SquatCore/Sources/SquatCore/AnalysisResult.swift`
 - `Packages/SquatUI/Sources/SquatUI/Overlay/OverlayTimelineBuilder.swift`
 - `Packages/SquatUI/Sources/SquatUI/Presentation/ResultsFormatter.swift`
-- `exp-pose/Packages/SquatPipeline/Sources/pose-exp/Control.swift` (experiment mirror mapping)
+- `../SquatDepth-wt/exp-pose/Packages/SquatPipeline/Sources/pose-exp/Control.swift` (experiment mirror mapping)
 
 ## User decisions (binding)
 - Both passes: Vision runs plain and mirrored on every frame; the chosen pass is picked per whole clip; a mirrored

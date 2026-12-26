@@ -7,10 +7,11 @@ import Testing
 /// PhotosPicker modifier cannot be executed in a test.
 @Suite("Photos import encoding")
 struct PhotosImportEncodingTests {
-    @Test func photosPickerRequestsTheCurrentEncoding() throws {
+    @Test(arguments: ["Views/ImportView.swift", "Compare/CompareSlotView.swift"])
+    func photosPickerRequestsTheCurrentEncoding(file: String) throws {
         let src = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SquatUI/Views/ImportView.swift"), encoding: .utf8)
+            .appendingPathComponent("Sources/SquatUI/\(file)"), encoding: .utf8)
         let pickers = src.components(separatedBy: "PhotosPicker(").count - 1
         let current = src.components(separatedBy: "matching: .videos, preferredItemEncoding: .current").count - 1
         #expect(pickers >= 1, "setup: found the Photos picker")

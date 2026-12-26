@@ -16,6 +16,14 @@ struct ImportView: View {
     var history: HistoryListModel? = nil
     /// T3.6: "Keep videos in history", shown in the history list.
     var historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
+    /// E6: the compare cover. "Compare two videos" shows only when `compare?.isAvailable == true`.
+    var compare: ComparePresenter? = nil
+
+    var showsCompareButton: Bool { compare?.isAvailable == true }
+    var compareLabel: String { Copy.compareButton }
+    var compareHint: String { Copy.compareButtonHint }
+    /// Opens the compare cover, which lives in RootView like the recorder's.
+    func openCompare() { compare?.open() }
 
     var showsHistoryButton: Bool { history != nil }
     var historyLabel: String { Copy.historyTitle }
@@ -44,7 +52,8 @@ struct ImportView: View {
         onLoadingChange: @escaping (Bool) -> Void = { _ in },
         recorder: RecorderPresenter? = nil,
         history: HistoryListModel? = nil,
-        historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings()
+        historySettings: UserDefaultsHistorySettings = UserDefaultsHistorySettings(),
+        compare: ComparePresenter? = nil
     ) {
         self.store = store
         self.onPick = onPick
@@ -52,6 +61,7 @@ struct ImportView: View {
         self.recorder = recorder
         self.history = history
         self.historySettings = historySettings
+        self.compare = compare
         _photoLoad = State(initialValue: PhotoLoadModel(
             store: store, onLoaded: { onPick($0, true) }, onLoadingChange: onLoadingChange))
     }
@@ -84,7 +94,7 @@ struct ImportView: View {
         }
     }
 
-    /// Scrolls so all three buttons stay reachable at the largest Dynamic Type sizes; at normal sizes the content
+    /// Scrolls so all buttons stay reachable at the largest Dynamic Type sizes; at normal sizes the content
     /// fills the height (minHeight) so the Spacers still centre it.
     private var content: some View {
         GeometryReader { proxy in
@@ -155,6 +165,16 @@ struct ImportView: View {
                     photoLoad.clearFailure()
                     if (error as? CocoaError)?.code != .userCancelled { importError = .couldNotImport }
                 }
+            }
+
+            if showsCompareButton {
+                Button(action: openCompare) {
+                    Label(compareLabel, systemImage: "rectangle.split.2x1").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityLabel(compareLabel)
+                .accessibilityHint(compareHint)
             }
 
             if showsHistoryButton {

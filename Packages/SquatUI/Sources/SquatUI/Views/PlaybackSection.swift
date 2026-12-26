@@ -220,8 +220,8 @@ struct VideoBoxLayout: Layout {
 }
 
 /// The overlay, re-drawn every display frame while playing (D10). While paused it draws the seek target /
-/// pause time, so a seek or frame step shows its frame at once.
-private struct OverlayLayer: View {
+/// pause time, so a seek or frame step shows its frame at once. Also used by `CompareVideoPane`.
+struct OverlayLayer: View {
     let playback: PlaybackModel
     let timeline: OverlayTimeline
     let presentation: OverlayPresentation
