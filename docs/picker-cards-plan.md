@@ -1,6 +1,6 @@
 # Person picker cards plan
 
-Branch `feature/picker-cards` (from main b7b2b57). User chose "Both": a card per person at their own best moment, plus "See full frame" per card. All six decisions at the end use the recommended defaults (approved by the main agent; none touches Phase, persistence or analysis).
+Branch `feature/picker-cards` (from main d931cee). User chose "Both": a card per person at their own best moment, plus "See full frame" per card. All six decisions at the end use the recommended defaults (approved by the main agent; none touches Phase, persistence or analysis).
 
 ## What I read (facts the plan rests on)
 - SubjectPicking.swift (SquatPipeline): `pickableTracks`, `pickerFrame(for:in:config:)`, `PickerFrame{basis, frameIndex, present, missing}`, private `strongestSquatter`, and `repWindow(_:) -> (window, bottom)?`. `repWindow` is `static`, internal, so a new file in the same module can call it. `bottom` is already the deepest-squat frame; `tallestFrame` and `personHeight` are private.

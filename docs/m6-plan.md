@@ -1,6 +1,6 @@
 # Milestone 6 plan: errors, long-video performance, history
 
-Branch: `feature/polish-m6` (from main 20db2b6). All recommended decisions below are APPROVED by the user.
+Branch: `feature/polish-m6` (from main f1a6964). All recommended decisions below are APPROVED by the user.
 Every task: tests first (failing), then implementation, full suite of the touched packages (`--no-parallel` for
 SquatUI/SquatPipeline), reviewer PASS, then commit. Keep analysis logic pure; never hand-edit the .xcodeproj.
 Flag anything that needs a real device; add it to `docs/m6-device-checklist.md` (T4.9).

@@ -11,7 +11,7 @@ import Testing
 /// `Fixtures/videos` folder that contains `long/`), else in `Fixtures/videos/long/` of this checkout or, for a
 /// git worktree named `<repo>-wt/<branch>`, of the main checkout `<repo>`.
 ///
-/// The pins are today's behaviour (HEAD 9d40cab, full-rate, both passes, Mac), measured with `squat-cli --json
+/// The pins are today's behaviour (HEAD 61f24ac, full-rate, both passes, Mac), measured with `squat-cli --json
 /// --track 0`. Later speedups (P1 overlap, P2 scout-and-focus) may change numbers but must keep: the same reps
 /// (bottom within `bottomTolerance`), verdicts, chosen person (track 0, side) and pass. The automatic choice
 /// finds no subject on these clips (several people, none dominant), which is pinned too.

@@ -4,7 +4,7 @@ import Testing
 
 // M5 C1: the per-frame front-view rule, shared by `SquatAnalyzer` and the live framing guide.
 //
-// Contract (from the analyzer's `frontViewStats` as of 031da60):
+// Contract (from the analyzer's `frontViewStats` as of 219d3bf):
 // - A pair (left/right shoulder, left/right hip) is valid when both keypoints are present, both
 //   confidences are >= `validConfidence`, and both x are finite.
 // - Pair value = |a.x - b.x| * aspect / thigh  (x aspect-scaled, y ignored).

@@ -77,12 +77,12 @@ stage 1 (decode + Vision) still covers the whole clip, so long clips with little
 - Update `docs/m6-plan.md`: T0.2 done with stand-ins, T2.2-T2.4 replaced by this plan.
 
 ## Final measurement (P3)
-Historical: "final" below is the removed scouting build (e13fb4f); the app now runs the "final `--no-scout`" column
+Historical: "final" below is the removed scouting build (9de1f9d); the app now runs the "final `--no-scout`" column
 (prefetch only).
 
 Mac, Release `squat-cli`, one run at a time, `--timing` with `--passes plain` and `--passes auto`. For each clip and
-passes setting three builds ran back to back, so they share the machine's conditions: the P0 build (9d40cab: no
-prefetch, no scout), the final build (e13fb4f, the integration head: prefetch, scouting on by default) and the final
+passes setting three builds ran back to back, so they share the machine's conditions: the P0 build (61f24ac: no
+prefetch, no scout), the final build (9de1f9d, the integration head: prefetch, scouting on by default) and the final
 build with `--no-scout` (prefetch only). Three rounds; a run that started while another process (WindowServer
 excluded) used 40% CPU or more is dropped with its round's triple (round 1's first two clips ran under heavy load
 from another app); the table gives the median of the remaining rounds (1 to 3 per row). Within a row the final and
@@ -147,7 +147,7 @@ the P0 baseline):
 ## Decision: scouting removed
 After P3 the user chose to simplify: the scout-and-focus code (P2a `ScoutPlan`/`ScoutMerge`, P2b range/stride decode,
 `ScoutBridge`, focus reuse, `--no-scout`; about 1,000 lines of code plus tests) is reverted; the merges stay in git
-history (0efaf80, e13fb4f) if a later clip set makes it worth bringing back. Reason: on the stand-ins the focus covered
+history (43d4a0d, 9de1f9d) if a later clip set makes it worth bringing back. Reason: on the stand-ins the focus covered
 60-92% of the clip because several people squat, so scouting saved -4% to +26% on top of prefetch, for that much
 complexity. What the app runs now is the "final `--no-scout`" column above: 28.5 / 42.2 / 56.7 s on the 2:22 / 3:30 /
 4:45 clips against 32.2 / 47.5 / 64.4 s for the P0 build, peak 110-118 MB. Results are byte-identical to the P0
